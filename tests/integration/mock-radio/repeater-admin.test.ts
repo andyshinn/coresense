@@ -3,6 +3,7 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe } from 'vitest';
 import { adminSessions } from '../../../src/main/bridge/adminSession';
 import { meshLockHolder, resetMeshLock } from '../../../src/main/telemetry/meshLock';
+import { captureBus } from '../../support/bus';
 import {
   connectApp,
   keyOf,
@@ -56,7 +57,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const session = await app.api.request(`/api/repeater/${key}/session`);
       expect(((await session.json()) as { session: unknown }).session).toMatchObject({ role: 'admin' });
       expect(meshLockHolder()).toBeNull();
-      adminSessions.clearSession(key);
     });
 
     test('a blank password logs in as guest', async ({ world, radio, transport }) => {
@@ -70,7 +70,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
 
       expect(res.status).toBe(200);
       expect(res.body.session).toMatchObject({ role: 'guest' });
-      adminSessions.clearSession(key);
     });
 
     test('a wrong password times out as an error, leaves no session and frees the radio', async ({
@@ -92,13 +91,11 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       // …and a correct login straight after works.
       const ok = await admin(app, key, 'login', { password: ADMIN });
       expect(ok.status).toBe(200);
-      adminSessions.clearSession(key);
     });
 
     test.for([1, 3])('login through %i relay(s) works', async (hops, { world, radio, transport }) => {
-      const chain = repeaterChain(world, radio, hops, LINK);
       const far = world.repeater({ name: 'Far', password: ADMIN });
-      world.link(chain[chain.length - 1], far, LINK);
+      repeaterChain(world, radio, far, hops, LINK);
       radio.knows(far);
       const app = await connectApp(transport);
       const key = keyOf(far);
@@ -107,7 +104,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
 
       expect(res.status).toBe(200);
       expect(res.body.session).toMatchObject({ role: 'admin' });
-      adminSessions.clearSession(key);
     });
 
     test('a second request while a login is in flight gets 409 radio_busy', async ({ world, radio, transport }) => {
@@ -141,7 +137,7 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(adminSessions.getSession(key)).toBeNull();
     });
 
-    // BUG (coresense): adminSessions is a module-level read-model nothing
+    // BUG (coresense #72): adminSessions is a module-level read-model nothing
     // clears on disconnect (its own header says so). After the link drops —
     // or the user connects a different radio, which the repeater has never
     // seen — GET /session still reports "logged in as admin".
@@ -154,13 +150,9 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       await admin(app, key, 'login', { password: ADMIN });
       expect(adminSessions.getSession(key)).not.toBeNull();
 
-      try {
-        transport.faults.disconnect();
-        await app.advance(1_000);
-        expect(adminSessions.getSession(key)).toBeNull();
-      } finally {
-        adminSessions.clearSession(key);
-      }
+      transport.faults.disconnect();
+      await app.advance(1_000);
+      expect(adminSessions.getSession(key)).toBeNull();
     });
   });
 
@@ -173,7 +165,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const key = keyOf(hill);
       const login = await admin(app, key, 'login', { password: ADMIN });
       expect(login.status).toBe(200);
-      adminSessions.clearSession(key);
       return { hill, app, key };
     }
 
@@ -232,22 +223,37 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const acl = await admin(app, key, 'acl');
       const neighbours = await admin(app, key, 'neighbours', {});
 
-      expect(owner.status).toBe(200);
-      expect(JSON.stringify(owner.body.info)).toContain('ops@example.com');
+      expect(owner).toMatchObject({
+        status: 200,
+        body: { info: { nodeName: 'Hilltop', ownerInfo: 'Ops\nops@example.com' } },
+      });
       expect(acl.status).toBe(200);
-      expect((acl.body.entries as unknown[]).length).toBeGreaterThanOrEqual(1);
+      expect(acl.body.entries).toEqual([
+        expect.objectContaining({ pubKeyPrefixHex: toHex(radio.publicKey).slice(0, 12), role: 'admin', isAdmin: true }),
+      ]);
       expect(neighbours.status).toBe(200);
-      const page = neighbours.body.page as { entries?: { snr?: number }[]; neighbours?: unknown[] };
-      expect(JSON.stringify(page)).toContain(toHex(other.publicKey).slice(0, 8));
+      expect(neighbours.body.page).toMatchObject({
+        total: 1,
+        neighbours: [{ pubKeyPrefixHex: toHex(other.publicKey).slice(0, 12), snrDb: 7.5 }],
+      });
     });
 
-    test('a status request is accepted and the repeater answers it', async ({ world, radio, transport }) => {
+    test('a status request is accepted and the repeater’s answer is broadcast decoded', async ({
+      world,
+      radio,
+      transport,
+    }) => {
       const { app, key } = await loggedIn({ world, radio, transport }, { battMv: 4020 });
+
+      const statuses = captureBus('repeaterStatus');
 
       const res = await admin(app, key, 'status', undefined, 10_000);
 
       expect(res.status).toBe(200);
       expect(radio).toHavePushed('STATUS_RESPONSE');
+      expect(statuses.values).toHaveLength(1);
+      expect(statuses.last()).toMatchObject({ contactKey: key });
+      expect(statuses.last()?.fields).toContainEqual({ name: 'Battery', value: 4.02, unit: 'V' });
     });
 
     test('a telemetry request is saved with the repeater’s readings', async ({ world, radio, transport }) => {
@@ -262,21 +268,26 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const res = await settle(app, app.post(`/api/telemetry/${key}/request`), 60_000);
 
       expect(res.status).toBe(200);
-      expect(JSON.stringify(res.body)).toContain('21.5');
+      expect(res.body).toMatchObject({ outcome: 'ok', source: 'repeater' });
+      expect(res.body.readings).toEqual([
+        expect.objectContaining({ ch: 1, value: 4.02 }),
+        expect.objectContaining({ ch: 2, value: 21.5 }),
+      ]);
     });
 
-    test('a guest is refused admin CLI commands', async ({ world, radio, transport }) => {
+    test('an admin CLI command from a guest goes unanswered and changes nothing', async ({ world, radio, transport }) => {
       const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
       world.link(radio, hill, LINK);
       radio.knows(hill);
       const app = await connectApp(transport);
       const key = keyOf(hill);
       await admin(app, key, 'login', { password: '' });
-      adminSessions.clearSession(key);
 
       const res = await admin(app, key, 'cli', { command: 'set name Pwned' }, 120_000);
 
-      expect(res.status).not.toBe(200);
+      // The repeater drops it silently, so the app sees a timeout, not a refusal.
+      expect(res.status).toBe(504);
+      expect(res.body).toMatchObject({ code: 'cli_timeout' });
       expect(hill.cli('get name')).toBe('> Hilltop');
     });
 
@@ -292,7 +303,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       await app.advance(30_000);
       const relog = await admin(app, key, 'login', { password: ADMIN }, 60_000);
       const after = await admin(app, key, 'cli', { command: 'get name' });
-      adminSessions.clearSession(key);
 
       expect(during.status).toBe(504);
       expect(relog.status).toBe(200);
@@ -308,7 +318,6 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const app = await connectApp(transport);
       for (const r of [north, south]) {
         expect((await admin(app, keyOf(r), 'login', { password: ADMIN })).status).toBe(200);
-        adminSessions.clearSession(keyOf(r));
       }
 
       const a = await admin(app, keyOf(north), 'cli', { command: 'get name' });

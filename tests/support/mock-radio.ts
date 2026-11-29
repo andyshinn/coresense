@@ -1,6 +1,7 @@
 import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { createMockRadioTest, type MockRadioFixtures } from '@andyshinn/meshcore-mock-radio/vitest';
 import { vi } from 'vitest';
+import { adminSessions } from '../../src/main/bridge/adminSession';
 import { setProtocolSession } from '../../src/main/protocol';
 import { SessionAdapter } from '../../src/main/protocol/sessionAdapter';
 import { stateHolder } from '../../src/main/state/holder';
@@ -13,6 +14,10 @@ import { deferTeardown } from './teardown';
 /** The firmware profiles every mock-radio suite runs against. */
 export const PROFILES = ['fw-1.18', 'fw-1.17'] as const;
 export type Profile = (typeof PROFILES)[number];
+
+/** A clean, strong link — what a suite uses unless the link itself is the
+ *  thing under test. */
+export const DEFAULT_LINK = { snr: 8, rssi: -80 };
 
 /** A `test` per firmware profile, with the mock's `world` / `radio` /
  *  `transport` fixtures on Vitest fake timers: advancing fake time moves the
@@ -76,7 +81,8 @@ export async function connectApp(
   // The state holder is a process-wide singleton that outlives a test (only
   // sqlite and the settings files are per-test), so start from what a fresh
   // install has: nothing. Otherwise contacts and channels from the previous
-  // test's mesh are still "known".
+  // test's mesh are still "known". The admin-session read-model is the same
+  // kind of singleton; teardown below empties it, pass or fail.
   const holder = stateHolder();
   holder.setChannels([]);
   holder.setContacts([]);
@@ -89,6 +95,7 @@ export async function connectApp(
   deferTeardown(() => {
     adapter.stop();
     setProtocolSession(null);
+    adminSessions.clearAll();
   });
   const advance = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -129,11 +136,15 @@ export type Mesh = Pick<MockRadioFixtures, 'world' | 'radio' | 'transport'>;
 type World = MockRadioFixtures['world'];
 type Repeater = ReturnType<World['repeater']>;
 
-/** `count` repeaters in a line starting at `from`: from — R1 — R2 — … Returns
- *  them nearest first, so link the far node to the last one. */
+type Node = Parameters<World['link']>[0];
+
+/** `count` repeaters in a line between `from` and `to`, every hop linked:
+ *  from — R1 — R2 — … — to. With `count` 0 the two ends are linked directly.
+ *  Returns the repeaters, nearest `from` first. */
 export function repeaterChain(
   world: World,
-  from: Parameters<World['link']>[0],
+  from: Node,
+  to: Node,
   count: number,
   link: Parameters<World['link']>[2],
 ): Repeater[] {
@@ -145,5 +156,6 @@ export function repeaterChain(
     chain.push(r);
     prev = r;
   }
+  world.link(prev, to, link);
   return chain;
 }

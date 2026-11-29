@@ -2,14 +2,13 @@ import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
+import { MAX_MESSAGE_LENGTH } from '../../../src/renderer/lib/messageLimits';
 import { firstPathStats } from '../../../src/shared/messagePath';
-import { connectApp, keyOf, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
+import { connectApp, DEFAULT_LINK, keyOf, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
 
 // Direct messages end to end against a mock radio: real ECDH-encrypted
 // TXT_MSG / PATH / ACK packets on a simulated mesh, coresense's real
 // SessionAdapter + holder + sqlite + /api routes on the companion side.
-
-const LINK = { snr: 8, rssi: -80 };
 
 function contact(node: { publicKey: Uint8Array }) {
   const pk = toHex(node.publicKey);
@@ -24,7 +23,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
   describe('receiving', () => {
     test('a DM from a neighbour lands in that contact’s conversation', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -41,7 +40,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       });
       expect(rows[0].ts).toBeGreaterThanOrEqual(before);
       expect(rows[0].sentTs).toBe(Math.floor(before / 1000) * 1000);
-      expect(rows[0].meta?.snr).toBe(LINK.snr);
+      expect(rows[0].meta?.snr).toBe(DEFAULT_LINK.snr);
       // The radio ACKs on its own; Alice hears it.
       expect(alice.awaitingAcks).toEqual([]);
     });
@@ -52,8 +51,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     // over the same route reports its hops.
     test.fails.for([0, 1, 3])('a DM over %i relay(s) reports its hop count', async (hops, { world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      const chain = repeaterChain(world, radio, hops, LINK);
-      world.link(chain[chain.length - 1] ?? radio, alice, LINK);
+      repeaterChain(world, radio, alice, hops, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -66,8 +64,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM over three relays arrives once and is acknowledged', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      const chain = repeaterChain(world, radio, 3, LINK);
-      world.link(chain[2], alice, LINK);
+      repeaterChain(world, radio, alice, 3, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -80,8 +77,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     test('DMs from two contacts stay in their own conversations, in arrival order', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice', rtc: { offset: '-3d' } });
       const bob = world.companion({ name: 'Bob', rtc: { offset: '400d' } });
-      world.link(radio, alice, LINK);
-      world.link(radio, bob, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
+      world.link(radio, bob, DEFAULT_LINK);
       radio.knows(alice, bob);
       const app = await connectApp(transport);
 
@@ -109,7 +106,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM bumps the sender’s last-heard time', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       await app.advance(60_000);
@@ -126,10 +123,12 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     // firmware retries and the conversation shows the message up to 3 times.
     // Channel posts dedupe on a deterministic id; DMs have no equivalent.
     test.fails('a retried DM the radio hears twice is shown once', async ({ world, radio, transport }) => {
-      // Alice never hears our ACK (her inbound link is dead), so her firmware
-      // retries the same message — same timestamp and text, next attempt.
+      // The script replays what Alice's firmware sends when it misses our ACK:
+      // the same message — same timestamp and text — with the next attempt
+      // number. (The mock companion does not retry on its own, so a one-way
+      // link would not produce these.)
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       const sentAt = Math.floor(Date.now() / 1000);
@@ -149,7 +148,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM from a node the radio has no contact for is not delivered', async ({ world, radio, transport }) => {
       const stranger = world.companion({ name: 'Stranger' });
-      world.link(radio, stranger, LINK);
+      world.link(radio, stranger, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) => s.dm({ from: stranger, text: 'hello?' }).wait('5s'));
@@ -160,7 +159,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('an advert adds the contact, and its next DM is delivered', async ({ world, radio, transport }) => {
       const carol = world.companion({ name: 'Carol' });
-      world.link(radio, carol, LINK);
+      world.link(radio, carol, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) => s.advert({ from: carol }).wait('5s').dm({ from: carol, text: 'now you know me' }).wait('5s'));
@@ -172,8 +171,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     test('DMs and channel posts queued while no client was connected all arrive', async ({ world, radio }) => {
       const alice = world.companion({ name: 'Alice' });
       const bob = world.companion({ name: 'Bob' });
-      world.link(radio, alice, LINK);
-      world.link(radio, bob, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
+      world.link(radio, bob, DEFAULT_LINK);
       radio.knows(alice, bob);
 
       await world.play((s) =>
@@ -201,7 +200,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM survives a dropped MSG_WAITING push', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -226,7 +225,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
   describe('sending', () => {
     test('a DM to a neighbour goes sending → sent → ack and is delivered once', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -246,8 +245,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       'a DM over %i relay(s) is acknowledged and the path is learned',
       async (hops, { world, radio, transport }) => {
         const alice = world.companion({ name: 'Alice' });
-        const chain = repeaterChain(world, radio, hops, LINK);
-        world.link(chain[chain.length - 1], alice, LINK);
+        repeaterChain(world, radio, alice, hops, DEFAULT_LINK);
         radio.knows(alice);
         const app = await connectApp(transport);
 
@@ -272,7 +270,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM nobody acknowledges retries, then fails', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice', ack: false });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -289,7 +287,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM is acknowledged when the peer comes back mid-retry', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       alice.offline();
@@ -308,8 +306,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       const alice = world.companion({ name: 'Alice' });
       const north = world.repeater({ name: 'North' });
       const south = world.repeater({ name: 'South' });
-      world.link(radio, north, LINK);
-      world.link(north, alice, LINK);
+      world.link(radio, north, DEFAULT_LINK);
+      world.link(north, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       await app.send(keyOf(alice), 'learn the path');
@@ -317,8 +315,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(app.dms(alice).map((m) => m.state)).toEqual(['ack']);
 
       north.offline();
-      world.link(radio, south, LINK);
-      world.link(south, alice, LINK);
+      world.link(radio, south, DEFAULT_LINK);
+      world.link(south, alice, DEFAULT_LINK);
       await app.send(keyOf(alice), 'reroute');
       await app.advance(180_000);
 
@@ -332,8 +330,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     test('two DMs sent back to back are both acknowledged, each on its own row', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       const hill = world.repeater({ name: 'Hilltop' });
-      world.link(radio, hill, LINK);
-      world.link(hill, alice, LINK);
+      world.link(radio, hill, DEFAULT_LINK);
+      world.link(hill, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -353,8 +351,8 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
     test('DMs to two contacts in parallel are acknowledged independently', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       const bob = world.companion({ name: 'Bob', ack: false });
-      world.link(radio, alice, LINK);
-      world.link(radio, bob, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
+      world.link(radio, bob, DEFAULT_LINK);
       radio.knows(alice, bob);
       const app = await connectApp(transport);
 
@@ -368,7 +366,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a conversation interleaving sends and replies stays in order', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice', autoReply: (m) => `re: ${m.text}`, autoReplyDelay: '2s' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -383,7 +381,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM to a key the radio has no contact for fails instead of hanging', async ({ world, radio, transport }) => {
       const stranger = world.companion({ name: 'Stranger' });
-      world.link(radio, stranger, LINK);
+      world.link(radio, stranger, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       const res = await app.send(keyOf(stranger), 'who are you');
@@ -396,7 +394,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM in flight when the link drops fails instead of staying sending', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice', ack: false });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
 
@@ -410,7 +408,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('a DM whose command frame is lost is retried and delivered', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       transport.faults.dropNextIn = 1;
@@ -424,10 +422,10 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
     test('the longest DM the composer allows arrives intact', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
-      const text = 'é'.repeat(66); // 132 UTF-8 bytes, the composer's cap in chars is 132
+      const text = 'x'.repeat(MAX_MESSAGE_LENGTH);
 
       await app.send(keyOf(alice), text);
       await app.advance(10_000);

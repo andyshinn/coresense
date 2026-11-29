@@ -1,14 +1,19 @@
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
+import { MAX_MESSAGE_LENGTH } from '../../../src/renderer/lib/messageLimits';
 import { relayHopCount } from '../../../src/shared/messagePath';
-import { connectApp, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
+import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
 
 // Channel messages end to end: a simulated mesh behind a mock companion radio,
 // coresense's real SessionAdapter + holder + sqlite + /api routes in front of
 // it. Nothing here injects frames — every byte the app sees is what firmware
 // would have sent for the on-air traffic the test scripts.
 
-const LINK = { snr: 8, rssi: -80 };
+// BUG (coresense #69, storage/messages.ts byKey), pinned by three tests below: the
+// trailing window is `ORDER BY ts DESC LIMIT ?` then reversed, with no rowid
+// tie-break, so rows sharing one receive-millisecond come back in REVERSE
+// arrival order. An offline-queue drain or a burst over a fast link lands in
+// one tick. Grep BYKEY_TIEBREAK to find the tests to un-fail with the fix.
 
 describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
@@ -20,7 +25,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       transport,
     }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       const before = Date.now();
@@ -37,7 +42,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       // ts is OUR receive time; sentTs is the poster's packet time (seconds).
       expect(rows[0].ts).toBeGreaterThanOrEqual(before);
       expect(rows[0].sentTs).toBe(Math.floor(before / 1000) * 1000);
-      expect(rows[0].meta?.snr).toBe(LINK.snr);
+      expect(rows[0].meta?.snr).toBe(DEFAULT_LINK.snr);
       const paths = rows[0].meta?.paths ?? [];
       expect(paths).toHaveLength(1);
       expect(relayHopCount(paths[0])).toBe(0);
@@ -47,8 +52,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       'a post relayed by %i repeater(s) reports that hop count',
       async (hops, { world, radio, transport }) => {
         const alice = world.companion({ name: 'Alice' });
-        const chain = repeaterChain(world, radio, hops, LINK);
-        world.link(chain[chain.length - 1], alice, LINK);
+        repeaterChain(world, radio, alice, hops, DEFAULT_LINK);
         const app = await connectApp(transport);
 
         await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: 'far away' }).wait('10s'));
@@ -65,8 +69,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       const alice = world.companion({ name: 'Alice' });
       for (const name of ['North', 'South']) {
         const r = world.repeater({ name });
-        world.link(alice, r, LINK);
-        world.link(r, radio, LINK);
+        world.link(alice, r, DEFAULT_LINK);
+        world.link(r, radio, DEFAULT_LINK);
       }
       const app = await connectApp(transport);
 
@@ -93,10 +97,10 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       const north = world.repeater({ name: 'North' });
       const south1 = world.repeater({ name: 'South1' });
       const south2 = world.repeater({ name: 'South2' });
-      world.link(alice, north, LINK);
-      world.link(north, radio, LINK);
-      world.link(alice, south1, LINK);
-      world.link(south1, south2, LINK);
+      world.link(alice, north, DEFAULT_LINK);
+      world.link(north, radio, DEFAULT_LINK);
+      world.link(alice, south1, DEFAULT_LINK);
+      world.link(south1, south2, DEFAULT_LINK);
       world.link(south2, radio, { snr: 2, rssi: -110 });
       const app = await connectApp(transport);
 
@@ -114,7 +118,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       const alice = world.companion({ name: 'Alice' });
       const bob = world.companion({ name: 'Bob', rtc: { offset: '-2d' } });
       const carol = world.companion({ name: 'Carol', rtc: { offset: '365d' } });
-      for (const n of [alice, bob, carol]) world.link(radio, n, LINK);
+      for (const n of [alice, bob, carol]) world.link(radio, n, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) =>
@@ -140,13 +144,10 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(rows[1].ts - (rows[1].sentTs ?? 0)).toBeGreaterThan(1.9 * day);
     });
 
-    // BUG (coresense, storage/messages.ts byKey): the trailing window is
-    // `ORDER BY ts DESC LIMIT ?` then reversed, with no rowid tie-break, so
-    // rows sharing one receive-millisecond come back in REVERSE arrival order.
-    // An offline-queue drain or a burst over a fast link lands in one tick.
+    // BUG: see BYKEY_TIEBREAK.
     test.fails('a burst of posts in the same second all land, in order', async ({ world, radio, transport }) => {
       const posters = ['Ann', 'Ben', 'Cat', 'Dan', 'Eve'].map((name) => world.companion({ name }));
-      for (const n of posters) world.link(radio, n, LINK);
+      for (const n of posters) world.link(radio, n, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) => {
@@ -159,7 +160,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
 
     test('the same text posted twice by one sender is two rows', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) =>
@@ -175,7 +176,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
 
     test('the body survives colons, unicode and a sender name with a colon', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await world.play((s) =>
@@ -199,7 +200,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       transport,
     }) => {
       const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops', '#secret'] });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
       await app.addChannel('#ops');
 
@@ -218,18 +219,15 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(app.channelMessages('#secret')).toEqual([]);
     });
 
-    // BUG (coresense, storage/messages.ts byKey): the trailing window is
-    // `ORDER BY ts DESC LIMIT ?` then reversed, with no rowid tie-break, so
-    // rows sharing one receive-millisecond come back in REVERSE arrival order.
-    // An offline-queue drain or a burst over a fast link lands in one tick.
+    // BUG: see BYKEY_TIEBREAK.
     test.fails('posts queued on the radio while no client was connected drain in order on connect', async ({
       world,
       radio,
     }) => {
       const alice = world.companion({ name: 'Alice' });
       const bob = world.companion({ name: 'Bob' });
-      world.link(radio, alice, LINK);
-      world.link(radio, bob, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
+      world.link(radio, bob, DEFAULT_LINK);
 
       await world.play((s) =>
         s
@@ -251,13 +249,10 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect((rows[2].sentTs ?? 0) - (rows[0].sentTs ?? 0)).toBe(60_000);
     });
 
-    // BUG (coresense, storage/messages.ts byKey): the trailing window is
-    // `ORDER BY ts DESC LIMIT ?` then reversed, with no rowid tie-break, so
-    // rows sharing one receive-millisecond come back in REVERSE arrival order.
-    // An offline-queue drain or a burst over a fast link lands in one tick.
+    // BUG: see BYKEY_TIEBREAK.
     test.fails('a live post arriving while the offline queue drains keeps its place after it', async ({ world, radio }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       await world.play((s) => {
         for (let i = 0; i < 8; i++) s.channelPost({ from: alice, channel: 'Public', text: `old ${i}` }).wait('2s');
       });
@@ -290,8 +285,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
     test('a send reaches a listener and turns heard once a repeater relays it', async ({ world, radio, transport }) => {
       const hill = world.repeater({ name: 'Hilltop' });
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, hill, LINK);
-      world.link(hill, alice, LINK);
+      world.link(radio, hill, DEFAULT_LINK);
+      world.link(hill, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       const res = await app.send('ch:Public', 'hello out there');
@@ -305,7 +300,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
     });
 
     test('a send relayed by three repeaters in range counts three heard echoes', async ({ world, radio, transport }) => {
-      for (const name of ['R1', 'R2', 'R3']) world.link(radio, world.repeater({ name }), LINK);
+      for (const name of ['R1', 'R2', 'R3']) world.link(radio, world.repeater({ name }), DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await app.send('ch:Public', 'count me');
@@ -319,15 +314,17 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
 
     test('two sends in flight each get their own heard echo', async ({ world, radio, transport }) => {
       // The relay of the FIRST send is slow, so it comes back after the second
-      // send's — arrival order would attribute both to the wrong rows.
+      // send's — arrival order would attribute it to the wrong row. Fast is
+      // linked only for the second send, so the counts differ: 'first' is
+      // heard once (Slow), 'second' twice (Fast + Slow).
       const slow = world.repeater({ name: 'Slow' });
-      world.link(radio, slow, { ...LINK, latency: '300ms', reverse: { latency: '4s' } });
+      world.link(radio, slow, { ...DEFAULT_LINK, latency: '300ms', reverse: { latency: '4s' } });
       const app = await connectApp(transport);
 
       const first = await app.send('ch:Public', 'first');
       await app.advance(1_100);
       const fast = world.repeater({ name: 'Fast' });
-      world.link(radio, fast, LINK);
+      world.link(radio, fast, DEFAULT_LINK);
       const second = await app.send('ch:Public', 'second');
       await app.advance(10_000);
 
@@ -336,10 +333,12 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(rows.map((m) => m.body)).toEqual(['first', 'second']);
       expect(byId.get(first.body.id as string)?.state).toBe('heard');
       expect(byId.get(second.body.id as string)?.state).toBe('heard');
+      expect(byId.get(first.body.id as string)?.meta?.timesHeard).toBe(1);
+      expect(byId.get(second.body.id as string)?.meta?.timesHeard).toBe(2);
     });
 
     test('our own send is not echoed back as an inbound row', async ({ world, radio, transport }) => {
-      for (const name of ['R1', 'R2']) world.link(radio, world.repeater({ name }), LINK);
+      for (const name of ['R1', 'R2']) world.link(radio, world.repeater({ name }), DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await app.send('ch:Public', 'just once');
@@ -351,8 +350,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
     test('a conversation interleaving sends and receives stays in order', async ({ world, radio, transport }) => {
       const hill = world.repeater({ name: 'Hilltop' });
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, hill, LINK);
-      world.link(hill, alice, LINK);
+      world.link(radio, hill, DEFAULT_LINK);
+      world.link(hill, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
 
       await app.send('ch:Public', 'a1');
@@ -381,7 +380,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
     // BUG (meshcore-ts sendChannelText): resolves { ok: true } as soon as the
     // frame is written — the radio's RESP_OK / RESP_ERR / silence only reaches
     // a log line — so coresense marks a send 'sent' that never went on air.
-    test.fails('a send whose command frame is lost fails instead of staying sending', async ({ transport }) => {
+    test.fails('a send whose command frame is lost fails instead of reading sent', async ({ transport }) => {
       const app = await connectApp(transport);
       transport.faults.dropNextIn = 1;
 
@@ -395,7 +394,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
 
     test('the longest text the app accepts arrives intact', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
       // Firmware caps "name: text" at MAX_TEXT_LEN (160) bytes.
       const text = 'x'.repeat(160 - 'Base: '.length);
@@ -407,19 +406,19 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(alice.channelMessages.map((m) => m.message)).toEqual([text]);
     });
 
-    // BUG (coresense Composer): the cap is `maxLength={132}` — UTF-16 code
-    // units — while the firmware limit is bytes. 132 CJK characters are 396
+    // BUG (coresense #71, Composer): the cap is `maxLength={MAX_MESSAGE_LENGTH}` —
+    // UTF-16 code units — while the firmware limit is bytes. 132 CJK characters are 396
     // bytes: the composer lets it through, the frame is oversize, the radio
     // drops it and (per the bug below) the row still reads 'sent'.
-    test.fails('a composer-legal 132-character message of multi-byte text is delivered', async ({
+    test.fails('a composer-legal full-length message of multi-byte text is delivered', async ({
       world,
       radio,
       transport,
     }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
-      const text = '日'.repeat(132);
+      const text = '日'.repeat(MAX_MESSAGE_LENGTH);
 
       await app.send('ch:Public', text);
       await app.advance(3_000);
@@ -427,13 +426,13 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(alice.channelMessages.map((m) => m.message)).toEqual([text]);
     });
 
-    // BUG (coresense + meshcore-ts): the 132-char cap lives only in the
+    // BUG (coresense #70 + meshcore-ts #37): the 132-char cap lives only in the
     // renderer's Composer. POST /api/messages (also the notification reply and
     // macro path) takes any length; the lib encodes an oversize frame, the
     // radio drops it, and the row still ends up 'sent'.
     test.fails('text too long for one packet is refused, not silently truncated', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, LINK);
+      world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
       const text = 'y'.repeat(300);
 

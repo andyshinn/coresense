@@ -1,11 +1,9 @@
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
-import { connectApp, mockRadioTest, PROFILES } from '../../support/mock-radio';
+import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES } from '../../support/mock-radio';
 
 // What connecting does to (and learns from) the radio itself.
-
-const LINK = { snr: 8, rssi: -80 };
 
 describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
@@ -13,8 +11,8 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
   test('the handshake mirrors identity, contacts and channels into the app', async ({ world, radio, transport }) => {
     const alice = world.companion({ name: 'Alice' });
     const hill = world.repeater({ name: 'Hilltop' });
-    world.link(radio, hill, LINK);
-    world.link(hill, alice, LINK);
+    world.link(radio, hill, DEFAULT_LINK);
+    world.link(hill, alice, DEFAULT_LINK);
     radio.knows(alice, hill);
 
     const app = await connectApp(transport);
@@ -73,7 +71,7 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
   // Receiving on it works (channel-messages.test.ts).
   test.fails('a channel added from the app can be posted to straight away', async ({ world, radio, transport }) => {
     const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops'] });
-    world.link(radio, alice, LINK);
+    world.link(radio, alice, DEFAULT_LINK);
     const app = await connectApp(transport);
 
     await app.addChannel('#ops');
@@ -84,11 +82,15 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     expect(alice.channelMessages.map((m) => [m.channel, m.message])).toEqual([['#ops', 'ops check']]);
   });
 
-  test('a flood advert from a new node shows up as a contact with its hop count', async ({ world, radio, transport }) => {
+  test('a flood advert relayed from a new node shows up as a contact with its location', async ({
+    world,
+    radio,
+    transport,
+  }) => {
     const relay = world.repeater({ name: 'Relay' });
     const dave = world.companion({ name: 'Dave', location: { lat: 30.27, lon: -97.74 } });
-    world.link(radio, relay, LINK);
-    world.link(relay, dave, LINK);
+    world.link(radio, relay, DEFAULT_LINK);
+    world.link(relay, dave, DEFAULT_LINK);
     await connectApp(transport);
 
     await world.play((s) => s.advert({ from: dave }).wait('10s'));
@@ -96,7 +98,9 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     const contact = stateHolder()
       .getContacts()
       .find((c) => c.name === 'Dave');
-    expect(contact).toMatchObject({ kind: 'chat' });
+    // No hop count: Contact.hops comes from the stored out-path, and a node
+    // only ever heard by flood has none yet.
+    expect(contact).toMatchObject({ kind: 'chat', gpsLat: 30.27, gpsLon: -97.74 });
     // Auto-add is on, so firmware announces it with PUSH_ADVERT (0x80).
     expect(radio).toHavePushed('ADVERT');
   });
