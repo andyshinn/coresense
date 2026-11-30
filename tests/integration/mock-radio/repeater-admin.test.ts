@@ -201,7 +201,7 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(next).toMatchObject({ status: 200, body: { reply: '> Hilltop' } });
     });
 
-    // BUG (coresense / meshcore-ts): a CLI reply is matched to whatever
+    // BUG (meshcore-ts #55): a CLI reply is matched to whatever
     // command is pending for that repeater. One that arrives after its own
     // command timed out is handed to the NEXT command — here `get name` is
     // answered with the stale reply to `ver`. Firmware CLI replies carry no

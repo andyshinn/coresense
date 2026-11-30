@@ -430,7 +430,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(app.dms(alice).map((m) => m.state)).toEqual(['ack']);
     });
 
-    // BUG (coresense #70 + meshcore-ts): 0.10.0 refuses oversize CHANNEL text
+    // BUG (meshcore-ts #56, coresense #70): 0.10.0 refuses oversize CHANNEL text
     // before it is written, but a DM has no such check. The route answers 200,
     // nothing goes on air, and the row sits at 'sending' until the ACK wait
     // gives up minutes later.
