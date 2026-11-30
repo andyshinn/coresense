@@ -10,7 +10,7 @@ import { useTelemetryRequest } from '../../../features/telemetry/TelemetryPanel'
 import { useNowTick } from '../../../hooks/useNowTick';
 import { type ApiClient, api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
-import { useStore } from '../../../lib/store';
+import { selectIsConnected, useStore } from '../../../lib/store';
 import {
   TELEMETRY_COPY,
   useEnsureTelemetryLoaded,
@@ -126,14 +126,16 @@ const dropsNonAclClients = (contact: Contact) => contact.kind === 'repeater' || 
 /**
  * The login state the hint needs. RepeaterAdmin keeps its session locally, so
  * the rail asks main too; it re-reads after each login/logout (RepeaterAdmin
- * bumps `repeaterAdminSessionRev`), a tab switch and each saved request.
+ * bumps `repeaterAdminSessionRev`), a tab switch, each saved request, and the
+ * link going up or down — main ends every admin session with its link (#72).
  */
 function useHasSession(client: ApiClient | null, contact: Contact, refreshOn: unknown): boolean | null {
   const [has, setHas] = useState<boolean | null>(null);
   const activeTab = useStore((s) => s.repeaterAdminActiveTab);
   const sessionRev = useStore((s) => s.repeaterAdminSessionRev);
+  const connected = useStore(selectIsConnected);
   const applies = dropsNonAclClients(contact);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: activeTab/sessionRev/refreshOn only trigger a re-read
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeTab/sessionRev/connected/refreshOn only trigger a re-read
   useEffect(() => {
     if (!client || !applies) {
       setHas(null);
@@ -152,7 +154,7 @@ function useHasSession(client: ApiClient | null, contact: Contact, refreshOn: un
     return () => {
       cancelled = true;
     };
-  }, [client, contact.key, applies, activeTab, sessionRev, refreshOn]);
+  }, [client, contact.key, applies, activeTab, sessionRev, connected, refreshOn]);
   return has;
 }
 
