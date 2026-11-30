@@ -81,13 +81,10 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect((rows[0].meta?.paths ?? []).map(relayHopCount)).toEqual([1, 1]);
     });
 
-    // BUG (meshcore-ts): an inbound channel message only gets the RX-log
-    // observations that arrived BEFORE the client pulled it off the radio
-    // (meshObs.consumeMatching inside the CHANNEL_MSG_RECV handler). A copy
-    // over a longer route lands after that — the normal case for a second
-    // route — and is never merged, so the row keeps one path and timesHeard
-    // never moves. Outgoing messages do get late echoes (messagePathHeard).
-    test.fails('a second, longer route arriving after the message was delivered is still merged', async ({
+    // Fixed in meshcore-ts 0.10.0 (#40): a copy over a longer route lands after
+    // the client pulled the message off the radio — the normal case for a
+    // second route — and used to be dropped, leaving one path on the row.
+    test('a second, longer route arriving after the message was delivered is still merged', async ({
       world,
       radio,
       transport,
@@ -377,10 +374,9 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(app.channelMessages('Public').map((m) => m.state)).toEqual(['failed']);
     });
 
-    // BUG (meshcore-ts sendChannelText): resolves { ok: true } as soon as the
-    // frame is written — the radio's RESP_OK / RESP_ERR / silence only reaches
-    // a log line — so coresense marks a send 'sent' that never went on air.
-    test.fails('a send whose command frame is lost fails instead of reading sent', async ({ transport }) => {
+    // Fixed in meshcore-ts 0.10.0 (#37): sendChannelText used to resolve ok as
+    // soon as the frame was written, so a send that never went on air read 'sent'.
+    test('a send whose command frame is lost fails instead of reading sent', async ({ transport }) => {
       const app = await connectApp(transport);
       transport.faults.dropNextIn = 1;
 
@@ -408,8 +404,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
 
     // BUG (coresense #71, Composer): the cap is `maxLength={MAX_MESSAGE_LENGTH}` —
     // UTF-16 code units — while the firmware limit is bytes. 132 CJK characters are 396
-    // bytes: the composer lets it through, the frame is oversize, the radio
-    // drops it and (per the bug below) the row still reads 'sent'.
+    // bytes: the composer lets it through and the send is then refused (503,
+    // row 'failed') instead of the user being stopped while typing.
     test.fails('a composer-legal full-length message of multi-byte text is delivered', async ({
       world,
       radio,
@@ -426,11 +422,12 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(alice.channelMessages.map((m) => m.message)).toEqual([text]);
     });
 
-    // BUG (coresense #70 + meshcore-ts #37): the 132-char cap lives only in the
-    // renderer's Composer. POST /api/messages (also the notification reply and
-    // macro path) takes any length; the lib encodes an oversize frame, the
-    // radio drops it, and the row still ends up 'sent'.
-    test.fails('text too long for one packet is refused, not silently truncated', async ({ world, radio, transport }) => {
+    // The 132-char cap lives only in the renderer's Composer; POST
+    // /api/messages (also the notification reply and macro path) takes any
+    // length. Since meshcore-ts 0.10.0 (#37) the library refuses channel text
+    // over the packet budget. DMs are still unchecked: see #70 and
+    // direct-messages.test.ts.
+    test('text too long for one packet is refused, not silently truncated', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
@@ -440,7 +437,7 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       await app.advance(3_000);
 
       expect(alice.channelMessages).toEqual([]);
-      expect(res.status).not.toBe(200);
+      expect(res).toEqual({ status: 503, body: { error: 'channel text is 300 bytes, max 154' } });
       expect(app.channelMessages('Public').map((m) => m.state)).toEqual(['failed']);
     });
   });

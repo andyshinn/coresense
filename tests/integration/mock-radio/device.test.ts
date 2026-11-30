@@ -1,7 +1,7 @@
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
-import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES } from '../../support/mock-radio';
+import { connectApp, DEFAULT_LINK, keyOf, mockRadioTest, PROFILES } from '../../support/mock-radio';
 
 // What connecting does to (and learns from) the radio itself.
 
@@ -32,12 +32,10 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     expect(world.warnings).toEqual([]);
   });
 
-  // BUG (coresense / meshcore-ts): nothing ever sends CMD_SET_DEVICE_TIME.
-  // The library has syncDeviceTime() but its handshake doesn't call it and
-  // coresense never does. Most boards have no RTC battery and boot with a
-  // stale clock, so a radio only ever used with coresense signs its adverts
-  // with old timestamps (peers that saw a newer one drop them as replays).
-  test.fails('connecting sets a radio whose clock is wrong', async ({ world }) => {
+  // Most boards have no RTC battery and boot with a stale clock; left alone,
+  // the radio signs adverts with old timestamps and peers drop them as
+  // replays. Fixed in meshcore-ts 0.10.0 (#42): the handshake syncs the clock.
+  test('connecting sets a radio whose clock is wrong', async ({ world }) => {
     const radio = world.radio({ id: 'stale', name: 'Stale', rtc: { offset: '-400d' } });
 
     await connectApp(radio.connectInProcess());
@@ -45,10 +43,9 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     expect(Math.abs(radio.rtc.now() - Math.floor(Date.now() / 1000))).toBeLessThan(5);
   });
 
-  // BUG (meshcore-ts pickFreeSlot): hard-codes 16 channel slots; the radio
-  // reports max_group_channels (40 here, and the handshake enumerates all 40),
-  // so slots 16+ are never offered and the 17th channel is refused.
-  test.fails('a 17th channel fits on a radio with 40 slots', async ({ world }) => {
+  // The radio reports max_group_channels (40 here); slots 16+ must be offered.
+  // Fixed in meshcore-ts 0.10.0 (#41), which used to hard-code 16.
+  test('a 17th channel fits on a radio with 40 slots', async ({ world }) => {
     const channels = ['Public', ...Array.from({ length: 15 }, (_, i) => `#room${i + 1}`)];
     const radio = world.radio({ id: 'full', name: 'Full', channels });
     const app = await connectApp(radio.connectInProcess(), { settleMs: 8_000 });
@@ -63,13 +60,9 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     ).toBe(16);
   });
 
-  // BUG (meshcore-ts + coresense): sendChannelText resolves the channel from
-  // the library's own state, which only the connect-time enumeration fills.
-  // push-to-device calls markChannelPresent (slot map + presence) but nothing
-  // adds the channel to that state, so every send to a channel added this
-  // session answers 503 "unknown channel ch:#ops" until the next reconnect.
-  // Receiving on it works (channel-messages.test.ts).
-  test.fails('a channel added from the app can be posted to straight away', async ({ world, radio, transport }) => {
+  // Fixed in meshcore-ts 0.10.0 (#36): a channel pushed to the radio this
+  // session used to answer 503 "unknown channel" until the next reconnect.
+  test('a channel added from the app can be posted to straight away', async ({ world, radio, transport }) => {
     const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops'] });
     world.link(radio, alice, DEFAULT_LINK);
     const app = await connectApp(transport);
@@ -103,5 +96,33 @@ describe.each(PROFILES)('connecting to a mock radio (%s)', (profile) => {
     expect(contact).toMatchObject({ kind: 'chat', gpsLat: 30.27, gpsLon: -97.74 });
     // Auto-add is on, so firmware announces it with PUSH_ADVERT (0x80).
     expect(radio).toHavePushed('ADVERT');
+  });
+
+  test('a node first heard mid-session becomes a contact that can be messaged both ways', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    const bob = world.companion({ name: 'Bob', location: { lat: 1.5, lon: 2.5 } });
+    world.link(radio, bob, DEFAULT_LINK);
+    const app = await connectApp(transport);
+    expect(stateHolder().getContacts()).toEqual([]);
+
+    radio.hears(bob);
+    await app.advance(5_000);
+
+    expect(radio).toHavePushed('ADVERT', { publicKey: bob.publicKey });
+    expect(stateHolder().getContacts()).toEqual([
+      expect.objectContaining({ key: keyOf(bob), name: 'Bob', kind: 'chat', gpsLat: 1.5, gpsLon: 2.5 }),
+    ]);
+    await world.play((s) => s.dm({ from: bob, text: 'new here' }).wait('5s'));
+    const sent = await app.send(keyOf(bob), 'welcome');
+    await app.advance(10_000);
+    expect(sent.status).toBe(200);
+    expect(app.dms(bob).map((m) => [m.body, m.state])).toEqual([
+      ['new here', 'received'],
+      ['welcome', 'ack'],
+    ]);
+    expect(bob.messages.map((m) => m.text)).toEqual(['welcome']);
   });
 });

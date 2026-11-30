@@ -45,11 +45,9 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(alice.awaitingAcks).toEqual([]);
     });
 
-    // BUG (coresense / meshcore-ts): CONTACT_MSG_RECV_V3 carries path_len, but
-    // an inbound DM row gets neither meta.paths nor meta.hops, so the message
-    // row's hop chip and `{{ hops }}` are blank for every DM — a channel post
-    // over the same route reports its hops.
-    test.fails.for([0, 1, 3])('a DM over %i relay(s) reports its hop count', async (hops, { world, radio, transport }) => {
+    // Fixed in meshcore-ts 0.10.0 (#39): inbound DM rows used to carry no hop
+    // count at all, though CONTACT_MSG_RECV_V3 has path_len.
+    test.for([0, 1, 3])('a DM over %i relay(s) reports its hop count', async (hops, { world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       repeaterChain(world, radio, alice, hops, DEFAULT_LINK);
       radio.knows(alice);
@@ -117,12 +115,9 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(contact(alice)?.lastSeenMs).toBeGreaterThanOrEqual(before);
     });
 
-    // BUG (meshcore-ts / coresense): an inbound DM gets a random `radio-…` id,
-    // so nothing ties a retry (same sender, timestamp and text, next attempt
-    // number) to the row already stored. Whenever our ACK is lost the sender's
-    // firmware retries and the conversation shows the message up to 3 times.
-    // Channel posts dedupe on a deterministic id; DMs have no equivalent.
-    test.fails('a retried DM the radio hears twice is shown once', async ({ world, radio, transport }) => {
+    // Fixed in meshcore-ts 0.10.0 (#38): whenever our ACK was lost the sender's
+    // firmware retried and the conversation showed the message up to 3 times.
+    test('a retried DM the radio hears twice is shown once', async ({ world, radio, transport }) => {
       // The script replays what Alice's firmware sends when it misses our ACK:
       // the same message — same timestamp and text — with the next attempt
       // number. (The mock companion does not retry on its own, so a one-way
@@ -258,9 +253,10 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
           ['first, by flood', 'ack'],
           ['second, direct', 'ack'],
         ]);
-        expect(alice.messages.map((m) => [m.text, m.flood])).toEqual([
-          ['first, by flood', true],
-          ['second, direct', false],
+        // The direct-routed copy still crossed every relay.
+        expect(alice.messages.map((m) => [m.text, m.flood, m.relays])).toEqual([
+          ['first, by flood', true, hops],
+          ['second, direct', false, hops],
         ]);
         // The app's contact shows the learned route.
         expect(contact(alice)?.hops).toBe(hops);
@@ -432,6 +428,24 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
       expect(alice.messages.map((m) => m.text)).toEqual([text]);
       expect(app.dms(alice).map((m) => m.state)).toEqual(['ack']);
+    });
+
+    // BUG (coresense #70 + meshcore-ts): 0.10.0 refuses oversize CHANNEL text
+    // before it is written, but a DM has no such check. The route answers 200,
+    // nothing goes on air, and the row sits at 'sending' until the ACK wait
+    // gives up minutes later.
+    test.fails('a DM too long for one packet is refused up front', async ({ world, radio, transport }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const app = await connectApp(transport);
+
+      const res = await app.send(keyOf(alice), 'z'.repeat(300));
+      await app.advance(5_000);
+
+      expect(alice.messages).toEqual([]);
+      expect(res.status).not.toBe(200);
+      expect(app.dms(alice).map((m) => m.state)).toEqual(['failed']);
     });
   });
 });

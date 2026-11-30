@@ -201,6 +201,29 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(next).toMatchObject({ status: 200, body: { reply: '> Hilltop' } });
     });
 
+    // BUG (coresense / meshcore-ts): a CLI reply is matched to whatever
+    // command is pending for that repeater. One that arrives after its own
+    // command timed out is handed to the NEXT command — here `get name` is
+    // answered with the stale reply to `ver`. Firmware CLI replies carry no
+    // request tag, so a fix means holding the repeater's CLI lane (or dropping
+    // replies) for a while after a timeout.
+    test.fails('a CLI reply arriving after its command timed out is not given to the next command', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { hill, app, key } = await loggedIn({ world, radio, transport });
+      hill.onCli('ver', { reply: 'LATE', delay: '40s' });
+
+      // `ver` times out at 30 s; its reply lands at ~40.6 s, between the next
+      // command going out (40.3 s) and that command's own reply (~40.9 s).
+      const first = await admin(app, key, 'cli', { command: 'ver' }, 40_300);
+      const second = await admin(app, key, 'cli', { command: 'get name' });
+
+      expect(first.status).toBe(504);
+      expect(second).toMatchObject({ status: 200, body: { reply: '> Hilltop' } });
+    });
+
     test('a fire-and-forget CLI command answers 202 without waiting', async ({ world, radio, transport }) => {
       const { hill, app, key } = await loggedIn({ world, radio, transport });
 

@@ -25,11 +25,11 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1
       '@andyshinn/meshcore-mock-radio':
-        specifier: ^0.1.1
-        version: 0.1.1(@playwright/test@1.61.1)(vitest@4.1.10)
+        specifier: ^0.1.2
+        version: 0.1.2(@playwright/test@1.61.1)(vitest@4.1.10)
       '@andyshinn/meshcore-ts':
-        specifier: ^0.9.0
-        version: 0.9.0
+        specifier: ^0.10.0
+        version: 0.10.0
       '@biomejs/biome':
         specifier: ^2.5.5
         version: 2.5.5
@@ -249,8 +249,8 @@ packages:
     resolution: {integrity: sha512-H3XmAG1v2pN0fM1Yd0hSiIWT7EhONc3mOWlZkAMhjDfWPgHMOkTqCVCNkDMRoDpfFXl4+WfRodAWE7GJxuSpEQ==}
     engines: {node: '>=20.19.0'}
 
-  '@andyshinn/meshcore-mock-radio@0.1.1':
-    resolution: {integrity: sha512-UOp7AD+tQRqibYYiZxRTyeKksmK5C7GSwlBHtuGvHrWfZ8WIsr9GLNcMf+Ct3y3hYdMYdycbLXoMOrrhhhN45w==}
+  '@andyshinn/meshcore-mock-radio@0.1.2':
+    resolution: {integrity: sha512-2vkspksq1goiYX8bQTjU459s+HTGqNgtQc9NFxyWaILtrsWJzmjuz0nOVi7sZzvt/iRASjHABj3fyJEfxDvy8Q==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -262,8 +262,8 @@ packages:
       vitest:
         optional: true
 
-  '@andyshinn/meshcore-ts@0.9.0':
-    resolution: {integrity: sha512-hJ/19QOyce4tDFQRJOkCAgw1Y9KkN6VoIH9k635M8zUJXekjSP20FCUviQEkwR1BrGzE9HYMlcSe1pmF952e/g==}
+  '@andyshinn/meshcore-ts@0.10.0':
+    resolution: {integrity: sha512-OsahBPiSqcg0ts5VrTSvnCXp2CliH0bluDS5FvGpirEhqOHmHiHreTrGB/Aq/6CClpmS9dwshSb1wx7yg3IvrQ==}
     engines: {node: '>=22'}
 
   '@asamuzakjp/css-color@5.1.11':
@@ -4243,7 +4243,7 @@ snapshots:
     dependencies:
       execa: 9.6.1
 
-  '@andyshinn/meshcore-mock-radio@0.1.1(@playwright/test@1.61.1)(vitest@4.1.10)':
+  '@andyshinn/meshcore-mock-radio@0.1.2(@playwright/test@1.61.1)(vitest@4.1.10)':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
@@ -4256,7 +4256,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@andyshinn/meshcore-ts@0.9.0': {}
+  '@andyshinn/meshcore-ts@0.10.0': {}
 
   '@asamuzakjp/css-color@5.1.11':
     dependencies:
