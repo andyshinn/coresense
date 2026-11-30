@@ -1,5 +1,6 @@
 import { isChannelKey } from '../../shared/conversationKey';
 import { errorMessage } from '../../shared/errors';
+import { checkMessageFits } from '../../shared/messageBudget';
 import type { Message, MessageState } from '../../shared/types';
 import { emit } from '../events/bus';
 import { child } from '../log';
@@ -8,15 +9,16 @@ import { type StateHolder, stateHolder } from '../state/holder';
 
 const log = child('messaging');
 
-export interface SendResult {
-  ok: boolean;
-  id: string;
-  error?: string;
-}
+export type SendResult =
+  | { ok: boolean; id: string; error?: string }
+  /** Refused before anything was recorded or written: the text can't fit in
+   *  one packet. No row exists, so callers keep the text for the user to edit
+   *  (the HTTP route answers 413). */
+  | { ok: false; refused: 'too_long'; error: string };
 
 export interface SenderDeps {
   getSession(): Pick<SessionAdapter, 'sendChannelText' | 'sendDmTextWithRetry' | 'registerChannelSend'>;
-  getHolder(): Pick<StateHolder, 'insertMessage' | 'setMessageState' | 'getMessagesForKey'>;
+  getHolder(): Pick<StateHolder, 'insertMessage' | 'setMessageState' | 'getMessagesForKey' | 'getOwner'>;
   emitMessages(key: string, messages: Message[]): void;
   emitMessageState(id: string, state: MessageState): void;
   now(): number;
@@ -28,9 +30,18 @@ export interface SenderDeps {
 // Optimistically records the outgoing message, hands it to the protocol session
 // for TX, and drives the state transitions. Extracted from POST /api/messages so
 // the notification inline-reply handler reuses the exact same path.
+//
+// Every outgoing text passes through here, so this is where oversize text is
+// refused (issue #70): the radio truncates a long channel post and drops a long
+// DM, while the lib (0.9.x) still reports the write as sent. The refusal comes
+// before the optimistic insert, so no row is created: a `failed` row would be a
+// message that can never be resent as-is, and the caller still has the text to
+// shorten. Budgets and how they were derived: shared/messageBudget.ts.
 export function createSender(deps: SenderDeps): (key: string, body: string) => Promise<SendResult> {
   return async (key, body) => {
     const holder = deps.getHolder();
+    const fit = checkMessageFits(key, body, holder.getOwner()?.name);
+    if (!fit.ok) return { ok: false, refused: 'too_long', error: fit.error };
     const session = deps.getSession();
     const id = deps.genId();
     holder.insertMessage({ id, key, body, ts: deps.now(), state: 'sending' });

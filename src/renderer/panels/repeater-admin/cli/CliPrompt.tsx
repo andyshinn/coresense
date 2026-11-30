@@ -1,7 +1,8 @@
 import { Radio } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MAX_MESSAGE_LENGTH } from '@/lib/messageLimits';
+import { capEditToBytes } from '@/lib/byteCap';
 import { cn } from '@/lib/utils';
+import { CLI_COMMAND_BUDGET } from '../../../../shared/messageBudget';
 import type { RadioSettings } from '../../../../shared/types';
 import { CliConfirmBar } from './CliConfirmBar';
 import { CLI_PALETTE_LISTBOX_ID, CliPalette } from './CliPalette';
@@ -239,16 +240,18 @@ export function CliPrompt({
             value={state.value}
             spellCheck={false}
             autoComplete="off"
-            // The text-message cap keeps every command to one outbound frame.
-            maxLength={MAX_MESSAGE_LENGTH}
             placeholder="repeater command"
-            onChange={(e) =>
+            // A command goes out as one CLI_DATA text packet, capped at
+            // CLI_COMMAND_BUDGET UTF-8 bytes (see shared/messageBudget.ts), so
+            // the field caps bytes the way maxLength would cap characters.
+            onChange={(e) => {
+              const capped = capEditToBytes(state.value, e.target.value, CLI_COMMAND_BUDGET);
               dispatch({
                 kind: 'value/change',
-                value: e.target.value,
-                caret: e.target.selectionStart ?? e.target.value.length,
-              })
-            }
+                value: capped.value,
+                caret: capped.caret ?? e.target.selectionStart ?? capped.value.length,
+              });
+            }}
             onKeyUp={(e) => dispatch({ kind: 'caret/set', caret: e.currentTarget.selectionStart ?? 0 })}
             onClick={(e) => dispatch({ kind: 'caret/set', caret: e.currentTarget.selectionStart ?? 0 })}
             onKeyDown={onKeyDown}

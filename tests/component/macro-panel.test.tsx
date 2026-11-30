@@ -33,7 +33,10 @@ function renderPanel(macros: MacroTemplate[], onPick = vi.fn()) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  useStore.setState({ macros: [signal, relaying] });
+  useStore.setState({
+    macros: [signal, relaying],
+    owner: { name: 'Node', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abab' },
+  });
 });
 
 describe('MacroPanel', () => {
@@ -45,33 +48,35 @@ describe('MacroPanel', () => {
     expect(screen.queryByText('soon')).toBeNull();
   });
 
-  test('shows each macro rendered in reply mode, with a character count', async () => {
+  test('shows each macro rendered in reply mode, with a byte count', async () => {
     const spy = vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: '6.5 snr' });
     renderPanel([signal]);
     await waitFor(() => expect(screen.getByText('6.5 snr')).toBeTruthy());
-    expect(screen.getByText('7c')).toBeTruthy();
+    expect(screen.getByText('7B')).toBeTruthy();
     expect(spy.mock.calls[0][1]).toMatchObject({ macroId: 'a', mode: 'reply', messageId: 'm1' });
   });
 
-  test('flags a render that overflows the 132-char message cap', async () => {
-    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: 'x'.repeat(141) });
+  // The message is on channel ch:x and our node is "Node", so one packet holds
+  // 160 − len("Node: ") = 154 bytes of text (shared/messageBudget.ts).
+  test('counts UTF-8 bytes, not characters', async () => {
+    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: '漢'.repeat(52) });
     renderPanel([signal]);
-    const count = await screen.findByText('141c');
+    const count = await screen.findByText('156B');
     expect(count.className).toContain('text-cs-danger');
   });
 
-  test('exactly 132 chars (the cap) stays dim, not danger', async () => {
-    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: 'x'.repeat(132) });
+  test('exactly the packet budget stays dim, not danger', async () => {
+    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: 'x'.repeat(154) });
     renderPanel([signal]);
-    const count = await screen.findByText('132c');
+    const count = await screen.findByText('154B');
     expect(count.className).toContain('text-cs-text-dim');
     expect(count.className).not.toContain('text-cs-danger');
   });
 
-  test('133 chars (one over the cap) flips to danger', async () => {
-    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: 'x'.repeat(133) });
+  test('one byte over the budget flips to danger', async () => {
+    vi.spyOn(api, 'renderMacro').mockResolvedValue({ ok: true, text: 'x'.repeat(155) });
     renderPanel([signal]);
-    const count = await screen.findByText('133c');
+    const count = await screen.findByText('155B');
     expect(count.className).toContain('text-cs-danger');
     expect(count.className).not.toContain('text-cs-text-dim');
   });

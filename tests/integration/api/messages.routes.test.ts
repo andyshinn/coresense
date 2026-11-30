@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
 import { stateHolder } from '../../../src/main/state/holder';
 import { messagesStore } from '../../../src/main/storage/messages';
@@ -112,6 +112,66 @@ describe('POST /api/messages/:key', () => {
     expect(res.status).toBe(400);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'key must be ch:<name> or c:<pubkey>' });
     expect(sendChannelText).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/messages/:key per-packet byte budget (#70)', () => {
+  // "Node: " is 6 of the channel's 160 bytes, leaving 154 for the text.
+  const useOwner = () => stateHolder().setOwner({ name: 'Node', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abab' });
+  afterEach(() => stateHolder().setOwner(null));
+
+  it('answers 413 for a channel post one byte over, creating no row and writing nothing', async () => {
+    useOwner();
+    const sendChannelText = vi.fn();
+    installSessionStub({ sendChannelText });
+    const states = captureBus('messageState');
+
+    const res = await send('ch:General', { body: 'x'.repeat(155) });
+
+    expect(res.status).toBe(413);
+    expect((await res.json()) as ApiErrorBody).toEqual({
+      error: 'message is 155 bytes; a channel post fits at most 154 bytes in one packet',
+    });
+    expect(sendChannelText).not.toHaveBeenCalled();
+    expect(stateHolder().getMessagesForKey('ch:General')).toEqual([]);
+    expect(states.calls).toEqual([]);
+  });
+
+  it('sends a channel post of exactly the budget', async () => {
+    useOwner();
+    const sendChannelText = vi.fn(() => Promise.resolve({ ok: true }));
+    installSessionStub({ sendChannelText });
+
+    const res = await send('ch:General', { body: 'x'.repeat(154) });
+
+    expect(res.status).toBe(200);
+    expect(sendChannelText).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts bytes: 132 CJK characters (396 bytes) are refused', async () => {
+    useOwner();
+    const sendChannelText = vi.fn();
+    installSessionStub({ sendChannelText });
+
+    const res = await send('ch:General', { body: '漢'.repeat(132) });
+
+    expect(res.status).toBe(413);
+    expect(sendChannelText).not.toHaveBeenCalled();
+  });
+
+  it('answers 413 for an oversize DM instead of queuing retries', async () => {
+    useOwner();
+    const sendDm = vi.fn();
+    installSessionStub({ sendDmTextWithRetry: sendDm });
+
+    const res = await send(`c:${DM_PK}`, { body: 'x'.repeat(300) });
+
+    expect(res.status).toBe(413);
+    expect((await res.json()) as ApiErrorBody).toEqual({
+      error: 'message is 300 bytes; a direct message fits at most 158 bytes in one packet',
+    });
+    expect(sendDm).not.toHaveBeenCalled();
+    expect(stateHolder().getMessagesForKey(`c:${DM_PK}`)).toEqual([]);
   });
 });
 
