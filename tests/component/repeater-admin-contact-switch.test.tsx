@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 // NeighboursTab (imported by the RepeaterAdmin index) transitively pulls in
 // maplibre through MapCanvas, which can't boot in jsdom. We never navigate to
@@ -29,6 +29,7 @@ vi.mock('../../src/renderer/lib/api', () => ({
   },
 }));
 
+import { api } from '../../src/renderer/lib/api';
 import { useStore } from '../../src/renderer/lib/store';
 import { RepeaterAdmin } from '../../src/renderer/panels/repeater-admin';
 import type { Contact } from '../../src/shared/types';
@@ -48,6 +49,8 @@ const repeaterB: Contact = {
 };
 
 afterEach(() => {
+  (api.repeaterSession as Mock).mockImplementation(async () => ({ session: null }));
+  useStore.setState({ transportState: 'idle' });
   useStore.getState().setRepeaterAdminTab(null);
   useStore.getState().setRepeaterAdminActiveTab(null);
 });
@@ -68,5 +71,31 @@ describe('RepeaterAdmin — switching repeaters clears the previous one’s tab 
     // The stale owner info from A must be gone; B hasn't been fetched yet.
     expect(screen.queryByText('A-FW-1.0')).toBeNull();
     expect(screen.queryByText('owner-A')).toBeNull();
+  });
+});
+
+describe('RepeaterAdmin — the radio link ending ends the shown session (#72)', () => {
+  it('stops showing "admin" once the link drops, by re-reading main’s cleared session', async () => {
+    const session = (api.repeaterSession as Mock).mockImplementation(async () => ({
+      session: {
+        contactKey: repeaterA.key,
+        publicKeyHex: repeaterA.publicKeyHex,
+        role: 'admin',
+        mode: 'remote',
+        permissionsBits: 1,
+        aclPermissionsBits: 3,
+        aclRole: 'admin',
+        firmwareVerLevel: 2,
+        loggedInAt: 1,
+      },
+    }));
+    act(() => useStore.setState({ transportState: 'connected' }));
+    renderWithClient(<RepeaterAdmin contact={repeaterA} />);
+    await screen.findByText(/admin \(remote\)/);
+
+    session.mockImplementation(async () => ({ session: null }));
+    act(() => useStore.setState({ transportState: 'idle' }));
+
+    await waitFor(() => expect(screen.queryByText(/admin \(remote\)/)).toBeNull());
   });
 });
