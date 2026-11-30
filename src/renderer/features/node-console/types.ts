@@ -3,7 +3,7 @@
 // rest of the app uses.
 
 import type { RadioPatchRequest } from '../../../shared/api/contract';
-import type { CliArg } from '../../../shared/repeater-cli/catalog';
+import type { CliArg, ConsoleCommand } from '../../../shared/repeater-cli/catalog';
 import type { DeviceIdentity, DeviceInfo, DeviceStats, RadioLimits, RadioSettings } from '../../../shared/types';
 
 export type NodeCommandGroup = 'Info' | 'Radio' | 'Position' | 'Advert' | 'Identity';
@@ -35,7 +35,7 @@ export interface ConsoleOutput {
   lines: string[];
 }
 
-export interface NodeCommand {
+export interface NodeCommand extends ConsoleCommand {
   /** One or two words, e.g. 'set tx'. The longest name that matches wins. */
   name: string;
   group: NodeCommandGroup;

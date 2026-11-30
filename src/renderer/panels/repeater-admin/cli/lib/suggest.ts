@@ -2,7 +2,7 @@
 // palette (Phase 2) groups it for display. Apply/splice semantics are stated
 // once (§2.3) and every call site — Tab, Enter, mouse click, ghost — uses
 // applySuggestion so they can never drift apart.
-import { CLI_COMMANDS, type CliCommand, type CliGroup } from '../../../../../shared/repeater-cli/catalog';
+import { CLI_COMMANDS, type CliCommand, type ConsoleCommand } from '../../../../../shared/repeater-cli/catalog';
 import { matchCommand } from './match';
 import { type CliParse, parseCliLine, resolveCommand } from './parse';
 import type { CliHistoryEntry } from './persistence';
@@ -12,13 +12,19 @@ export interface CliSuggestCtx {
   nodeValues: Record<string, string>; // cmd.key → last extracted get value
 }
 
-export interface CliSuggestion {
+/** A suggestion context that names its catalog. Without `commands`, the
+ *  functions here use the repeater CLI's. */
+export interface CliCatalogCtx<C extends ConsoleCommand> extends CliSuggestCtx {
+  commands: readonly C[];
+}
+
+export interface CliSuggestion<C extends ConsoleCommand = CliCommand> {
   id: string;
   label: string;
   desc: string;
   kind: 'command' | 'value' | 'preset' | 'current';
-  cmd?: CliCommand;
-  group?: CliGroup;
+  cmd?: C;
+  group?: string;
   ranges?: [number, number][];
   meta?: string;
   insert: string;
@@ -28,8 +34,20 @@ export interface CliSuggestion {
   recent?: true;
 }
 
-export function suggest(text: string, caret: number, ctx: CliSuggestCtx): { parse: CliParse; items: CliSuggestion[] } {
-  const parse = parseCliLine(text, caret);
+// The catalog overload comes first: a CliCatalogCtx is also a CliSuggestCtx.
+export function suggest<C extends ConsoleCommand>(
+  text: string,
+  caret: number,
+  ctx: CliCatalogCtx<C>,
+): { parse: CliParse<C>; items: CliSuggestion<C>[] };
+export function suggest(text: string, caret: number, ctx: CliSuggestCtx): { parse: CliParse; items: CliSuggestion[] };
+export function suggest(
+  text: string,
+  caret: number,
+  ctx: CliSuggestCtx | CliCatalogCtx<ConsoleCommand>,
+): { parse: CliParse<ConsoleCommand>; items: CliSuggestion<ConsoleCommand>[] } {
+  const commands = 'commands' in ctx ? ctx.commands : CLI_COMMANDS;
+  const parse = parseCliLine(text, caret, commands);
 
   if (parse.mode === 'arg') {
     const cmd = parse.cmd;
@@ -37,7 +55,7 @@ export function suggest(text: string, caret: number, ctx: CliSuggestCtx): { pars
     const q = parse.token.toLowerCase();
     const enumVals = arg?.enum ?? [];
     const nodeVal = cmd.key ? ctx.nodeValues[cmd.key] : undefined;
-    const items: CliSuggestion[] = [];
+    const items: CliSuggestion<ConsoleCommand>[] = [];
 
     // 1. The value the node last reported — argIndex 0 only, not a dup of an enum.
     if (parse.argIndex === 0 && nodeVal && !enumVals.includes(nodeVal) && (!q || nodeVal.toLowerCase().startsWith(q))) {
@@ -83,8 +101,8 @@ export function suggest(text: string, caret: number, ctx: CliSuggestCtx): { pars
   // Command mode: score every command, apply the recency boost and serial-only
   // penalty, sort descending (stable → catalog order for ties).
   const token = parse.token.trim();
-  const scored: { score: number; item: CliSuggestion }[] = [];
-  for (const cmd of CLI_COMMANDS) {
+  const scored: { score: number; item: CliSuggestion<ConsoleCommand> }[] = [];
+  for (const cmd of commands) {
     const m = matchCommand(token, cmd);
     if (!m) continue;
     const rIdx = ctx.recent.indexOf(cmd.name);
@@ -111,10 +129,21 @@ export function suggest(text: string, caret: number, ctx: CliSuggestCtx): { pars
   return { parse, items: scored.map((x) => x.item) };
 }
 
-export interface CliPaletteGroup {
+export interface CliPaletteGroup<C extends ConsoleCommand = CliCommand> {
   name: string | null;
-  items: CliSuggestion[];
+  items: CliSuggestion<C>[];
 }
+
+/** The palette's own group headings; each catalog words them for its target. */
+export interface CliGroupLabels {
+  recent: string;
+  serialOnly: string;
+}
+
+export const REPEATER_GROUP_LABELS: CliGroupLabels = {
+  recent: 'Recent on this node',
+  serialOnly: 'Not available over radio',
+};
 
 // The palette's display order — the SINGLE source of truth for BOTH rendering
 // (CliPalette draws these groups) and keyboard navigation (the reducer steps
@@ -126,35 +155,48 @@ export interface CliPaletteGroup {
 // (== best-member score) order, then serial-only sunk into one trailing group.
 // Argument mode is a single ungrouped list. The result is a permutation of
 // `items` — nothing is added or dropped — so navigation stays complete.
-export function groupSuggestions(parse: CliParse, items: CliSuggestion[]): CliPaletteGroup[] {
+export function groupSuggestions<C extends ConsoleCommand>(
+  parse: CliParse<C>,
+  items: CliSuggestion<C>[],
+  labels: CliGroupLabels = REPEATER_GROUP_LABELS,
+): CliPaletteGroup<C>[] {
   if (parse.mode === 'arg') return [{ name: null, items }];
   const recent = items.filter((i) => i.recent);
   const rest = items.filter((i) => !i.recent);
   const avail = rest.filter((i) => !i.serialOnly);
   const serial = rest.filter((i) => i.serialOnly);
-  const out: CliPaletteGroup[] = [];
-  if (recent.length) out.push({ name: 'Recent on this node', items: recent });
-  const byGroup = new Map<string, CliSuggestion[]>();
+  const out: CliPaletteGroup<C>[] = [];
+  if (recent.length) out.push({ name: labels.recent, items: recent });
+  const byGroup = new Map<string, CliSuggestion<C>[]>();
   for (const i of avail) {
-    const g = i.group ?? 'Info';
+    // Command-mode items always carry their group; '' only satisfies the type.
+    const g = i.group ?? '';
     const bucket = byGroup.get(g);
     if (bucket) bucket.push(i);
     else byGroup.set(g, [i]);
   }
   for (const [name, list] of byGroup) out.push({ name, items: list });
-  if (serial.length) out.push({ name: 'Not available over radio', items: serial });
+  if (serial.length) out.push({ name: labels.serialOnly, items: serial });
   return out;
 }
 
 /** The flattened display order — what the reducer navigates so ↑/↓ track the
  *  rendered rows exactly. A permutation of `items` (same members, regrouped). */
-export function orderedSuggestions(parse: CliParse, items: CliSuggestion[]): CliSuggestion[] {
-  return groupSuggestions(parse, items).flatMap((g) => g.items);
+export function orderedSuggestions<C extends ConsoleCommand>(
+  parse: CliParse<C>,
+  items: CliSuggestion<C>[],
+  labels?: CliGroupLabels,
+): CliSuggestion<C>[] {
+  return groupSuggestions(parse, items, labels).flatMap((g) => g.items);
 }
 
 /** value.slice(0, replaceFrom) + insert + (replaceAll ? '' : value.slice(caret)),
  *  caret at replaceFrom + insert.length. Stated once in §2.3. */
-export function applySuggestion(value: string, caret: number, s: CliSuggestion): { value: string; caret: number } {
+export function applySuggestion(
+  value: string,
+  caret: number,
+  s: Pick<CliSuggestion<ConsoleCommand>, 'insert' | 'replaceFrom' | 'replaceAll'>,
+): { value: string; caret: number } {
   const head = value.slice(0, s.replaceFrom);
   const tail = s.replaceAll ? '' : value.slice(caret);
   return { value: head + s.insert + tail, caret: s.replaceFrom + s.insert.length };
@@ -164,7 +206,7 @@ export function applySuggestion(value: string, caret: number, s: CliSuggestion):
  *  the trimmed reply only when it is a single line with no ':' separator. If
  *  extraction fails, record nothing — a missing suggestion is recoverable, a
  *  wrong prefill is not. */
-export function extractNodeValue(cmd: CliCommand, reply: string): string | null {
+export function extractNodeValue(cmd: ConsoleCommand, reply: string): string | null {
   if (!cmd.key) return null;
   if (cmd.replyValue) {
     const m = cmd.replyValue.exec(reply);
@@ -177,11 +219,15 @@ export function extractNodeValue(cmd: CliCommand, reply: string): string | null 
 
 /** History stores raw lines. Map each ok line through the same longest-name
  *  resolution parse.ts uses, newest-first, collecting distinct names until max. */
-export function deriveRecent(history: CliHistoryEntry[], max = 5): string[] {
+export function deriveRecent(
+  history: CliHistoryEntry[],
+  max = 5,
+  commands: readonly ConsoleCommand[] = CLI_COMMANDS,
+): string[] {
   const out: string[] = [];
   for (let i = history.length - 1; i >= 0 && out.length < max; i--) {
     if (history[i].status !== 'ok') continue;
-    const cmd = resolveCommand(history[i].text);
+    const cmd = resolveCommand(history[i].text, commands);
     if (cmd && !out.includes(cmd.name)) out.push(cmd.name);
   }
   return out;

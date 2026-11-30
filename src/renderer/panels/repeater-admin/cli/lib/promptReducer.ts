@@ -5,14 +5,15 @@
 // reverse-search is modal) all live here. The reducer returns an OPTIONAL
 // effect for the two things it does not own (the queue and the transcript);
 // CliTab applies it. It calls suggest() itself, so callers keep no derived list
-// in sync.
-import type { CliCommand } from '../../../../../shared/repeater-cli/catalog';
+// in sync. The catalog is state too (`commands`, the repeater CLI's by
+// default), so My Node's console runs this same reducer over its own commands.
+import { CLI_COMMANDS, type CliCommand, type ConsoleCommand } from '../../../../../shared/repeater-cli/catalog';
 import { commonPrefix } from './match';
 import { parseCliLine, resolveCommand } from './parse';
 import { type CliHistoryEntry, patchLastStatus, pushHistory } from './persistence';
 import { applySuggestion, type CliSuggestCtx, type CliSuggestion, orderedSuggestions, suggest } from './suggest';
 
-export interface CliPromptState {
+export interface CliPromptState<C extends ConsoleCommand = CliCommand> {
   value: string;
   caret: number;
   history: CliHistoryEntry[];
@@ -23,8 +24,10 @@ export interface CliPromptState {
   navigated: boolean;
   activeId: string;
   rsearch: { query: string; index: number; restore: string } | null;
-  confirmPending: { text: string; cmd: CliCommand } | null;
+  confirmPending: { text: string; cmd: C } | null;
   ctx: CliSuggestCtx;
+  /** The catalog every parse, suggestion and confirmation reads. */
+  commands: readonly C[];
 }
 
 export type CliEffect = { kind: 'submit'; text: string } | { kind: 'clearTranscript' };
@@ -53,7 +56,16 @@ export type CliPromptAction =
   | { kind: 'rsearch/setQuery'; query: string }
   | { kind: 'confirm/cancel' };
 
-export function initialPromptState(ctx?: Partial<CliSuggestCtx>, history: CliHistoryEntry[] = []): CliPromptState {
+// The catalog overload comes first, as in suggest().
+export function initialPromptState<C extends ConsoleCommand>(
+  ctx: Partial<CliSuggestCtx> & { commands: readonly C[] },
+  history?: CliHistoryEntry[],
+): CliPromptState<C>;
+export function initialPromptState(ctx?: Partial<CliSuggestCtx>, history?: CliHistoryEntry[]): CliPromptState;
+export function initialPromptState(
+  ctx?: Partial<CliSuggestCtx> & { commands?: readonly ConsoleCommand[] },
+  history: CliHistoryEntry[] = [],
+): CliPromptState<ConsoleCommand> {
   return {
     value: '',
     caret: 0,
@@ -67,6 +79,7 @@ export function initialPromptState(ctx?: Partial<CliSuggestCtx>, history: CliHis
     rsearch: null,
     confirmPending: null,
     ctx: { recent: ctx?.recent ?? [], nodeValues: ctx?.nodeValues ?? {} },
+    commands: ctx?.commands ?? CLI_COMMANDS,
   };
 }
 
@@ -74,20 +87,20 @@ export function initialPromptState(ctx?: Partial<CliSuggestCtx>, history: CliHis
  *  ↑/↓ step to the next visual row and `[0]` is the first visible row. Every
  *  navigation, ghost, and selection path reads this one list, which is why the
  *  keyboard can never drift from what the eye sees. */
-export function paletteItems(s: CliPromptState): CliSuggestion[] {
-  const { parse, items } = suggest(s.value, s.caret, s.ctx);
+export function paletteItems<C extends ConsoleCommand>(s: CliPromptState<C>): CliSuggestion<C>[] {
+  const { parse, items } = suggest(s.value, s.caret, { ...s.ctx, commands: s.commands });
   return orderedSuggestions(parse, items);
 }
 
 /** Derived, never stored. No `items.length > 0` term — a zero-item palette must
  *  still render §4.1's "press ↵ to send it raw" hint. */
-export function isPaletteOpen(s: CliPromptState): boolean {
+export function isPaletteOpen<C extends ConsoleCommand>(s: CliPromptState<C>): boolean {
   return (s.manualOpen || (s.value.trim() !== '' && !s.dismissed)) && !s.rsearch && !s.confirmPending;
 }
 
 /** activeId invariant: whenever the item list changes and navigated is false,
  *  activeId is items[0].id. Nothing else initialises it. */
-function reselect(s: CliPromptState): CliPromptState {
+function reselect<C extends ConsoleCommand>(s: CliPromptState<C>): CliPromptState<C> {
   if (s.navigated) return s;
   return { ...s, activeId: paletteItems(s)[0]?.id ?? '' };
 }
@@ -95,11 +108,11 @@ function reselect(s: CliPromptState): CliPromptState {
 /** The ghost suffix: rendered only when the caret is at end and the top item's
  *  label prefix-matches the current token case-insensitively. Accepting appends
  *  only the suffix, preserving typed casing. */
-export function ghostSuffix(s: CliPromptState): string {
+export function ghostSuffix<C extends ConsoleCommand>(s: CliPromptState<C>): string {
   if (!isPaletteOpen(s) || s.caret !== s.value.length) return '';
   const top = paletteItems(s)[0];
   if (!top) return '';
-  const token = parseCliLine(s.value, s.caret).token;
+  const token = parseCliLine(s.value, s.caret, s.commands).token;
   if (top.label.length > token.length && top.label.toLowerCase().startsWith(token.toLowerCase())) {
     return top.label.slice(token.length);
   }
@@ -115,7 +128,9 @@ export function rsearchMatches(history: CliHistoryEntry[], query: string): CliHi
   return out;
 }
 
-export function rsearchView(s: CliPromptState): {
+export function rsearchView<C extends ConsoleCommand>(
+  s: CliPromptState<C>,
+): {
   match: CliHistoryEntry | null;
   text: string | null;
   index: number;
@@ -127,7 +142,7 @@ export function rsearchView(s: CliPromptState): {
   return { match, text: match?.text ?? null, index: s.rsearch.index, total: matches.length };
 }
 
-function applyItem(s: CliPromptState, item: CliSuggestion): CliPromptState {
+function applyItem<C extends ConsoleCommand>(s: CliPromptState<C>, item: CliSuggestion<C>): CliPromptState<C> {
   const { value, caret } = applySuggestion(s.value, s.caret, item);
   const hasArgs = !!(item.cmd && (item.cmd.args || item.cmd.spec));
   // No-args → close; with-args → leave open so arg suggestions appear.
@@ -136,21 +151,21 @@ function applyItem(s: CliPromptState, item: CliSuggestion): CliPromptState {
 
 /** Load the current reverse-search match onto the line and leave the search.
  *  With no match, `miss` is the state to land in instead. */
-function acceptRsearch(s: CliPromptState, miss: CliPromptState): CliPromptState {
+function acceptRsearch<C extends ConsoleCommand>(s: CliPromptState<C>, miss: CliPromptState<C>): CliPromptState<C> {
   const { text } = rsearchView(s);
   if (text === null) return miss;
   return reselect({ ...s, value: text, caret: text.length, rsearch: null, navigated: false, dismissed: false });
 }
 
 /** Leave reverse-search, restoring the line it was opened over. */
-function abortRsearch(s: CliPromptState): CliPromptState {
+function abortRsearch<C extends ConsoleCommand>(s: CliPromptState<C>): CliPromptState<C> {
   if (!s.rsearch) return s;
   const { restore } = s.rsearch;
   return reselect({ ...s, value: restore, caret: restore.length, rsearch: null });
 }
 
 /** Step the palette highlight one visual row, clamped at either end. */
-function movePalette(s: CliPromptState, step: -1 | 1): CliPromptState {
+function movePalette<C extends ConsoleCommand>(s: CliPromptState<C>, step: -1 | 1): CliPromptState<C> {
   const items = paletteItems(s);
   if (!items.length) return s;
   const cur = items.findIndex((i) => i.id === s.activeId);
@@ -159,12 +174,12 @@ function movePalette(s: CliPromptState, step: -1 | 1): CliPromptState {
 }
 
 /** Put history entry `index` (0 = newest) on the line. */
-function recallHistory(s: CliPromptState, index: number): CliPromptState {
+function recallHistory<C extends ConsoleCommand>(s: CliPromptState<C>, index: number): CliPromptState<C> {
   const entry = s.history[s.history.length - 1 - index];
   return reselect({ ...s, value: entry.text, caret: entry.text.length, histIndex: index, navigated: false });
 }
 
-function clearLine(s: CliPromptState): CliPromptState {
+function clearLine<C extends ConsoleCommand>(s: CliPromptState<C>): CliPromptState<C> {
   return {
     ...s,
     value: '',
@@ -178,7 +193,10 @@ function clearLine(s: CliPromptState): CliPromptState {
   };
 }
 
-export function cliPromptReducer(s: CliPromptState, a: CliPromptAction): { state: CliPromptState; effect?: CliEffect } {
+export function cliPromptReducer<C extends ConsoleCommand>(
+  s: CliPromptState<C>,
+  a: CliPromptAction,
+): { state: CliPromptState<C>; effect?: CliEffect } {
   switch (a.kind) {
     case 'value/change':
       return {
@@ -226,7 +244,7 @@ export function cliPromptReducer(s: CliPromptState, a: CliPromptAction): { state
       if (items.length === 1) return { state: applyItem(s, items[0]) };
       if (s.navigated) return { state: applyItem(s, items.find((i) => i.id === s.activeId) ?? items[0]) };
       const prefix = commonPrefix(items);
-      const parse = parseCliLine(s.value, s.caret);
+      const parse = parseCliLine(s.value, s.caret, s.commands);
       if (prefix && prefix.length > parse.token.length) {
         const value = s.value.slice(0, parse.start) + prefix + s.value.slice(s.caret);
         return { state: reselect({ ...s, value, caret: parse.start + prefix.length, navigated: false }) };
@@ -254,7 +272,7 @@ export function cliPromptReducer(s: CliPromptState, a: CliPromptAction): { state
       }
       const text = s.value.trim();
       if (text === '') return { state: s };
-      const cmd = resolveCommand(text);
+      const cmd = resolveCommand(text, s.commands);
       if (cmd?.danger) return { state: { ...s, confirmPending: { text, cmd } } };
       return { state: clearLine(s), effect: { kind: 'submit', text } };
     }

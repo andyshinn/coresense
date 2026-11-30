@@ -1,14 +1,14 @@
 // Ranking one command against a query. Prefix › word-start › mid-substring ›
 // subsequence › description hit; the empty query ties every command at 1 so the
 // recency bonus (§2.3) dominates the browse list.
-import type { CliCommand } from '../../../../../shared/repeater-cli/catalog';
+import type { ConsoleCommand } from '../../../../../shared/repeater-cli/catalog';
 
 export interface CliMatch {
   score: number;
   ranges: [number, number][];
 }
 
-export function matchCommand(query: string, cmd: CliCommand): CliMatch | null {
+export function matchCommand(query: string, cmd: Pick<ConsoleCommand, 'name' | 'desc'>): CliMatch | null {
   if (!query) return { score: 1, ranges: [] };
 
   const name = cmd.name;

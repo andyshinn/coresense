@@ -1,5 +1,5 @@
-import { RefreshCw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { ConsoleRow } from './ConsoleRow';
 import { byteLength, REPLY_TRUNCATE_BYTES } from './lib/airtime';
 import type { CliEntry } from './lib/queue';
 
@@ -17,24 +17,6 @@ export interface CliRowProps {
   onCancel: (id: string) => void;
 }
 
-const TICK_MS = 47; // in-flight elapsed counter refresh
-
-// Live only while active. Drives the in-flight elapsed counter.
-function useTick(active: boolean) {
-  const [, force] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => force((n) => n + 1), TICK_MS);
-    return () => clearInterval(t);
-  }, [active]);
-}
-
-function MsCounter({ from, done }: { from: number; done: number | null }) {
-  useTick(done == null);
-  const ms = (done ?? Date.now()) - from;
-  return <span className="font-mono text-[11px] tabular-nums text-cs-text-dim">{ms.toLocaleString('en-US')} ms</span>;
-}
-
 function RetryButton({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -48,65 +30,20 @@ function RetryButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function CliRow({ entry, timeoutMs, followUps, onRetry, onEdit, onCancel }: CliRowProps) {
-  const inFlight = entry.state === 'sending';
-  const failed = entry.state === 'timeout' || (entry.state === 'error' && entry.error?.kind !== 'refused');
+type RepeaterRowExtrasProps = Omit<CliRowProps, 'onCancel'>;
+
+/** What a repeater row adds under the shared row: the firmware truncation
+ *  note, a superseded command, the timeout and transport failures with Retry,
+ *  and the follow-up chips. */
+export function RepeaterRowExtras({ entry, timeoutMs, followUps, onRetry, onEdit }: RepeaterRowExtrasProps) {
   const isTimeout = entry.state === 'timeout' || entry.error?.kind === 'timeout';
   const isSuperseded = entry.error?.kind === 'superseded';
   const isTransport = entry.error?.kind === 'transport';
   const truncated = entry.reply != null && byteLength(entry.reply) >= REPLY_TRUNCATE_BYTES;
 
   return (
-    <div className={`px-4 py-1.5 ${inFlight ? 'opacity-50' : ''}`}>
-      <div className="flex items-baseline gap-2">
-        <span className={`shrink-0 font-mono text-[12.5px] ${failed ? 'text-cs-danger' : 'text-cs-accent'}`}>$</span>
-        <span
-          data-testid="cli-echo"
-          className={`min-w-0 flex-1 break-all font-mono text-[12.5px] ${failed ? 'text-cs-danger' : 'text-cs-text'}`}
-        >
-          {entry.text}
-        </span>
-        {inFlight ? (
-          <span className="flex shrink-0 items-center gap-2">
-            <span
-              data-testid="cli-cursor"
-              className="inline-block animate-pulse bg-cs-accent"
-              style={{ width: 7, height: 12 }}
-            />
-            <MsCounter from={entry.startedAt ?? Date.now()} done={null} />
-          </span>
-        ) : entry.state === 'sent' ? (
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-cs-text-dim">
-            sent · no reply expected
-          </span>
-        ) : entry.state === 'queued' ? (
-          <button
-            type="button"
-            aria-label="Cancel queued command"
-            onClick={() => onCancel(entry.id)}
-            className="shrink-0 text-cs-text-dim hover:text-cs-danger"
-          >
-            <X size={12} aria-hidden="true" />
-          </button>
-        ) : entry.startedAt != null && entry.endedAt != null ? (
-          <MsCounter from={entry.startedAt} done={entry.endedAt} />
-        ) : null}
-      </div>
-
-      {entry.reply != null && entry.reply.length > 0 ? (
-        <div className="pl-4 pt-0.5">
-          {entry.reply.split('\n').map((line, i) => (
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: reply lines are positional within immutable text
-              key={i}
-              className={`whitespace-pre-wrap break-all font-mono text-[12.5px] leading-snug ${/^err/i.test(line) ? 'text-cs-danger' : 'text-cs-text-muted'}`}
-            >
-              {line}
-            </div>
-          ))}
-          {truncated ? <div className="pt-0.5 text-[10px] text-cs-text-dim">may be truncated by firmware</div> : null}
-        </div>
-      ) : null}
+    <>
+      {truncated ? <div className="pl-4 pt-0.5 text-[10px] text-cs-text-dim">may be truncated by firmware</div> : null}
 
       {isSuperseded ? (
         <div className="pl-4 pt-1 text-[11px] text-cs-danger">
@@ -154,6 +91,11 @@ export function CliRow({ entry, timeoutMs, followUps, onRetry, onEdit, onCancel 
           ))}
         </div>
       ) : null}
-    </div>
+    </>
   );
+}
+
+/** A repeater CLI transcript row: the shared ConsoleRow plus RepeaterRowExtras. */
+export function CliRow({ onCancel, ...extras }: CliRowProps) {
+  return <ConsoleRow entry={extras.entry} onCancel={onCancel} decorate={() => <RepeaterRowExtras {...extras} />} />;
 }
