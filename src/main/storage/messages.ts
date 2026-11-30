@@ -182,9 +182,19 @@ export const messagesStore = {
       // returning nothing, so a stale search hit still shows the conversation.
     }
 
+    // Newest-first then reversed, so the rowid tie-break must run DESC too:
+    // without it, rows sharing one receive-millisecond (an offline-queue drain
+    // on connect, a burst over a fast link) come back in index order and the
+    // reverse flips them, showing q1, q2, q3 as q3, q2, q1. Every query below
+    // that orders by ts carries the same tie-break, for the same reason.
+    //
+    // `before` is a ts-only cursor with a strict `<`, so a page boundary that
+    // falls inside a same-ts burst skips the rest of that burst. Nothing in
+    // the app pages with it today (the renderer only asks for `around`); a
+    // real pager would need a (ts, rowid) cursor like the `around` legs above.
     const messages = opts.before
-      ? selectMessages(db, `WHERE key = ? AND ts < ? ORDER BY ts DESC LIMIT ?`, key, opts.before, limit)
-      : selectMessages(db, `WHERE key = ? ORDER BY ts DESC LIMIT ?`, key, limit);
+      ? selectMessages(db, `WHERE key = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`, key, opts.before, limit)
+      : selectMessages(db, `WHERE key = ? ORDER BY ts DESC, rowid DESC LIMIT ?`, key, limit);
     return messages.reverse();
   },
 
@@ -317,14 +327,14 @@ export const messagesStore = {
   },
 
   recent(limit = 500): Message[] {
-    return selectMessages(openDb(), `ORDER BY ts DESC LIMIT ?`, limit).reverse();
+    return selectMessages(openDb(), `ORDER BY ts DESC, rowid DESC LIMIT ?`, limit).reverse();
   },
 
   /** All messages with ts >= cutoff, ordered by ts asc. Used by the block-rule
    *  backfill pass to credit retro-matches. Capped to avoid runaway scans on
    *  cutoff=0. */
   sinceTs(cutoffMs: number, limit = 50_000): Message[] {
-    return selectMessages(openDb(), `WHERE ts >= ? ORDER BY ts ASC LIMIT ?`, cutoffMs, limit);
+    return selectMessages(openDb(), `WHERE ts >= ? ORDER BY ts ASC, rowid ASC LIMIT ?`, cutoffMs, limit);
   },
 
   findById(id: string): Message | null {
@@ -343,7 +353,7 @@ export const messagesStore = {
     const db = openDb();
     db.prepare(
       `DELETE FROM messages WHERE key = ? AND id NOT IN (
-         SELECT id FROM messages WHERE key = ? ORDER BY ts DESC LIMIT ?
+         SELECT id FROM messages WHERE key = ? ORDER BY ts DESC, id DESC LIMIT ?
        )`,
     ).run(key, key, keep);
   },

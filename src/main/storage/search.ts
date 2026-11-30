@@ -311,7 +311,9 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
     const union = buildMessageUnion(built.match, buildMessageFilter(opts, msgKinds), senderPks);
     // Order over the union: body matches (negative bm25) sort ahead of sender
     // matches (score=0) under relevance. Recency uses ts then score as tiebreak.
-    const orderBy = opts.sort === 'relevance' ? 'score ASC, ts DESC' : 'ts DESC, score ASC';
+    // `id DESC` last makes the order total: Load more pages by OFFSET, so rows
+    // tied on every other key could otherwise repeat or vanish across pages.
+    const orderBy = opts.sort === 'relevance' ? 'score ASC, ts DESC, id DESC' : 'ts DESC, score ASC, id DESC';
     const rows = all<MessageRow>(
       db.prepare(`SELECT * FROM (${union.sql}) ORDER BY ${orderBy} LIMIT ? OFFSET ?`),
       ...union.params,

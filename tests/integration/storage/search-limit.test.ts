@@ -40,4 +40,25 @@ describe('search — limit/offset sanitising', () => {
     expect(search(2, 'x').messages.map((m) => m.id)).toEqual(['m4', 'm3']);
     expect(search(2, 2).messages.map((m) => m.id)).toEqual(['m2', 'm1']);
   });
+
+  // Load more pages by OFFSET. Rows tied on ts and score need a unique
+  // tie-break or a page boundary can repeat one row and drop another.
+  it('pages a same-millisecond burst without repeats or gaps, newest-arrived first', () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    for (const id of ids) {
+      messagesStore.insert({ id, key: 'ch:Ops', body: 'beacon', ts: 1_700_000_000_000, state: 'received' } as Message);
+    }
+    const expected = [...ids].reverse();
+    for (const sort of ['recency', 'relevance'] as const) {
+      const paged: string[] = [];
+      for (let offset = 0; offset < ids.length; offset += 3) {
+        const page = searchMessages(
+          { query: 'beacon', sort, limit: 3, offset } as Parameters<typeof searchMessages>[0],
+          CTX,
+        );
+        paged.push(...page.messages.map((m) => m.id));
+      }
+      expect(paged, sort).toEqual(expected);
+    }
+  });
 });
