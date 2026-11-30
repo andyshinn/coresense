@@ -5,7 +5,7 @@ import { clamp } from '../../../../shared/math';
 import type { ConsoleCommand } from '../../../../shared/repeater-cli/catalog';
 import { KbdHints } from './KbdHints';
 import type { CliParse } from './lib/parse';
-import { type CliGroupLabels, type CliSuggestion, groupSuggestions, REPEATER_GROUP_LABELS } from './lib/suggest';
+import { type CliGroupLabels, type CliSuggestion, groupSuggestions } from './lib/suggest';
 
 // The suggestion popover over the prompt, shared by the repeater CLI and My
 // Node's console. What a command's chips say and what the detail pane shows
@@ -19,10 +19,6 @@ const PALETTE_MIN_W = 380;
 const PALETTE_MAX_W = 660;
 const PALETTE_EDGE_GAP = 20; // kept clear of the window's right edge
 
-// Stable id for the listbox so Task 4's prompt input can own the authoritative
-// aria-activedescendant/aria-controls pair (the FOCUSED element must own it).
-export const CLI_PALETTE_LISTBOX_ID = 'cli-palette-listbox';
-
 export interface ConsolePaletteProps<C extends ConsoleCommand> {
   open: boolean;
   parse: CliParse<C>;
@@ -34,10 +30,11 @@ export interface ConsolePaletteProps<C extends ConsoleCommand> {
   chipsFor?: (cmd: C) => ConsoleChip[];
   /** The side pane for the highlighted row; none when omitted. */
   detailFor?: (item: CliSuggestion<C>) => ReactNode;
-  groupLabels?: CliGroupLabels;
+  groupLabels: CliGroupLabels;
   /** Shown when nothing matches. */
-  emptyText?: string;
-  listboxId?: string;
+  emptyText: string;
+  /** The listbox's id, which the prompt's input names in aria-controls. */
+  listboxId: string;
 }
 
 export interface ConsoleChip {
@@ -158,9 +155,9 @@ export function ConsolePalette<C extends ConsoleCommand>({
   onActivate,
   chipsFor,
   detailFor,
-  groupLabels = REPEATER_GROUP_LABELS,
-  emptyText = 'No command matches — press ↵ to send it raw.',
-  listboxId = CLI_PALETTE_LISTBOX_ID,
+  groupLabels,
+  emptyText,
+  listboxId,
 }: ConsolePaletteProps<C>) {
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const width = useWidth(anchorRef);

@@ -26,6 +26,25 @@ export interface CliQueueState<C extends ConsoleCommand = CliCommand> {
 
 const TERMINAL = new Set<CliEntryState>(['ok', 'error', 'timeout', 'sent', 'cancelled']);
 
+let infoSeq = 0;
+
+/** A line the console prints itself (a banner, a help listing). Built here so
+ *  it is always terminal: never sent, never in history. */
+export function infoEntry<C extends ConsoleCommand = CliCommand>(text: string, at: number = Date.now()): CliEntry<C> {
+  return {
+    id: `info-${at.toString(36)}-${(infoSeq++).toString(36)}`,
+    kind: 'info',
+    text,
+    cmd: null,
+    state: 'ok',
+    queuedAt: at,
+    startedAt: null,
+    endedAt: null,
+    reply: null,
+    error: null,
+  };
+}
+
 export function enqueue<C extends ConsoleCommand>(s: CliQueueState<C>, e: CliEntry<C>): CliQueueState<C> {
   return { entries: [...s.entries, e] };
 }
@@ -37,7 +56,7 @@ export function beginNext<C extends ConsoleCommand>(
   s: CliQueueState<C>,
 ): { state: CliQueueState<C>; next: CliEntry<C> | null } {
   if (s.entries.some((e) => e.state === 'sending')) return { state: s, next: null };
-  const idx = s.entries.findIndex((e) => e.state === 'queued');
+  const idx = s.entries.findIndex((e) => e.state === 'queued' && e.kind !== 'info');
   if (idx === -1) return { state: s, next: null };
   const next: CliEntry<C> = { ...s.entries[idx], state: 'sending', startedAt: Date.now() };
   return { state: { entries: s.entries.map((e, i) => (i === idx ? next : e)) }, next };
@@ -75,8 +94,12 @@ export function abortAll<C extends ConsoleCommand>(s: CliQueueState<C>): CliQueu
 }
 
 /** The history status for an entry, or null when it must not be recorded. A
- *  cancelled entry stays in the transcript and is NOT added to history (§2.5). */
-export function historyStatusFor(e: Pick<CliEntry<ConsoleCommand>, 'state'>): 'ok' | 'error' | 'timeout' | 'sent' | null {
+ *  cancelled entry stays in the transcript and is NOT added to history (§2.5),
+ *  and neither is a line the console printed itself. */
+export function historyStatusFor(
+  e: Pick<CliEntry<ConsoleCommand>, 'state' | 'kind'>,
+): 'ok' | 'error' | 'timeout' | 'sent' | null {
+  if (e.kind === 'info') return null;
   switch (e.state) {
     case 'ok':
     case 'error':

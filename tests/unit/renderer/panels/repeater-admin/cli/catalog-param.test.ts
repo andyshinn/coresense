@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { NODE_COMMANDS } from '../../../../../../src/renderer/features/node-console/registry';
-import { statusGlyph } from '../../../../../../src/renderer/panels/repeater-admin/cli/ConsoleRow';
+import { isFailed, statusGlyph } from '../../../../../../src/renderer/panels/repeater-admin/cli/ConsoleRow';
 import { parseCliLine, resolveCommand } from '../../../../../../src/renderer/panels/repeater-admin/cli/lib/parse';
 import {
   cliPromptReducer,
   initialPromptState,
   paletteItems,
 } from '../../../../../../src/renderer/panels/repeater-admin/cli/lib/promptReducer';
+import { beginNext, historyStatusFor, infoEntry } from '../../../../../../src/renderer/panels/repeater-admin/cli/lib/queue';
 import {
   deriveRecent,
   groupSuggestions,
@@ -67,6 +68,35 @@ describe('the CLI helpers over another catalog', () => {
     const { effect } = cliPromptReducer(s, { kind: 'key/enter' });
     expect(effect).toEqual({ kind: 'submit', text: 'stats packets' });
   });
+
+  it('take a new catalog through commands/set', () => {
+    let s = initialPromptState({ commands: NODE_COMMANDS });
+    s = cliPromptReducer(s, { kind: 'value/change', value: 'set t', caret: 5 }).state;
+    expect(paletteItems(s)[0]?.label).toBe('set tx');
+    const fewer = NODE_COMMANDS.filter((c) => c.name !== 'set tx');
+    s = cliPromptReducer(s, { kind: 'commands/set', commands: fewer }).state;
+    expect(s.commands).toBe(fewer);
+    expect(paletteItems(s).map((i) => i.label)).not.toContain('set tx');
+    // The highlight follows the new list rather than pointing at a vanished row.
+    expect(s.activeId).toBe(paletteItems(s)[0]?.id ?? '');
+  });
+});
+
+describe('info rows in the queue', () => {
+  it('are built terminal, never sent and never recorded', () => {
+    const info = infoEntry('Connected to egrme.sh Hand', 1000);
+    expect(info).toMatchObject({ kind: 'info', state: 'ok', cmd: null });
+    expect(historyStatusFor(info)).toBeNull();
+    expect(historyStatusFor({ state: 'ok' })).toBe('ok');
+  });
+
+  it('beginNext skips a queued info row', () => {
+    const queuedInfo = { ...infoEntry('note'), state: 'queued' as const };
+    const command = { ...infoEntry('ver'), id: 'c1', kind: 'command' as const, state: 'queued' as const };
+    const { next } = beginNext({ entries: [queuedInfo, command] });
+    expect(next?.id).toBe('c1');
+    expect(beginNext({ entries: [queuedInfo] }).next).toBeNull();
+  });
 });
 
 describe('statusGlyph', () => {
@@ -83,5 +113,14 @@ describe('statusGlyph', () => {
       null,
     ]);
     expect(statusGlyph({ kind: 'info', state: 'ok', error: null })).toEqual({ char: '·', className: 'text-cs-text-dim' });
+  });
+
+  it('agrees with isFailed on a refused reply: answered, not failed', () => {
+    const refused = { state: 'error' as const, error: { kind: 'refused' as const, message: 'Err - unknown command' } };
+    expect(isFailed(refused)).toBe(false);
+    expect(statusGlyph(refused)).toEqual({ char: '!', className: 'text-cs-warn' });
+    const transport = { state: 'error' as const, error: { kind: 'transport' as const, message: 'radio disconnected' } };
+    expect(isFailed(transport)).toBe(true);
+    expect(statusGlyph(transport)?.char).toBe('✕');
   });
 });

@@ -1,13 +1,14 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import type { CliCommand } from '../../../../shared/repeater-cli/catalog';
 import type { RadioSettings } from '../../../../shared/types';
 import { CliDetail } from './CliDetail';
 import { type ConsoleChip, ConsolePalette } from './ConsolePalette';
 import { cliRoundTrip } from './lib/airtime';
 import type { CliParse } from './lib/parse';
-import type { CliSuggestion } from './lib/suggest';
+import { type CliSuggestCtx, type CliSuggestion, REPEATER_GROUP_LABELS } from './lib/suggest';
 
-export { CLI_PALETTE_LISTBOX_ID } from './ConsolePalette';
+/** The repeater palette's text when nothing matches: unknown text still goes to the node. */
+export const REPEATER_EMPTY_TEXT = 'No command matches — press ↵ to send it raw.';
 
 export interface CliPaletteProps {
   open: boolean;
@@ -73,23 +74,32 @@ export function repeaterChips(cmd: CliCommand): ConsoleChip[] {
 }
 
 /** The repeater detail pane for a highlighted row: its docs, the value on the
- *  node now, and the round trip over the air. */
+ *  node now (from the prompt's suggestion context), and the round trip over
+ *  the air. */
 export function repeaterDetailFor(
-  nodeValues: Record<string, string>,
   radioSettings: RadioSettings | null,
   hops: number,
-): (item: CliSuggestion) => ReactNode {
-  return (item) => {
+): (item: CliSuggestion, ctx: Pick<CliSuggestCtx, 'nodeValues'>) => ReactNode {
+  return (item, ctx) => {
     const cmd = item.cmd;
     const roundTrip = cmd && radioSettings ? cliRoundTrip(item.label, radioSettings, hops, !!cmd.noReply).label : null;
-    return <CliDetail item={item} nodeValue={cmd?.key ? nodeValues[cmd.key] : undefined} roundTripLabel={roundTrip} />;
+    return <CliDetail item={item} nodeValue={cmd?.key ? ctx.nodeValues[cmd.key] : undefined} roundTripLabel={roundTrip} />;
   };
 }
 
-/** The repeater CLI's palette: ConsolePalette with the over-the-air chips and
- *  the repeater detail pane. */
+/** The repeater CLI's palette: ConsolePalette with the over-the-air chips, the
+ *  repeater detail pane and the repeater's wording. */
 export function CliPalette({ nodeValues, radioSettings, hops, ...rest }: CliPaletteProps) {
+  const listboxId = useId();
+  const detail = repeaterDetailFor(radioSettings, hops);
   return (
-    <ConsolePalette {...rest} chipsFor={repeaterChips} detailFor={repeaterDetailFor(nodeValues, radioSettings, hops)} />
+    <ConsolePalette
+      {...rest}
+      listboxId={listboxId}
+      chipsFor={repeaterChips}
+      detailFor={(item) => detail(item, { nodeValues })}
+      groupLabels={REPEATER_GROUP_LABELS}
+      emptyText={REPEATER_EMPTY_TEXT}
+    />
   );
 }

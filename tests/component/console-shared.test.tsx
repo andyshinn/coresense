@@ -87,6 +87,56 @@ describe('ConsolePrompt over another catalog', () => {
   });
 });
 
+describe('ConsolePrompt ids and catalog', () => {
+  function Two() {
+    return (
+      <>
+        {['A', 'B'].map((n) => (
+          <ConsolePrompt
+            key={n}
+            history={[]}
+            ctx={ctx}
+            commands={NODE_COMMANDS}
+            placeholder="node command"
+            ariaLabel={`Console ${n}`}
+            groupLabels={{ recent: 'Recent', serialOnly: 'Unavailable' }}
+            emptyText="none"
+            onSubmit={() => {}}
+            onClearTranscript={() => {}}
+          />
+        ))}
+      </>
+    );
+  }
+
+  it('gives each mounted prompt its own listbox id', () => {
+    render(<Two />);
+    const a = screen.getByRole('combobox', { name: 'Console A' }).getAttribute('aria-controls');
+    const b = screen.getByRole('combobox', { name: 'Console B' }).getAttribute('aria-controls');
+    expect(a).toBeTruthy();
+    expect(a).not.toBe(b);
+  });
+
+  it('follows a new commands list', () => {
+    const props = {
+      history: [],
+      ctx,
+      placeholder: 'node command',
+      ariaLabel: 'Node console command',
+      groupLabels: { recent: 'Recent', serialOnly: 'Unavailable' },
+      emptyText: 'none',
+      onSubmit: () => {},
+      onClearTranscript: () => {},
+    };
+    const { rerender } = render(<ConsolePrompt {...props} commands={NODE_COMMANDS} />);
+    const input = screen.getByRole('combobox') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'set t', selectionStart: 5 } });
+    expect(screen.getByRole('option', { name: /set tx/ })).toBeTruthy();
+    rerender(<ConsolePrompt {...props} commands={NODE_COMMANDS.filter((c) => c.name !== 'set tx')} />);
+    expect(screen.queryByRole('option', { name: /set tx/ })).toBeNull();
+  });
+});
+
 describe('ConsoleRow', () => {
   it('echoes a command with ›, and marks its reply only when asked', () => {
     const { container, rerender } = render(<ConsoleRow entry={entry()} onCancel={() => {}} />);

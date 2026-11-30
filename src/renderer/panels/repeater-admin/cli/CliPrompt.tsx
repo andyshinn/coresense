@@ -1,11 +1,11 @@
 import { MAX_MESSAGE_LENGTH } from '@/lib/messageLimits';
 import { CLI_COMMANDS } from '../../../../shared/repeater-cli/catalog';
 import type { RadioSettings } from '../../../../shared/types';
-import { repeaterChips, repeaterDetailFor } from './CliPalette';
+import { REPEATER_EMPTY_TEXT, repeaterChips, repeaterDetailFor } from './CliPalette';
 import { ConsolePrompt } from './ConsolePrompt';
 import { cliRoundTrip } from './lib/airtime';
 import type { CliHistoryEntry } from './lib/persistence';
-import type { CliSuggestCtx } from './lib/suggest';
+import { type CliSuggestCtx, REPEATER_GROUP_LABELS } from './lib/suggest';
 
 export type CliGuest = 'checking' | 'guest' | 'admin';
 
@@ -65,7 +65,9 @@ export function CliPrompt({
       queuedCount={queuedCount}
       roundTripFor={(text, cmd) => (radioSettings ? cliRoundTrip(text, radioSettings, hops, !!cmd?.noReply).label : '—')}
       chipsFor={repeaterChips}
-      detailFor={repeaterDetailFor(rest.ctx.nodeValues, radioSettings, hops)}
+      detailFor={repeaterDetailFor(radioSettings, hops)}
+      groupLabels={REPEATER_GROUP_LABELS}
+      emptyText={REPEATER_EMPTY_TEXT}
       placeholder="repeater command"
       ariaLabel="Repeater CLI command"
       // The text-message cap keeps every command to one outbound frame.

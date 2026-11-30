@@ -20,8 +20,9 @@ export interface ConsoleGlyph {
 export const ECHO_GLYPH = '›';
 
 /** The outcome mark a console can show beside a reply (`statusGlyphs`):
- *  ✓ done, ✕ failed, ⧗ still waiting, · a line the console printed. Null for
- *  a cancelled command, which has no outcome. */
+ *  ✓ done, ✕ failed, ! answered but refused, ⧗ still waiting, · a line the
+ *  console printed. Null for a cancelled command, which has no outcome. A
+ *  refused reply is an answer (see isFailed), so it is not marked failed. */
 export function statusGlyph(entry: Pick<CliEntry<ConsoleCommand>, 'kind' | 'state' | 'error'>): ConsoleGlyph | null {
   if (entry.kind === 'info') return { char: '·', className: 'text-cs-text-dim' };
   switch (entry.state) {
@@ -33,7 +34,7 @@ export function statusGlyph(entry: Pick<CliEntry<ConsoleCommand>, 'kind' | 'stat
       return { char: '✓', className: 'text-cs-online' };
     case 'error':
     case 'timeout':
-      return { char: '✕', className: 'text-cs-danger' };
+      return isFailed(entry) ? { char: '✕', className: 'text-cs-danger' } : { char: '!', className: 'text-cs-warn' };
     case 'cancelled':
       return null;
   }

@@ -84,7 +84,7 @@ describe('CliPrompt keys', () => {
     const el = input();
     fireEvent.change(el, { target: { value: 'set r' } });
     expect(el.getAttribute('role')).toBe('combobox');
-    expect(el.getAttribute('aria-controls')).toBe('cli-palette-listbox');
+    expect(el.getAttribute('aria-controls')).toBe(screen.getByRole('listbox').id);
     expect(el.getAttribute('aria-activedescendant')).toMatch(/^c:/); // active option id
   });
 

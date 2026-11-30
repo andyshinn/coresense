@@ -32,7 +32,7 @@ export interface CliPromptState<C extends ConsoleCommand = CliCommand> {
 
 export type CliEffect = { kind: 'submit'; text: string } | { kind: 'clearTranscript' };
 
-export type CliPromptAction =
+export type CliPromptAction<C extends ConsoleCommand = CliCommand> =
   | { kind: 'value/change'; value: string; caret: number }
   | { kind: 'caret/set'; caret: number }
   | { kind: 'key/ctrlSpace' }
@@ -53,6 +53,7 @@ export type CliPromptAction =
   | { kind: 'history/patchStatus'; status: CliHistoryEntry['status'] }
   | { kind: 'ctx/setNodeValue'; key: string; value: string }
   | { kind: 'ctx/setRecent'; recent: string[] }
+  | { kind: 'commands/set'; commands: readonly C[] }
   | { kind: 'rsearch/setQuery'; query: string }
   | { kind: 'confirm/cancel' };
 
@@ -195,7 +196,7 @@ function clearLine<C extends ConsoleCommand>(s: CliPromptState<C>): CliPromptSta
 
 export function cliPromptReducer<C extends ConsoleCommand>(
   s: CliPromptState<C>,
-  a: CliPromptAction,
+  a: CliPromptAction<C>,
 ): { state: CliPromptState<C>; effect?: CliEffect } {
   switch (a.kind) {
     case 'value/change':
@@ -342,6 +343,10 @@ export function cliPromptReducer<C extends ConsoleCommand>(
 
     case 'ctx/setNodeValue':
       return { state: reselect({ ...s, ctx: { ...s.ctx, nodeValues: { ...s.ctx.nodeValues, [a.key]: a.value } } }) };
+
+    case 'commands/set':
+      if (a.commands === s.commands) return { state: s };
+      return { state: reselect({ ...s, commands: a.commands }) };
 
     case 'ctx/setRecent':
       return { state: reselect({ ...s, ctx: { ...s.ctx, recent: a.recent } }) };

@@ -1,14 +1,15 @@
 import { Radio } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { ConsoleCommand } from '../../../../shared/repeater-cli/catalog';
 import { CliConfirmBar } from './CliConfirmBar';
 import { CliReverseSearch } from './CliReverseSearch';
-import { CLI_PALETTE_LISTBOX_ID, type ConsoleChip, ConsolePalette } from './ConsolePalette';
+import { type ConsoleChip, ConsolePalette } from './ConsolePalette';
 import { ECHO_GLYPH } from './ConsoleRow';
 import { resolveCommand } from './lib/parse';
 import type { CliHistoryEntry } from './lib/persistence';
 import {
+  type CliPromptAction,
   type CliPromptState,
   cliPromptReducer,
   ghostSuffix,
@@ -26,6 +27,7 @@ import { type CliGroupLabels, type CliSuggestCtx, type CliSuggestion, suggest } 
 export interface ConsolePromptProps<C extends ConsoleCommand> {
   history: CliHistoryEntry[];
   ctx: CliSuggestCtx;
+  /** The catalog. A new list replaces the old one (e.g. filtered by firmware). */
   commands: readonly C[];
   /** False holds every submit (the repeater, without an admin session). */
   submitEnabled?: boolean;
@@ -34,10 +36,11 @@ export interface ConsolePromptProps<C extends ConsoleCommand> {
   /** The cost of the line as typed, e.g. '~2.9 s'; nothing when null. */
   roundTripFor?: (text: string, cmd: C | null) => string | null;
   chipsFor?: (cmd: C) => ConsoleChip[];
-  detailFor?: (item: CliSuggestion<C>) => ReactNode;
-  groupLabels?: CliGroupLabels;
+  /** The palette's side pane, given the reducer's own suggestion context. */
+  detailFor?: (item: CliSuggestion<C>, ctx: CliSuggestCtx) => ReactNode;
+  groupLabels: CliGroupLabels;
   /** The palette's text when nothing matches. */
-  emptyText?: string;
+  emptyText: string;
   placeholder: string;
   ariaLabel: string;
   maxLength?: number;
@@ -67,6 +70,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
   lineToSet,
 }: ConsolePromptProps<C>) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
   const [state, setState] = useState<CliPromptState<C>>(() => initialPromptState({ ...ctx, commands }, history));
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -86,7 +90,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
   );
 
   const dispatch = useCallback(
-    (action: Parameters<typeof cliPromptReducer>[1]) => {
+    (action: CliPromptAction<C>) => {
       const { state: next, effect } = cliPromptReducer(stateRef.current, action);
       stateRef.current = next;
       setState(next);
@@ -97,6 +101,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
 
   // Re-sync reducer-held history/ctx when the parent's persisted stores change.
   useEffect(() => dispatch({ kind: 'history/loaded', history }), [history, dispatch]);
+  useEffect(() => dispatch({ kind: 'commands/set', commands }), [commands, dispatch]);
   useEffect(() => dispatch({ kind: 'ctx/setRecent', recent: ctx.recent }), [ctx.recent, dispatch]);
   useEffect(() => {
     for (const [key, value] of Object.entries(ctx.nodeValues)) dispatch({ kind: 'ctx/setNodeValue', key, value });
@@ -210,9 +215,10 @@ export function ConsolePrompt<C extends ConsoleCommand>({
             items={items}
             activeId={state.activeId}
             chipsFor={chipsFor}
-            detailFor={detailFor}
+            detailFor={detailFor ? (item) => detailFor(item, state.ctx) : undefined}
             groupLabels={groupLabels}
             emptyText={emptyText}
+            listboxId={listboxId}
             onApply={(item) => dispatch({ kind: 'item/apply', id: item.id })}
             onActivate={(item) => dispatch({ kind: 'item/activate', id: item.id })}
           />
@@ -228,7 +234,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
             ref={inputRef}
             role="combobox"
             aria-expanded={open}
-            aria-controls={CLI_PALETTE_LISTBOX_ID}
+            aria-controls={listboxId}
             aria-activedescendant={open ? state.activeId || undefined : undefined}
             aria-label={ariaLabel}
             value={state.value}
