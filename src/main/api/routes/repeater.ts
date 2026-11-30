@@ -17,11 +17,49 @@ import {
 } from '../../../shared/api/schemas';
 import { errorMessage } from '../../../shared/errors';
 import { adminSessions } from '../../bridge/adminSession';
+import { bus } from '../../events/bus';
 import { protocolSession } from '../../protocol';
 import { noteHeard } from '../../state/contactSync';
-import { type MeshLockOwner, radioBusyBody, withMeshLock } from '../../telemetry/meshLock';
+import {
+  type MeshLockHolder,
+  type MeshLockOwner,
+  meshLockHolder,
+  radioBusyBody,
+  tryAcquireMeshLock,
+  withMeshLock,
+} from '../../telemetry/meshLock';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
+
+/** How long a status request holds the mesh lock while its reply is out. The
+ *  library doesn't surface RESP_SENT's estimated timeout for status requests,
+ *  so this is the telemetry fallback figure; a reply that lands later is
+ *  still broadcast, it just no longer keeps other requests out. */
+export const STATUS_LOCK_HOLD_MS = 15_000;
+
+/** Bare lowercase 64-hex node key from a `c:`-prefixed or bare contact key. */
+const bareNodeKey = (contactKey: string) => (contactKey.startsWith('c:') ? contactKey.slice(2) : contactKey).toLowerCase();
+
+/** Keep the status request's lock until that node's status reply arrives, the
+ *  hold deadline passes or the link drops, whichever comes first. */
+function holdUntilStatusReply(nodeKey: string, release: () => void): void {
+  const done = () => {
+    clearTimeout(timer);
+    bus.off('repeaterStatus', onStatus);
+    bus.off('transportState', onTransport);
+    release();
+  };
+  const onStatus = (snap: { contactKey: string }) => {
+    if (bareNodeKey(snap.contactKey) === nodeKey) done();
+  };
+  const onTransport = (state: string) => {
+    if (state !== 'connected') done();
+  };
+  const timer = setTimeout(done, STATUS_LOCK_HOLD_MS);
+  timer.unref?.();
+  bus.on('repeaterStatus', onStatus);
+  bus.on('transportState', onTransport);
+}
 
 /** Run an awaited admin request under the radio-wide mesh lock
  *  (telemetry/meshLock.ts): the companion firmware keeps one pending request,
@@ -34,21 +72,32 @@ async function underMeshLock(
   contactKey: string,
   fn: () => Promise<Response>,
 ): Promise<Response> {
-  const nodeKey = (contactKey.startsWith('c:') ? contactKey.slice(2) : contactKey).toLowerCase();
-  const res = await withMeshLock(owner, nodeKey, fn);
+  const res = await withMeshLock(owner, bareNodeKey(contactKey), fn);
   return res.busy ? c.json(radioBusyBody(res.busy), 409) : res.value;
 }
 
 export function registerRepeaterRoutes(api: Hono): void {
   // Repeater admin: request a status snapshot from a contact. Synchronous
   // response = "did the radio accept the write"; the snapshot itself arrives
-  // as a separate WS push event after the mesh round-trip. Deliberately NOT
-  // under the mesh lock: there is no reply to hold it across. Telemetry lives
-  // in routes/telemetry.ts.
+  // as a separate WS push event after the mesh round-trip. It takes the mesh
+  // lock like the awaited requests and keeps it past the 200 until the reply
+  // or a deadline: the radio tracks one pending mesh request, so a telemetry
+  // request sent in that window would silently cost this reply, and a status
+  // request sent while telemetry is out would cost telemetry its reply (#78).
+  // Telemetry lives in routes/telemetry.ts.
   api.post('/api/repeater/:key/status', async (c) => {
     const key = c.req.param('key');
-    const result = await protocolSession().sendStatusReq(key);
-    if (!result.ok) return c.json({ error: result.error }, 503);
+    const nodeKey = bareNodeKey(key);
+    const release = tryAcquireMeshLock('status', nodeKey);
+    if (!release) return c.json(radioBusyBody(meshLockHolder() as MeshLockHolder), 409);
+    const result = await protocolSession()
+      .sendStatusReq(key)
+      .catch((err: unknown) => ({ ok: false as const, error: errorMessage(err) }));
+    if (!result.ok) {
+      release();
+      return c.json({ error: result.error }, 503);
+    }
+    holdUntilStatusReply(nodeKey, release);
     return c.json({ ok: true });
   });
 

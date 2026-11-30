@@ -47,6 +47,19 @@ describe.each(PROFILES)('telemetry and trace over a mock radio (%s)', (profile) 
     return { app, sensor, key };
   }
 
+  /** A repeater one relay away, logged in as admin. A repeater, not the
+   *  sensor: only repeaters answer status requests. */
+  async function withRepeater({ world, radio, transport }: Mesh) {
+    const node = world.repeater({ name: 'Summit', password: SENSOR_PASSWORD, battMv: 4020 });
+    repeaterChain(world, radio, node, 1, DEFAULT_LINK);
+    radio.knows(node);
+    const app = await connectApp(transport);
+    const key = pathKey(node);
+    const login = await app.settle(app.post(`/api/repeater/${key}/login`, { password: SENSOR_PASSWORD }), 20_000);
+    if (login.status !== 200) throw new Error(`repeater login → ${login.status}`);
+    return { app, key };
+  }
+
   const requestTelemetry = (app: MockApp, key: string) => app.post(`/api/telemetry/${key}/request`);
 
   describe('sensor telemetry', () => {
@@ -98,42 +111,51 @@ describe.each(PROFILES)('telemetry and trace over a mock radio (%s)', (profile) 
       expect(radio.frames.filter((f) => f.kind === 'command' && f.type === 'SEND_BINARY_REQ')).toHaveLength(1);
     });
 
-    // BUG (coresense #78, routes/repeater.ts): POST /repeater/:key/status is
-    // "deliberately NOT under the mesh lock", but the radio tracks one pending
-    // mesh request at a time. A status request fired while a telemetry request
-    // is pending replaces it, and the telemetry is saved as an error
-    // ("superseded…") although the sensor answered.
-    test.fails('a status request made while telemetry is pending does not cost the telemetry reply', async ({
+    // #78: the radio tracks one pending mesh request at a time, so a status
+    // request takes the mesh lock like telemetry does and holds it until its
+    // reply. Whichever comes second is refused 409 `radio_busy` instead of
+    // silently replacing the first. Against a repeater: the sensor firmware
+    // doesn't answer status requests.
+    test('a status request made while telemetry is pending does not cost the telemetry reply', async ({
       world,
       radio,
       transport,
     }) => {
-      const { app, key } = await withSensor({ world, radio, transport }, 1, { login: true });
+      const { app, key } = await withRepeater({ world, radio, transport });
 
       const telemetry = requestTelemetry(app, key);
       const status = app.post(`/api/repeater/${key}/status`);
       const res = await app.settle(telemetry, ROUND_TRIP_MS);
-      await status;
 
       expect(res.body).toMatchObject({ outcome: 'ok' });
+      expect(await status).toMatchObject({ status: 409, body: { code: 'radio_busy', owner: 'telemetry' } });
     });
 
-    // BUG (coresense #78, the other way round): telemetry requested while a
-    // status request is pending replaces it. The status route already answered
-    // 200, and its reply is never broadcast.
-    test.fails('a telemetry request made while a status request is pending does not cost the status reply', async ({
+    test('a telemetry request made while a status request is pending does not cost the status reply', async ({
       world,
       radio,
       transport,
     }) => {
-      const { app, key } = await withSensor({ world, radio, transport }, 1, { login: true });
+      const { app, key } = await withRepeater({ world, radio, transport });
       const statuses = captureBus('repeaterStatus');
 
       const status = await app.post(`/api/repeater/${key}/status`);
-      await app.settle(requestTelemetry(app, key), ROUND_TRIP_MS);
+      const telemetry = await app.settle(requestTelemetry(app, key), ROUND_TRIP_MS);
 
       expect(status.status).toBe(200);
+      expect(telemetry).toMatchObject({ status: 409, body: { code: 'radio_busy', owner: 'status' } });
       expect(statuses.values).toHaveLength(1);
+    });
+
+    test('the status reply frees the radio for a telemetry request', async ({ world, radio, transport }) => {
+      const { app, key } = await withRepeater({ world, radio, transport });
+      const statuses = captureBus('repeaterStatus');
+
+      await app.settle(app.post(`/api/repeater/${key}/status`), ROUND_TRIP_MS);
+      const telemetry = await app.settle(requestTelemetry(app, key), ROUND_TRIP_MS);
+
+      expect(statuses.values).toHaveLength(1);
+      expect(telemetry.body).toMatchObject({ outcome: 'ok' });
     });
   });
 
