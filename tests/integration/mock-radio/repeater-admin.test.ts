@@ -137,11 +137,10 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(adminSessions.getSession(key)).toBeNull();
     });
 
-    // BUG (coresense #72): adminSessions is a module-level read-model nothing
-    // clears on disconnect (its own header says so). After the link drops —
-    // or the user connects a different radio, which the repeater has never
-    // seen — GET /session still reports "logged in as admin".
-    test.fails('a dropped link ends the admin session', async ({ world, radio, transport }) => {
+    // coresense #72: adminSessions used to outlive the link, so GET /session
+    // kept reporting "logged in as admin" after the radio dropped. The
+    // SessionAdapter now clears it on every transport edge.
+    test('a dropped link ends the admin session', async ({ world, radio, transport }) => {
       const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
       world.link(radio, hill, LINK);
       radio.knows(hill);
