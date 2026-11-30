@@ -121,3 +121,52 @@ describe('messagesStore.byKey({ around })', () => {
     expect(rows[0].id).toBe('m5');
   });
 });
+
+// Messages that share one receive-millisecond (an offline-queue drain on
+// connect, a burst over a fast link) must come back in arrival order. The
+// trailing window reads newest-first and reverses, so without a rowid
+// tie-break the ties came back flipped: q1, q2, q3 displayed as q3, q2, q1.
+describe('messagesStore ordering on equal timestamps', () => {
+  const burst = ['q1', 'q2', 'q3', 'q4', 'q5'];
+
+  function seedBurst(ts = T0): void {
+    for (const id of burst) {
+      messagesStore.insert({ id, key: KEY, ts, body: id, state: 'received' } as Message);
+    }
+  }
+
+  it('byKey returns a same-millisecond burst in insertion order', () => {
+    seedBurst();
+    expect(ids(messagesStore.byKey(KEY))).toEqual(burst);
+  });
+
+  it('byKey keeps the newest ties when the window cuts through a burst', () => {
+    seedBurst();
+    expect(ids(messagesStore.byKey(KEY, { limit: 3 }))).toEqual(['q3', 'q4', 'q5']);
+  });
+
+  it('byKey({ before }) returns ties in insertion order', () => {
+    seedBurst();
+    messagesStore.insert({ id: 'later', key: KEY, ts: T0 + 1000, body: 'later', state: 'received' } as Message);
+    expect(ids(messagesStore.byKey(KEY, { before: T0 + 1000 }))).toEqual(burst);
+  });
+
+  it('a re-insert (state update) does not move a message within its burst', () => {
+    seedBurst();
+    messagesStore.insert({ id: 'q2', key: KEY, ts: T0, body: 'q2', state: 'ack' } as Message);
+    expect(ids(messagesStore.byKey(KEY))).toEqual(burst);
+  });
+
+  it('recent and sinceTs return ties in insertion order', () => {
+    seedBurst();
+    expect(ids(messagesStore.recent())).toEqual(burst);
+    expect(ids(messagesStore.recent(2))).toEqual(['q4', 'q5']);
+    expect(ids(messagesStore.sinceTs(T0))).toEqual(burst);
+  });
+
+  it('trimPerKey keeps the newest-arrived ties', () => {
+    seedBurst();
+    messagesStore.trimPerKey(KEY, 2);
+    expect(ids(messagesStore.byKey(KEY))).toEqual(['q4', 'q5']);
+  });
+});
