@@ -47,6 +47,9 @@ export class SessionAdapter {
    *  latched and the next start() was a silent no-op, so nothing came back to
    *  re-drive. It works now, which makes this the wrong thing to leave armed. */
   private wired = false;
+  /** Whether the library's transport was last reported 'connected'. An edge
+   *  latch for the admin-session clear in wireAdminSessionLifecycle. */
+  private linkUp = false;
 
   constructor(transport: Ports.Transport) {
     // Without a logger the library falls back to its noopLogger and every
@@ -69,6 +72,7 @@ export class SessionAdapter {
     if (!this.wired) {
       this.wired = true;
       wireSessionEvents(this.session);
+      this.wireAdminSessionLifecycle();
     }
     this.session.start();
   }
@@ -148,6 +152,40 @@ export class SessionAdapter {
     if (!this.started) return;
     this.started = false;
     this.session.stop();
+    // session.stop() tears the connection down (resetAdmin included) without
+    // emitting `transportState`, so the edge below never sees it.
+    this.linkUp = false;
+    adminSessions.clearAll();
+  }
+
+  /** End every repeater admin session when the radio link that authenticated
+   *  it goes away (#72).
+   *
+   *  adminSessions is only written by login/logout results, so on its own it
+   *  outlives the link: a dropped radio, a deliberate disconnect, or a
+   *  different radio connected next all left GET /api/repeater/:key/session
+   *  reporting "logged in as admin". The library already forgets its side of
+   *  the login at the same moment (tearDownConnection → resetAdmin).
+   *
+   *  Driven by the library's own `transportState` event rather than coresense's
+   *  bus copy: every coresense transport (BLE, replay) pushes its state into
+   *  the library transport, and so does any other Ports.Transport the adapter
+   *  is built over, so this one subscription covers deliberate disconnects,
+   *  unexpected drops and test transports alike. adapterEvents deliberately
+   *  does not RE-EMIT this event (it has no device id); listening to it is
+   *  fine.
+   *
+   *  Clears on both edges. Leaving 'connected' is the link ending; arriving at
+   *  'connected' is a new link, possibly to a different radio — no login can
+   *  predate it. Repeated announcements of the same state are not edges, so a
+   *  duplicate 'connected' cannot log anyone out. */
+  private wireAdminSessionLifecycle(): void {
+    this.session.events.on('transportState', (state) => {
+      const up = state === 'connected';
+      if (up === this.linkUp) return;
+      this.linkUp = up;
+      adminSessions.clearAll();
+    });
   }
 
   // ---- Command delegation ------------------------------------------------

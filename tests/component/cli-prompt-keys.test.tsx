@@ -45,6 +45,14 @@ function input() {
 }
 
 describe('CliPrompt keys', () => {
+  it('caps a command at one CLI packet, counted in UTF-8 bytes', () => {
+    // CLI_COMMAND_BUDGET = firmware MAX_TEXT_LEN, 160 bytes (shared/messageBudget.ts).
+    render(<Harness />);
+    const el = input();
+    fireEvent.change(el, { target: { value: `set owner.info ${'é'.repeat(100)}` } });
+    expect(el.value).toBe(`set owner.info ${'é'.repeat(72)}`); // 15 + 144 = 159; one more é is 161
+  });
+
   it('Tab completes to the shared prefix of the matching commands', () => {
     render(<Harness />);
     const el = input();

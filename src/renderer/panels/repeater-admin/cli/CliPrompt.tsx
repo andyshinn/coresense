@@ -1,4 +1,4 @@
-import { MAX_MESSAGE_LENGTH } from '@/lib/messageLimits';
+import { CLI_COMMAND_BUDGET } from '../../../../shared/messageBudget';
 import { CLI_COMMANDS } from '../../../../shared/repeater-cli/catalog';
 import type { RadioSettings } from '../../../../shared/types';
 import { REPEATER_EMPTY_TEXT, repeaterChips, repeaterDetailFor } from './CliPalette';
@@ -70,8 +70,9 @@ export function CliPrompt({
       emptyText={REPEATER_EMPTY_TEXT}
       placeholder="repeater command"
       ariaLabel="Repeater CLI command"
-      // The text-message cap keeps every command to one outbound frame.
-      maxLength={MAX_MESSAGE_LENGTH}
+      // A command goes out as one CLI_DATA text packet, capped at
+      // CLI_COMMAND_BUDGET UTF-8 bytes (see shared/messageBudget.ts).
+      maxBytes={CLI_COMMAND_BUDGET}
     />
   );
 }

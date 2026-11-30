@@ -1,5 +1,6 @@
 import { Radio } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { capEditToBytes } from '@/lib/byteCap';
 import { cn } from '@/lib/utils';
 import type { ConsoleCommand } from '../../../../shared/repeater-cli/catalog';
 import { CliConfirmBar } from './CliConfirmBar';
@@ -43,7 +44,9 @@ export interface ConsolePromptProps<C extends ConsoleCommand> {
   emptyText: string;
   placeholder: string;
   ariaLabel: string;
-  maxLength?: number;
+  /** A cap on the line in UTF-8 bytes, applied the way maxLength caps
+   *  characters (a paste keeps what fits). None when omitted. */
+  maxBytes?: number;
   queuedCount?: number;
   onSubmit: (text: string) => void;
   onClearTranscript: () => void;
@@ -63,7 +66,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
   emptyText,
   placeholder,
   ariaLabel,
-  maxLength,
+  maxBytes,
   queuedCount = 0,
   onSubmit,
   onClearTranscript,
@@ -240,15 +243,18 @@ export function ConsolePrompt<C extends ConsoleCommand>({
             value={state.value}
             spellCheck={false}
             autoComplete="off"
-            maxLength={maxLength}
             placeholder={placeholder}
-            onChange={(e) =>
+            onChange={(e) => {
+              const capped =
+                maxBytes === undefined
+                  ? { value: e.target.value, caret: null }
+                  : capEditToBytes(state.value, e.target.value, maxBytes);
               dispatch({
                 kind: 'value/change',
-                value: e.target.value,
-                caret: e.target.selectionStart ?? e.target.value.length,
-              })
-            }
+                value: capped.value,
+                caret: capped.caret ?? e.target.selectionStart ?? capped.value.length,
+              });
+            }}
             onKeyUp={(e) => dispatch({ kind: 'caret/set', caret: e.currentTarget.selectionStart ?? 0 })}
             onClick={(e) => dispatch({ kind: 'caret/set', caret: e.currentTarget.selectionStart ?? 0 })}
             onKeyDown={onKeyDown}

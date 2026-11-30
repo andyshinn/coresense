@@ -27,6 +27,9 @@ export function registerMessageRoutes(api: Hono): void {
     }
     const body = await readJson(c, sendMessageBodySchema);
     const result = await sendMessage(key, body.body);
+    // 413 Content Too Large: the text can't fit in one packet (see
+    // shared/messageBudget.ts). Nothing was recorded or sent.
+    if ('refused' in result) return c.json({ error: result.error }, 413);
     if (isChannelKey(key)) {
       return result.ok ? c.json({ ok: true, id: result.id }) : c.json({ error: result.error }, 503);
     }

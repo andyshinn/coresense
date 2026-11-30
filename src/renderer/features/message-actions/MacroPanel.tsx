@@ -1,9 +1,9 @@
 import { Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { MacroTemplate } from '../../../shared/macros/types';
+import { messageTextBudget } from '../../../shared/messageBudget';
 import type { Message } from '../../../shared/types';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
-import { MAX_MESSAGE_LENGTH } from '../../lib/messageLimits';
 import { useStore } from '../../lib/store';
 import { cn } from '../../lib/utils';
 import { Snippet } from '../macros/chips';
@@ -44,6 +44,10 @@ export function MacroPanel({ open, onOpenChange, macros, message, onPick, childr
   const previews = useReplyPreviews(message.id, macros, open);
   // Distinguishes "you have no macros" from "none of yours apply here".
   const totalMacros = useStore((s) => s.macros.length);
+  // What one packet to this conversation can carry; a channel post's budget
+  // depends on our node name (see shared/messageBudget.ts).
+  const ownerName = useStore((s) => s.owner?.name ?? null);
+  const budget = messageTextBudget(message.key, ownerName);
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -60,7 +64,7 @@ export function MacroPanel({ open, onOpenChange, macros, message, onPick, childr
         ) : (
           <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
             {macros.map((m) => (
-              <MacroRow key={m.id} macro={m} preview={previews[m.id]} onPick={onPick} />
+              <MacroRow key={m.id} macro={m} preview={previews[m.id]} budget={budget} onPick={onPick} />
             ))}
           </div>
         )}
@@ -69,16 +73,18 @@ export function MacroPanel({ open, onOpenChange, macros, message, onPick, childr
   );
 }
 
-/** One macro: name + character count, over a preview of what would be sent.
+/** One macro: name + UTF-8 byte count, over a preview of what would be sent.
  *  Until the render resolves (or if it fails) the raw template stands in, so
  *  the row is never blank and stays clickable either way. */
 function MacroRow({
   macro,
   preview,
+  budget,
   onPick,
 }: {
   macro: MacroTemplate;
   preview: PreviewState | undefined;
+  budget: number;
   onPick: (macro: MacroTemplate, renderedText?: string) => void;
 }) {
   const rendered = preview?.status === 'ok' ? preview : null;
@@ -95,12 +101,13 @@ function MacroRow({
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-cs-text">{macro.name}</span>
         {rendered && (
           <span
+            title={`${rendered.bytes} of ${budget} bytes`}
             className={cn(
               'shrink-0 font-mono text-[9.5px]',
-              rendered.len > MAX_MESSAGE_LENGTH ? 'text-cs-danger' : 'text-cs-text-dim',
+              rendered.bytes > budget ? 'text-cs-danger' : 'text-cs-text-dim',
             )}
           >
-            {rendered.len}c
+            {rendered.bytes}B
           </span>
         )}
       </span>

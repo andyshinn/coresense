@@ -16,7 +16,7 @@ import { RssiChip } from '../../components/RssiChip';
 import { api } from '../../lib/api';
 import { useApiClient } from '../../lib/apiClientContext';
 import { notify } from '../../lib/notify';
-import { type RepeaterAdminTab, useStore } from '../../lib/store';
+import { type RepeaterAdminTab, selectIsConnected, useStore } from '../../lib/store';
 import { AclTab } from './AclTab';
 import { CliTab } from './CliTab';
 import { loadPendingReboot, savePendingReboot } from './cli/lib/persistence';
@@ -117,6 +117,12 @@ export function RepeaterAdmin({ contact }: Props) {
 
   // Fetch existing session on mount + when the contact changes — admin auth
   // can persist across panel switches as long as the radio stays connected.
+  // Re-read whenever the link comes up or goes down too: main ends every admin
+  // session with the link that authenticated it (#72), and login/logout are
+  // the only other things that move this state, so nothing else would tell
+  // the panel it is no longer logged in.
+  const connected = useStore(selectIsConnected);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: connected only triggers a re-read
   useEffect(() => {
     setSessionChecked(false);
     if (!client) {
@@ -139,7 +145,7 @@ export function RepeaterAdmin({ contact }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [client, contact.key, setSession]);
+  }, [client, contact.key, setSession, connected]);
 
   const isAdmin = session?.role === 'admin';
 
