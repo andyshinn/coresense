@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { CliRow, type FollowUp } from './CliRow';
+import type { FollowUp } from './CliRow';
+import { RepeaterRowExtras } from './CliRow';
+import { ConsoleTranscript } from './ConsoleTranscript';
 import { KbdHints } from './KbdHints';
 import type { CliEntry } from './lib/queue';
 
@@ -35,27 +36,23 @@ function TranscriptEmpty() {
   );
 }
 
+/** The repeater CLI transcript: ConsoleTranscript with the repeater's empty
+ *  state and row extras. */
 export function CliTranscript({ entries, timeoutMs, followUpsFor, onRetry, onEdit, onCancel }: CliTranscriptProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: entries triggers scroll to bottom
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries]);
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto py-2">
-      {entries.length === 0 ? <TranscriptEmpty /> : null}
-      {entries.map((e) => (
-        <CliRow
-          key={e.id}
-          entry={e}
+    <ConsoleTranscript
+      entries={entries}
+      empty={<TranscriptEmpty />}
+      onCancel={onCancel}
+      decorate={(entry) => (
+        <RepeaterRowExtras
+          entry={entry}
           timeoutMs={timeoutMs}
-          followUps={followUpsFor(e)}
+          followUps={followUpsFor(entry)}
           onRetry={onRetry}
           onEdit={onEdit}
-          onCancel={onCancel}
         />
-      ))}
-    </div>
+      )}
+    />
   );
 }

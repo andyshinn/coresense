@@ -41,25 +41,36 @@ export interface CliPreset {
   note?: string;
 }
 
-export interface CliCommand {
+/**
+ * What the console UI reads from a command, whatever catalog it comes from:
+ * this repeater CLI, or My Node's app-side console. The parser, suggestions,
+ * prompt reducer, palette and transcript take a list of these, so a catalog
+ * only has to supply this much; anything else it needs (round-trip timing,
+ * reboot flags) reaches the UI through the caller's own props.
+ */
+export interface ConsoleCommand {
   name: string; // 'set radio' — longest match wins over 'set'
-  group: CliGroup;
+  group: string;
   desc: string;
   spec?: string; // '<freq>,<bw>,<sf>,<cr>' — ghost + detail hint
   args?: CliArg[];
   presets?: CliPreset[];
   key?: string; // pairs get/set, drives "on node now"
   replyValue?: RegExp; // extracts the bare value from a get reply (§2.3)
-  def?: string;
-  serialOnly?: true;
+  serialOnly?: true; // sunk to the bottom of the palette
   noReply?: true;
+  danger?: true; // asks for confirmation before it runs
+  note?: string;
+}
+
+export interface CliCommand extends ConsoleCommand {
+  group: CliGroup;
+  def?: string;
   reboot?: true; // the setting only takes effect after a reboot
   rebootsNode?: true; // running the command itself restarts the node
-  danger?: true;
   fw?: string; // annotation only, never gates
   deprecated?: string;
   experimental?: true;
-  note?: string;
 }
 
 /** Firmware `get` replies are uniformly prefixed with "> " (CommonCLI.cpp

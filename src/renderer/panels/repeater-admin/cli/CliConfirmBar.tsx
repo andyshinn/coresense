@@ -1,10 +1,10 @@
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { CliCommand } from '../../../../shared/repeater-cli/catalog';
+import type { ConsoleCommand } from '../../../../shared/repeater-cli/catalog';
 
 export interface CliConfirmBarProps {
   text: string;
-  cmd: CliCommand;
+  cmd: Pick<ConsoleCommand, 'note' | 'noReply'>;
   onConfirm: () => void;
   onCancel: () => void;
 }
