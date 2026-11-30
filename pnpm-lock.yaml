@@ -28,8 +28,8 @@ importers:
         specifier: ^0.1.2
         version: 0.1.2(@playwright/test@1.61.1)(vitest@4.1.10)
       '@andyshinn/meshcore-ts':
-        specifier: ^0.10.0
-        version: 0.10.0
+        specifier: ^0.10.1
+        version: 0.10.1
       '@biomejs/biome':
         specifier: ^2.5.5
         version: 2.5.5
@@ -262,8 +262,8 @@ packages:
       vitest:
         optional: true
 
-  '@andyshinn/meshcore-ts@0.10.0':
-    resolution: {integrity: sha512-OsahBPiSqcg0ts5VrTSvnCXp2CliH0bluDS5FvGpirEhqOHmHiHreTrGB/Aq/6CClpmS9dwshSb1wx7yg3IvrQ==}
+  '@andyshinn/meshcore-ts@0.10.1':
+    resolution: {integrity: sha512-6sAtumdJ64WG4hFMdLX6IuWNlHy/2Bp3J4Z4nMhEmjkt2kdcEg/AxmvoKMcfP/IMLvMAYUWb/tVEU8xihRyfsw==}
     engines: {node: '>=22'}
 
   '@asamuzakjp/css-color@5.1.11':
@@ -4256,7 +4256,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@andyshinn/meshcore-ts@0.10.0': {}
+  '@andyshinn/meshcore-ts@0.10.1': {}
 
   '@asamuzakjp/css-color@5.1.11':
     dependencies:

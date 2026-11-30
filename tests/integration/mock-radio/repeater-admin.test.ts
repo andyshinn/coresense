@@ -201,13 +201,12 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(next).toMatchObject({ status: 200, body: { reply: '> Hilltop' } });
     });
 
-    // BUG (meshcore-ts #55): a CLI reply is matched to whatever
-    // command is pending for that repeater. One that arrives after its own
-    // command timed out is handed to the NEXT command — here `get name` is
-    // answered with the stale reply to `ver`. Firmware CLI replies carry no
-    // request tag, so a fix means holding the repeater's CLI lane (or dropping
-    // replies) for a while after a timeout.
-    test.fails('a CLI reply arriving after its command timed out is not given to the next command', async ({
+    // Firmware CLI replies carry no request tag, so a reply is matched to
+    // whatever command is pending for that repeater. Fixed in meshcore-ts
+    // 0.10.1 (#55) for the case below: a reply that lands sooner after a new
+    // command than the repeater could possibly have answered it (500 ms) is
+    // taken to be the late reply still owed to the timed-out one.
+    test('a CLI reply arriving after its command timed out is not given to the next command', async ({
       world,
       radio,
       transport,
@@ -215,9 +214,10 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const { hill, app, key } = await loggedIn({ world, radio, transport });
       hill.onCli('ver', { reply: 'LATE', delay: '40s' });
 
-      // `ver` times out at 30 s; its reply lands at ~40.6 s, between the next
-      // command going out (40.3 s) and that command's own reply (~40.9 s).
-      const first = await admin(app, key, 'cli', { command: 'ver' }, 40_300);
+      // `ver` times out at 30 s and its reply reaches the radio at ~41.2 s:
+      // 200 ms after the next command goes out (41.0 s), a full second before
+      // that command's own reply (~42.2 s).
+      const first = await admin(app, key, 'cli', { command: 'ver' }, 41_000);
       const second = await admin(app, key, 'cli', { command: 'get name' });
 
       expect(first.status).toBe(504);

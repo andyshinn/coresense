@@ -430,11 +430,27 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(app.dms(alice).map((m) => m.state)).toEqual(['ack']);
     });
 
-    // BUG (meshcore-ts #56, coresense #70): 0.10.0 refuses oversize CHANNEL text
-    // before it is written, but a DM has no such check. The route answers 200,
-    // nothing goes on air, and the row sits at 'sending' until the ACK wait
-    // gives up minutes later.
-    test.fails('a DM too long for one packet is refused up front', async ({ world, radio, transport }) => {
+    // Fixed in meshcore-ts 0.10.1 (#56): an oversize DM used to be written
+    // anyway, never went on air, and sat at 'sending' until the ACK wait gave
+    // up minutes later. Now the library refuses it before writing.
+    test('a DM too long for one packet fails at once and is never sent', async ({ world, radio, transport }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const app = await connectApp(transport);
+
+      await app.send(keyOf(alice), 'z'.repeat(300));
+      await app.advance(1_000);
+
+      expect(alice.messages).toEqual([]);
+      expect(radio).not.toHaveSentOnAir('TXT_MSG');
+      expect(app.dms(alice).map((m) => m.state)).toEqual(['failed']);
+    });
+
+    // BUG (coresense #70): the DM route answers before the send is attempted,
+    // so the refusal above never reaches the caller: POST returns 200 for a
+    // message that then fails. A channel send answers 503 with the reason.
+    test.fails('a DM too long for one packet is refused by the API', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
@@ -443,9 +459,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       const res = await app.send(keyOf(alice), 'z'.repeat(300));
       await app.advance(5_000);
 
-      expect(alice.messages).toEqual([]);
-      expect(res.status).not.toBe(200);
-      expect(app.dms(alice).map((m) => m.state)).toEqual(['failed']);
+      expect(res.status).toBe(503);
     });
   });
 });
