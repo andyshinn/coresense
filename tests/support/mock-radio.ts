@@ -43,6 +43,11 @@ export function mockRadioTest(profile: Profile) {
 
 type NodeLike = { publicKey: Uint8Array };
 
+/** A contact key as a URL path segment. */
+export function pathKey(node: NodeLike): string {
+  return encodeURIComponent(keyOf(node));
+}
+
 /** `c:<pubkey>` for a mock node. */
 export function keyOf(node: NodeLike): `c:${string}` {
   return contactKey(toHex(node.publicKey));
@@ -62,6 +67,11 @@ export interface MockApp {
   send(key: string, body: string): Promise<{ status: number; body: { ok?: boolean; id?: string; error?: string } }>;
   post(path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }>;
   put(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }>;
+  get(path: string): Promise<{ status: number; body: unknown }>;
+  del(path: string): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** Run a request that waits on the radio or the mesh: advance fake time by
+   *  `ms` (default 10 s), then return its answer. */
+  settle<T>(request: Promise<T>, ms?: number): Promise<T>;
   /** Add a hashtag channel the way the UI does: store it, then push it to a
    *  free slot on the radio. */
   addChannel(name: string): Promise<void>;
@@ -103,7 +113,7 @@ export async function connectApp(
   await advance(opts.settleMs ?? 5_000);
 
   const api = testRoutes();
-  const call = async (method: 'POST' | 'PUT', path: string, body: unknown) => {
+  const call = async (method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown) => {
     const res = await api.request(path, json(method, body ?? {}));
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
@@ -119,6 +129,15 @@ export async function connectApp(
     send: (key, body) => post(`/api/messages/${encodeURIComponent(key)}`, { body }),
     post,
     put: (path, body) => call('PUT', path, body),
+    get: async (path) => {
+      const res = await api.request(path);
+      return { status: res.status, body: await res.json() };
+    },
+    del: (path) => call('DELETE', path, undefined),
+    settle: async (request, ms = 10_000) => {
+      await advance(ms);
+      return request;
+    },
     addChannel: async (name) => {
       const key = channelKey(name);
       const path = `/api/channels/${encodeURIComponent(key)}`;
