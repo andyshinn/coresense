@@ -25,8 +25,8 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1
       '@andyshinn/meshcore-ts':
-        specifier: ^0.9.0
-        version: 0.9.0
+        specifier: ^0.10.1
+        version: 0.10.1
       '@biomejs/biome':
         specifier: ^2.5.5
         version: 2.5.5
@@ -246,8 +246,8 @@ packages:
     resolution: {integrity: sha512-H3XmAG1v2pN0fM1Yd0hSiIWT7EhONc3mOWlZkAMhjDfWPgHMOkTqCVCNkDMRoDpfFXl4+WfRodAWE7GJxuSpEQ==}
     engines: {node: '>=20.19.0'}
 
-  '@andyshinn/meshcore-ts@0.9.0':
-    resolution: {integrity: sha512-hJ/19QOyce4tDFQRJOkCAgw1Y9KkN6VoIH9k635M8zUJXekjSP20FCUviQEkwR1BrGzE9HYMlcSe1pmF952e/g==}
+  '@andyshinn/meshcore-ts@0.10.1':
+    resolution: {integrity: sha512-6sAtumdJ64WG4hFMdLX6IuWNlHy/2Bp3J4Z4nMhEmjkt2kdcEg/AxmvoKMcfP/IMLvMAYUWb/tVEU8xihRyfsw==}
     engines: {node: '>=22'}
 
   '@asamuzakjp/css-color@5.1.11':
@@ -2045,6 +2045,11 @@ packages:
 
   ajv-formats@2.1.1:
     resolution: {integrity: sha512-Wx0Kx52hxE7C18hkMEggYlEifqWZtYaRgouJor+WMdPnQyEK13vgEWyVNup7SoeeoLMsr4kf5h6dOW11I15MUA==}
+    peerDependencies:
+      ajv: ^8.0.0
+    peerDependenciesMeta:
+      ajv:
+        optional: true
 
   ajv-keywords@5.1.0:
     resolution: {integrity: sha512-YCS/JNFAUyr5vAuhk1DWm1CBxRHW9LbJ2ozWeemrIqpbsqKjHVxYPyi5GC0rjZIT5JxJ3virVTS8wk4i/Z+krw==}
@@ -2423,6 +2428,7 @@ packages:
 
   electron-squirrel-startup@1.0.1:
     resolution: {integrity: sha512-sTfFIHGku+7PsHLJ7v0dRcZNkALrV+YEozINTW8X1nM//e5O3L+rfYuvSW00lmGHnYmUjARZulD8F2V8ISI9RA==}
+    deprecated: This package is archived and deprecated, it will not get any updates.
 
   electron-to-chromium@1.5.375:
     resolution: {integrity: sha512-ZWP5eB4BVPW/ZYo9252hQZHZ5XavtsTgpbhcmMmRwymavC5AsLWQWBPaKMeNd2LW0KGby5HPXvj7+sr4ta5j/Q==}
@@ -4196,7 +4202,7 @@ snapshots:
     dependencies:
       execa: 9.6.1
 
-  '@andyshinn/meshcore-ts@0.9.0': {}
+  '@andyshinn/meshcore-ts@0.10.1': {}
 
   '@asamuzakjp/css-color@5.1.11':
     dependencies:
