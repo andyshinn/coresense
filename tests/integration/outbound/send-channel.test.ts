@@ -13,7 +13,9 @@ const channel: Channel = {
 
 describe('outbound channel send', () => {
   it('encodes the channel-text frame and writes it to the transport', async () => {
-    const { adapter, transport } = makeTestSession();
+    const { adapter, transport, ackCommands } = makeTestSession();
+    // sendChannelText resolves on the radio's RESP_OK, so the loopback answers.
+    ackCommands(0x03);
     // Seed the lib's channel store so sendChannelText resolves the slot index.
     adapter.session.state.setChannels([channel]);
 

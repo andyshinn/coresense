@@ -38,6 +38,10 @@ export class AdminSessionStore {
   clearSession(contactKey: string): void {
     this.sessions.delete(contactKey);
   }
+
+  clearAll(): void {
+    this.sessions.clear();
+  }
 }
 
 export const adminSessions = new AdminSessionStore();

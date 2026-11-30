@@ -112,7 +112,14 @@ async function assertIsolated(app: ElectronApplication, page: Page, userDataDir:
   if (actual !== expected) {
     throw new Error(`e2e userData is ${actual}, expected the temp profile ${expected}`);
   }
-  const httpPort = await page.evaluate(() => window.coresense?.httpPort ?? null);
+  // Poll rather than evaluate once: the first window can still be navigating
+  // from its initial blank document to the app, and a one-shot evaluate that
+  // lands mid-navigation dies with "Execution context was destroyed".
+  // waitForFunction re-runs across navigations.
+  const httpPort = await page
+    .waitForFunction(() => window.coresense?.httpPort ?? null, undefined, { timeout: 10_000 })
+    .then((handle) => handle.jsonValue())
+    .catch(() => null);
   if (httpPort === null) {
     throw new Error('e2e window has no injected httpPort: the preload did not run');
   }
