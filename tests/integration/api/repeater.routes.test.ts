@@ -137,6 +137,79 @@ describe('POST /api/repeater/:key/logout', () => {
   });
 });
 
+describe('an admin session ends with the radio link that authenticated it (#72)', () => {
+  const OTHER_PK = 'dd'.repeat(32);
+  const OTHER_KEY = `c:${OTHER_PK}`;
+
+  /** A real SessionAdapter whose library transport is up, logged in to KEY
+   *  through the route (only the library's login round-trip is stubbed). */
+  async function loggedInOverLink() {
+    const t = makeTestSession({ installAsProtocolSession: true });
+    t.transport.setState('connected');
+    vi.spyOn(t.adapter.session, 'repeaterLogin').mockResolvedValue(LOGIN);
+    const res = await post(`${BASE}/login`, json('POST', { password: 'hunter2' }));
+    expect(res.status).toBe(200);
+    expect(adminSessions.getSession(KEY)).not.toBeNull();
+    return t;
+  }
+
+  const sessionOverHttp = async () =>
+    ((await (await testRoutes().request(`${BASE}/session`)).json()) as RepeaterSessionResponse).session;
+
+  beforeEach(() => adminSessions.clearSession(OTHER_KEY));
+
+  it('a dropped link ends the session, in the store and through the route', async () => {
+    const { transport } = await loggedInOverLink();
+    expect(await sessionOverHttp()).not.toBeNull();
+
+    transport.setState('idle');
+
+    expect(adminSessions.getSession(KEY)).toBeNull();
+    expect(await sessionOverHttp()).toBeNull();
+  });
+
+  it('ends every repeater’s session, not just one', async () => {
+    const { transport } = await loggedInOverLink();
+    adminSessions.setSession({ ...SESSION, contactKey: OTHER_KEY, publicKeyHex: OTHER_PK });
+
+    transport.setState('error');
+
+    expect(adminSessions.getSession(KEY)).toBeNull();
+    expect(adminSessions.getSession(OTHER_KEY)).toBeNull();
+  });
+
+  it('the next link — to this radio or a different one — starts with no session', async () => {
+    const { transport } = await loggedInOverLink();
+
+    transport.setState('idle');
+    // The connect edge clears on its own account, not only on the drop before
+    // it: anything recorded while the link was down does not carry over to
+    // whichever radio comes up next.
+    adminSessions.setSession(SESSION);
+    transport.setState('connected');
+
+    expect(adminSessions.getSession(KEY)).toBeNull();
+    expect(await sessionOverHttp()).toBeNull();
+  });
+
+  it('a repeated "connected" on a live link is not an edge and keeps the session', async () => {
+    const { transport } = await loggedInOverLink();
+
+    transport.setState('connected');
+
+    expect(adminSessions.getSession(KEY)).toMatchObject({ contactKey: KEY, role: 'admin' });
+  });
+
+  it('stopping the session ends it too', async () => {
+    const { adapter } = await loggedInOverLink();
+
+    adapter.stop();
+
+    expect(adminSessions.getSession(KEY)).toBeNull();
+    expect(await sessionOverHttp()).toBeNull();
+  });
+});
+
 describe('POST /api/repeater/:key/status', () => {
   it.each([['status', 'sendStatusReq']] as const)('%s: acknowledges the accepted request', async (path, method) => {
     const send = vi.fn((_key: string) => Promise.resolve({ ok: true }));

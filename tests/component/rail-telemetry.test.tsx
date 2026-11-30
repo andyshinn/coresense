@@ -275,6 +275,19 @@ describe('TelemetryRailSection', () => {
     await screen.findByText(LOGIN_HINT);
   });
 
+  it('re-reads the session when the radio link drops, since main ends the session with it (#72)', async () => {
+    act(() => useStore.setState({ transportState: 'connected' }));
+    api.repeaterSession.mockImplementation(async () => ({ session: { role: 'admin' } }));
+    seed([]);
+    renderWithClient(<TelemetryRailSection contact={repeater} />);
+    await waitFor(() => expect(api.repeaterSession).toHaveBeenCalled());
+    expect(screen.queryByText(LOGIN_HINT)).toBeNull();
+
+    api.repeaterSession.mockImplementation(async () => ({ session: null }));
+    act(() => useStore.setState({ transportState: 'idle' }));
+    await screen.findByText(LOGIN_HINT);
+  });
+
   it('says "Base only" for a guest repeater reply, not for a guest-role sensor reply (granted everything)', () => {
     seed([dto('g', Date.now() - 5_000, '01 74 01 A9 01 67 01 36', { aclRole: 'guest', permsGranted: 1 })]);
     const { unmount } = renderWithClient(<TelemetryRailSection contact={repeater} />);
