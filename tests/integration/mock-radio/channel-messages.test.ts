@@ -1,6 +1,6 @@
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
-import { MAX_MESSAGE_LENGTH } from '../../../src/renderer/lib/messageLimits';
+import { channelTextBudget } from '../../../src/shared/messageBudget';
 import { relayHopCount } from '../../../src/shared/messagePath';
 import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
 
@@ -9,11 +9,11 @@ import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES, repeaterChain } from
 // it. Nothing here injects frames — every byte the app sees is what firmware
 // would have sent for the on-air traffic the test scripts.
 
-// BUG (coresense #69, storage/messages.ts byKey), pinned by three tests below: the
-// trailing window is `ORDER BY ts DESC LIMIT ?` then reversed, with no rowid
-// tie-break, so rows sharing one receive-millisecond come back in REVERSE
-// arrival order. An offline-queue drain or a burst over a fast link lands in
-// one tick. Grep BYKEY_TIEBREAK to find the tests to un-fail with the fix.
+// BYKEY_TIEBREAK (coresense #69, fixed in storage/messages.ts byKey): rows
+// sharing one receive-millisecond used to come back in REVERSE arrival order,
+// because the trailing window sorted on ts alone and was then reversed. An
+// offline-queue drain or a burst over a fast link lands in one tick, so three
+// tests below cover it.
 
 describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
@@ -141,8 +141,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(rows[1].ts - (rows[1].sentTs ?? 0)).toBeGreaterThan(1.9 * day);
     });
 
-    // BUG: see BYKEY_TIEBREAK.
-    test.fails('a burst of posts in the same second all land, in order', async ({ world, radio, transport }) => {
+    // See BYKEY_TIEBREAK.
+    test('a burst of posts in the same second all land, in order', async ({ world, radio, transport }) => {
       const posters = ['Ann', 'Ben', 'Cat', 'Dan', 'Eve'].map((name) => world.companion({ name }));
       for (const n of posters) world.link(radio, n, DEFAULT_LINK);
       const app = await connectApp(transport);
@@ -216,11 +216,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(app.channelMessages('#secret')).toEqual([]);
     });
 
-    // BUG: see BYKEY_TIEBREAK.
-    test.fails('posts queued on the radio while no client was connected drain in order on connect', async ({
-      world,
-      radio,
-    }) => {
+    // See BYKEY_TIEBREAK.
+    test('posts queued on the radio while no client was connected drain in order on connect', async ({ world, radio }) => {
       const alice = world.companion({ name: 'Alice' });
       const bob = world.companion({ name: 'Bob' });
       world.link(radio, alice, DEFAULT_LINK);
@@ -246,8 +243,8 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect((rows[2].sentTs ?? 0) - (rows[0].sentTs ?? 0)).toBe(60_000);
     });
 
-    // BUG: see BYKEY_TIEBREAK.
-    test.fails('a live post arriving while the offline queue drains keeps its place after it', async ({ world, radio }) => {
+    // See BYKEY_TIEBREAK.
+    test('a live post arriving while the offline queue drains keeps its place after it', async ({ world, radio }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       await world.play((s) => {
@@ -402,19 +399,16 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(alice.channelMessages.map((m) => m.message)).toEqual([text]);
     });
 
-    // BUG (coresense #71, Composer): the cap is `maxLength={MAX_MESSAGE_LENGTH}` —
-    // UTF-16 code units — while the firmware limit is bytes. 132 CJK characters are 396
-    // bytes: the composer lets it through and the send is then refused (503,
-    // row 'failed') instead of the user being stopped while typing.
-    test.fails('a composer-legal full-length message of multi-byte text is delivered', async ({
-      world,
-      radio,
-      transport,
-    }) => {
+    // coresense #71: the composer used to cap at 132 UTF-16 code units, so 132
+    // CJK characters (396 bytes) got through and were then refused. It now caps
+    // at the channel's UTF-8 byte budget (shared/messageBudget), so the longest
+    // multi-byte text it allows is deliverable.
+    test('a composer-legal full-length message of multi-byte text is delivered', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
-      const text = '日'.repeat(MAX_MESSAGE_LENGTH);
+      // '日' is 3 UTF-8 bytes; the radio is named 'Base'.
+      const text = '日'.repeat(Math.floor(channelTextBudget('Base') / 3));
 
       await app.send('ch:Public', text);
       await app.advance(3_000);
@@ -422,11 +416,9 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       expect(alice.channelMessages.map((m) => m.message)).toEqual([text]);
     });
 
-    // The 132-char cap lives only in the renderer's Composer; POST
-    // /api/messages (also the notification reply and macro path) takes any
-    // length. Since meshcore-ts 0.10.0 (#37) the library refuses channel text
-    // over the packet budget. DMs are still unchecked: see #70 and
-    // direct-messages.test.ts.
+    // coresense #70: the send path (POST /api/messages, notification replies,
+    // macros) refuses text over the packet budget before recording a row, so
+    // the API answers 413 and nothing reaches the radio.
     test('text too long for one packet is refused, not silently truncated', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
@@ -437,8 +429,11 @@ describe.each(PROFILES)('channel messages over a mock radio (%s)', (profile) => 
       await app.advance(3_000);
 
       expect(alice.channelMessages).toEqual([]);
-      expect(res).toEqual({ status: 503, body: { error: 'channel text is 300 bytes, max 154' } });
-      expect(app.channelMessages('Public').map((m) => m.state)).toEqual(['failed']);
+      expect(res).toEqual({
+        status: 413,
+        body: { error: 'message is 300 bytes; a channel post fits at most 154 bytes in one packet' },
+      });
+      expect(app.channelMessages('Public')).toEqual([]);
     });
   });
 });

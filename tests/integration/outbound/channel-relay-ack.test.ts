@@ -53,9 +53,8 @@ function heardRelayFrame(channelHash: number, timestampUnix: number, body: strin
 
 describe('channel send → heard repeater relay (green check)', () => {
   it('attributes a heard 0x88 relay back to the sent message and advances it to heard', async () => {
-    const { adapter, receive, ackCommands } = makeTestSession();
-    // sendChannelText resolves on the radio's RESP_OK, so the loopback answers.
-    ackCommands(0x03);
+    const { adapter, receive, ackChannelSends } = makeTestSession();
+    ackChannelSends();
     adapter.session.state.setChannels([channel]);
 
     // Mirror the API route: optimistic insert, send, mark sent.
@@ -92,9 +91,8 @@ describe('channel send → heard repeater relay (green check)', () => {
   });
 
   it('attributes a relay of the OLDER of two in-flight sends to the right message', async () => {
-    const { adapter, receive, ackCommands } = makeTestSession();
-    // sendChannelText resolves on the radio's RESP_OK, so the loopback answers.
-    ackCommands(0x03);
+    const { adapter, receive, ackChannelSends } = makeTestSession();
+    ackChannelSends();
     adapter.session.state.setChannels([channel]);
     const holder = stateHolder();
 

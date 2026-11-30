@@ -2,7 +2,7 @@ import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
-import { MAX_MESSAGE_LENGTH } from '../../../src/renderer/lib/messageLimits';
+import { DM_TEXT_BUDGET } from '../../../src/shared/messageBudget';
 import { firstPathStats } from '../../../src/shared/messagePath';
 import { connectApp, DEFAULT_LINK, keyOf, mockRadioTest, PROFILES, repeaterChain } from '../../support/mock-radio';
 
@@ -421,7 +421,7 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
-      const text = 'x'.repeat(MAX_MESSAGE_LENGTH);
+      const text = 'x'.repeat(DM_TEXT_BUDGET);
 
       await app.send(keyOf(alice), text);
       await app.advance(10_000);
@@ -430,10 +430,11 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(app.dms(alice).map((m) => m.state)).toEqual(['ack']);
     });
 
-    // Fixed in meshcore-ts 0.10.1 (#56): an oversize DM used to be written
-    // anyway, never went on air, and sat at 'sending' until the ACK wait gave
-    // up minutes later. Now the library refuses it before writing.
-    test('a DM too long for one packet fails at once and is never sent', async ({ world, radio, transport }) => {
+    // An oversize DM used to be written anyway, never went on air, and sat at
+    // 'sending' until the ACK wait gave up minutes later. coresense now refuses
+    // it before recording a row (#70), and meshcore-ts 0.10.1 refuses it before
+    // writing (#56) for any caller that gets past that.
+    test('a DM too long for one packet is never sent', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
@@ -444,13 +445,12 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
 
       expect(alice.messages).toEqual([]);
       expect(radio).not.toHaveSentOnAir('TXT_MSG');
-      expect(app.dms(alice).map((m) => m.state)).toEqual(['failed']);
+      expect(app.dms(alice)).toEqual([]);
     });
 
-    // BUG (coresense #70): the DM route answers before the send is attempted,
-    // so the refusal above never reaches the caller: POST returns 200 for a
-    // message that then fails. A channel send answers 503 with the reason.
-    test.fails('a DM too long for one packet is refused by the API', async ({ world, radio, transport }) => {
+    // coresense #70: the DM route used to answer 200 before the send was
+    // attempted. The length check now runs first, so the caller gets the reason.
+    test('a DM too long for one packet is refused by the API', async ({ world, radio, transport }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
@@ -459,7 +459,10 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       const res = await app.send(keyOf(alice), 'z'.repeat(300));
       await app.advance(5_000);
 
-      expect(res.status).toBe(503);
+      expect(res).toEqual({
+        status: 413,
+        body: { error: 'message is 300 bytes; a direct message fits at most 158 bytes in one packet' },
+      });
     });
   });
 });
