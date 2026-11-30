@@ -16,6 +16,13 @@ export interface TestSession {
   /** Answer every later outbound frame whose code byte is in `codes` with
    *  RESP_OK, as a radio accepting it would. */
   ackCommands(...codes: number[]): void;
+  /** Answer every later outbound frame whose code byte is in `codes` with
+   *  RESP_ERR carrying `errCode`, as a radio refusing it would. */
+  rejectCommands(errCode: number, ...codes: number[]): void;
+  /** Acknowledge every later channel send. Since meshcore-ts 0.10.0
+   *  sendChannelText resolves on the radio's RESP_OK rather than on the write,
+   *  so a channel send over a silent loopback times out after 5 s. */
+  ackChannelSends(): void;
 }
 
 export interface TestSessionOptions {
@@ -57,11 +64,21 @@ export function makeTestSession(opts: TestSessionOptions = {}): TestSession {
       return transport.sent.filter((f) => f[0] === code).map((f) => Buffer.from(f));
     },
     ackCommands(...codes) {
-      const send = transport.send.bind(transport);
-      transport.send = async (bytes: Uint8Array) => {
-        await send(bytes);
-        if (codes.includes(bytes[0])) transport.receiveHex(Buffer.from([Protocol.RESP.OK]).toString('hex'));
-      };
+      answer(codes, [Protocol.RESP.OK]);
+    },
+    rejectCommands(errCode, ...codes) {
+      answer(codes, [Protocol.RESP.ERR, errCode]);
+    },
+    ackChannelSends() {
+      answer([Protocol.CMD.SEND_CHAN_TXT_MSG], [Protocol.RESP.OK]);
     },
   };
+
+  function answer(codes: number[], reply: number[]): void {
+    const send = transport.send.bind(transport);
+    transport.send = async (bytes: Uint8Array) => {
+      await send(bytes);
+      if (codes.includes(bytes[0])) transport.receiveHex(Buffer.from(reply).toString('hex'));
+    };
+  }
 }
