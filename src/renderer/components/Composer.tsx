@@ -1,17 +1,18 @@
 import { Loader2, Send } from 'lucide-react';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { messageTextBudget, utf8ByteLength } from '../../shared/messageBudget';
 import type { RadioSettings } from '../../shared/types';
 import { flushDrafts } from '../app/useDraftsPersistence';
 import { ComposerMacroPopover, type ComposerMacroPopoverHandle } from '../features/macros/ComposerMacroPopover';
 import { loraAirtimeMs } from '../lib/airtime';
 import { useApiClient } from '../lib/apiClientContext';
+import { capEditToBytes } from '../lib/byteCap';
 import { shouldSendOnKey } from '../lib/composerKeys';
 import { mentionedNames } from '../lib/messageContent';
-import { MAX_MESSAGE_LENGTH } from '../lib/messageLimits';
 import { useStore } from '../lib/store';
 import { cn } from '../lib/utils';
 
-// Counter turns yellow once this few characters remain before the cap.
+// Counter turns yellow once this few bytes remain before the cap.
 const WARN_REMAINING = 20;
 
 export interface ComposerHandle {
@@ -57,9 +58,33 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     }
   };
   const contacts = useStore((s) => s.contacts);
+  // The cap is the per-packet byte budget for this conversation (issue #71). A
+  // channel post spends "<our node name>: " of it, so it follows the self name.
+  const ownerName = useStore((s) => s.owner?.name ?? null);
+  const budget = messageTextBudget(draftKey ?? '', ownerName);
   const mentions = mentionedNames(value);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Byte cap plumbing. While an IME (or the emoji picker) is composing, the
+  // field holds uncommitted text that mustn't be cut mid-candidate, so edits
+  // pass through and the cap is applied to the whole composition when it
+  // commits, measured against the value from before it started.
+  const composeBase = useRef<string | null>(null);
+  // Caret to restore after a clamped edit: React rewriting the controlled
+  // value would otherwise throw it to the end.
+  const pendingCaret = useRef<number | null>(null);
+  const applyEdit = (prev: string, next: string) => {
+    const capped = capEditToBytes(prev, next, budget);
+    pendingCaret.current = capped.caret;
+    setValue(capped.value);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value is the trigger; the caret is restored once the clamped value is in the DOM
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    if (caret === null) return;
+    pendingCaret.current = null;
+    textareaRef.current?.setSelectionRange(caret, caret);
+  }, [value]);
   // `/` macro picker. Open while the draft starts with a slash, until dismissed
   // with Escape or a macro is chosen.
   const macroRef = useRef<ComposerMacroPopoverHandle>(null);
@@ -105,14 +130,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   }, [autoFocus, disabled, draftKey]);
 
   const trimmed = value.trim();
-  const airtime = loraAirtimeMs(byteLength(trimmed) + 32 /* rough wrapper overhead */, radioSettings);
-
-  const count = trimmed.length;
-  const atLimit = count >= MAX_MESSAGE_LENGTH;
-  const nearLimit = !atLimit && count >= MAX_MESSAGE_LENGTH - WARN_REMAINING;
+  // UTF-8 bytes of what would be sent: the firmware's limit is bytes, not
+  // characters, so accents, CJK and emoji count for 2-4 each.
+  const count = utf8ByteLength(trimmed);
+  const airtime = loraAirtimeMs(count + 32 /* rough wrapper overhead */, radioSettings);
+  const atLimit = count >= budget;
+  const nearLimit = !atLimit && count >= budget - WARN_REMAINING;
+  // Typing and pasting are capped, but a macro expansion, an inserted mention
+  // or a draft saved under a longer budget can still put the text over. Such
+  // text can't go out in one packet, so it can't be sent until it's shortened.
+  const overBudget = count > budget;
 
   const submit = async () => {
-    if (!trimmed || sending || disabled) return;
+    if (!trimmed || overBudget || sending || disabled) return;
     setSending(true);
     try {
       await onSend(trimmed);
@@ -204,14 +234,27 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           data-testid="message-composer-input"
           ref={textareaRef}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            if (composeBase.current !== null) {
+              setValue(e.target.value);
+              return;
+            }
+            applyEdit(value, e.target.value);
+          }}
+          onCompositionStart={() => {
+            composeBase.current = value;
+          }}
+          onCompositionEnd={(e) => {
+            const base = composeBase.current ?? value;
+            composeBase.current = null;
+            applyEdit(base, e.currentTarget.value);
+          }}
           // Clicking away is a boundary: persist the draft rather than leaving
           // it in memory until the next navigation or window blur.
           onBlur={() => void flushDrafts()}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           rows={1}
-          maxLength={MAX_MESSAGE_LENGTH}
           disabled={disabled}
           className={cn(
             'min-h-[36px] max-h-32 flex-1 resize-none rounded border border-cs-border bg-cs-bg px-2 py-1.5 text-sm text-cs-text outline-none transition-colors',
@@ -223,7 +266,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           data-testid="message-send-button"
           type="button"
           onClick={submit}
-          disabled={!trimmed || sending || disabled}
+          disabled={!trimmed || overBudget || sending || disabled}
           aria-label="Send"
           title={returnToSend ? 'Send (Return)' : 'Send (⌘Return)'}
           className={cn(
@@ -238,9 +281,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       <div className="flex items-center justify-between font-mono text-[10px] text-cs-text-dim">
         <span>
           <span className={cn(atLimit && 'text-cs-danger', nearLimit && 'text-cs-warn')}>
-            {count}/{MAX_MESSAGE_LENGTH}
+            {count}/{budget}
           </span>{' '}
-          chars
+          bytes
+          {overBudget && <span className="text-cs-danger"> · too long for one packet</span>}
           {airtime > 0 && count > 0 && ` · ~${airtime.toFixed(0)} ms airtime`}
         </span>
         <span>{returnToSend ? '↩ send · ⇧↩ newline' : '⌘↩ send · ↩ newline'}</span>
@@ -248,8 +292,3 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     </div>
   );
 });
-
-// Rough UTF-8 byte length — enough for the airtime estimate.
-function byteLength(s: string): number {
-  return new TextEncoder().encode(s).length;
-}

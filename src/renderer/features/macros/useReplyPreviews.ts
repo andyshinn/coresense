@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useApiClient } from '@/lib/apiClientContext';
 import type { MacroTemplate } from '../../../shared/macros/types';
+import { utf8ByteLength } from '../../../shared/messageBudget';
 import { renderMacroSafe } from './inchat';
 
 export type PreviewState =
   | { status: 'loading' }
-  | { status: 'ok'; text: string; len: number }
+  // `bytes` is the UTF-8 length: the per-packet limit is in bytes, not chars.
+  | { status: 'ok'; text: string; bytes: number }
   | { status: 'error'; message: string };
 
 /** Render every macro against one message's reply context, keyed by macro id.
@@ -38,7 +40,7 @@ export function useReplyPreviews(messageId: string, macros: MacroTemplate[], ope
         // failure must not leave every other row stuck on 'loading'.
         const res = await renderMacroSafe(client, m.id, { mode: 'reply', messageId });
         const state: PreviewState = res.ok
-          ? { status: 'ok', text: res.text, len: res.text.length }
+          ? { status: 'ok', text: res.text, bytes: utf8ByteLength(res.text) }
           : { status: 'error', message: res.message };
         return [m.id, state] as const;
       }),
