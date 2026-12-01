@@ -17,6 +17,7 @@ import { setRendererLogLevel } from '../logger';
 import { groupMessagesByKey } from './conversations';
 import type { SliceCreator } from './coreState';
 import { mergeHydratedPackets, migratePacketLogFilter } from './packets';
+import { normalizeNodeConsole } from './ui';
 
 /** Snapshot fields hydrate falls back to a default for. The current main
  *  always sends them, which is why StateSnapshot keeps them required (main's
@@ -88,6 +89,7 @@ export const createHydrateSlice: SliceCreator<HydrateSlice> = (set) => ({
         recentKeys: canonicalActiveKeys(snapshot.uiState.recentKeys),
         pinned: canonicalActiveKeys(snapshot.uiState.pinned),
         packetLogFilter: migratePacketLogFilter(snapshot.uiState.packetLogFilter),
+        nodeConsole: normalizeNodeConsole(snapshot.uiState.nodeConsole),
       },
       // `??` for the same reason the fields above use it (see DevSkewField):
       // an older main serving a newer renderer during dev has no drafts in its

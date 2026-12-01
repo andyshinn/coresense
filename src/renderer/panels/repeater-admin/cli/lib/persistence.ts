@@ -26,7 +26,6 @@ export interface RebootPending {
 
 export const HISTORY_CAP = 200;
 
-const historyKey = (pk: string) => `coresense.cli.history.${pk}`;
 const rebootKey = (pk: string) => `coresense.cli.pendingReboot.${pk}`;
 const DEFAULT_REBOOT: RebootPending = { settings: [], dismissed: false, rebootSentAtMs: null };
 
@@ -82,13 +81,35 @@ function isRebootSetting(v: unknown): v is RebootPending['settings'][number] {
   return typeof e.label === 'string' && (e.verify === null || typeof e.verify === 'string');
 }
 
+/** A history ring per node under `<prefix><pubkeyHex>`. The repeater CLI and
+ *  My node's console each keep their own, so one never recalls the other's
+ *  commands. */
+export interface HistoryStore {
+  load(pubkeyHex: string, storage?: Storage): CliHistoryEntry[];
+  save(pubkeyHex: string, h: CliHistoryEntry[], storage?: Storage): void;
+}
+
+export function historyStore(prefix: string): HistoryStore {
+  return {
+    load(pubkeyHex, storage) {
+      const parsed = readJson(`${prefix}${pubkeyHex}`, storage);
+      return Array.isArray(parsed) ? parsed.filter(isHistoryEntry) : [];
+    },
+    save(pubkeyHex, h, storage) {
+      writeJson(`${prefix}${pubkeyHex}`, h.slice(-HISTORY_CAP), storage);
+    },
+  };
+}
+
+const repeaterHistory = historyStore('coresense.cli.history.');
+
+/** The repeater CLI's history, keyed `coresense.cli.history.<pubkeyHex>`. */
 export function loadHistory(pubkeyHex: string, storage?: Storage): CliHistoryEntry[] {
-  const parsed = readJson(historyKey(pubkeyHex), storage);
-  return Array.isArray(parsed) ? parsed.filter(isHistoryEntry) : [];
+  return repeaterHistory.load(pubkeyHex, storage);
 }
 
 export function saveHistory(pubkeyHex: string, h: CliHistoryEntry[], storage?: Storage): void {
-  writeJson(historyKey(pubkeyHex), h.slice(-HISTORY_CAP), storage);
+  repeaterHistory.save(pubkeyHex, h, storage);
 }
 
 export function loadPendingReboot(pubkeyHex: string, storage?: Storage): RebootPending {

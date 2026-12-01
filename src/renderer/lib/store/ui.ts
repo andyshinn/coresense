@@ -3,6 +3,7 @@ import {
   type ActivityWindowKey,
   DEFAULT_UI_STATE,
   type LeftNavGroupId,
+  NODE_CONSOLE_HEIGHT,
   type PeopleRailPrefs,
   type ThemePref,
   type UiState,
@@ -46,6 +47,10 @@ export interface UiSlice {
   toggleLeftNav: () => void;
   toggleRightRail: () => void;
   setRightWidth: (w: number) => void;
+  /** My node's console drawer. The height is clamped to NODE_CONSOLE_HEIGHT. */
+  setNodeConsoleOpen: (open: boolean) => void;
+  toggleNodeConsole: () => void;
+  setNodeConsoleHeight: (h: number) => void;
   setPeopleQuery: (q: string) => void;
   setPeopleRail: (channelKey: string, prefs: Partial<PeopleRailPrefs>) => void;
   setRailSection: (id: string, open: boolean) => void;
@@ -63,6 +68,19 @@ export interface UiSlice {
   openHelp: () => void;
   closeHelp: () => void;
   setAddChannelOpen: (open: boolean) => void;
+}
+
+/** A console height inside NODE_CONSOLE_HEIGHT; the default for anything that
+ *  isn't a finite number (a hand-edited ui-state.json). */
+export function clampConsoleHeight(h: unknown): number {
+  if (typeof h !== 'number' || !Number.isFinite(h)) return NODE_CONSOLE_HEIGHT.default;
+  return Math.round(Math.max(NODE_CONSOLE_HEIGHT.min, Math.min(NODE_CONSOLE_HEIGHT.max, h)));
+}
+
+/** The drawer state from a stored UiState, which an older main may lack. */
+export function normalizeNodeConsole(v: unknown): UiState['nodeConsole'] {
+  const o = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+  return { open: o.open === true, height: clampConsoleHeight(o.height) };
 }
 
 const packetLogEqual = (a: UiState['packetLog'], b: UiState['packetLog']) =>
@@ -194,6 +212,15 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   toggleLeftNav: () => set((s) => ({ ui: { ...s.ui, leftOpen: !s.ui.leftOpen } })),
   toggleRightRail: () => set((s) => ({ ui: { ...s.ui, rightOpen: !s.ui.rightOpen } })),
   setRightWidth: (w) => set((s) => ({ ui: { ...s.ui, rightWidth: w } })),
+  setNodeConsoleOpen: (open) =>
+    set((s) => (s.ui.nodeConsole.open === open ? {} : { ui: { ...s.ui, nodeConsole: { ...s.ui.nodeConsole, open } } })),
+  toggleNodeConsole: () =>
+    set((s) => ({ ui: { ...s.ui, nodeConsole: { ...s.ui.nodeConsole, open: !s.ui.nodeConsole.open } } })),
+  setNodeConsoleHeight: (h) =>
+    set((s) => {
+      const height = clampConsoleHeight(h);
+      return s.ui.nodeConsole.height === height ? {} : { ui: { ...s.ui, nodeConsole: { ...s.ui.nodeConsole, height } } };
+    }),
   setPeopleQuery: (q) => set(() => ({ peopleQuery: q })),
   setPeopleRail: (channelKey, prefs) =>
     set((s) => {

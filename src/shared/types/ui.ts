@@ -55,6 +55,9 @@ export interface UiState {
   leftOpen: boolean;
   rightOpen: boolean;
   rightWidth: number;
+  /** My node's console drawer: expanded or collapsed to its 36 px bar, and its
+   *  expanded height (NODE_CONSOLE_HEIGHT). Window-local, like rightWidth. */
+  nodeConsole: { open: boolean; height: number };
   // section id (e.g. 'channel.members') → collapsed/expanded
   openRailSections: Record<string, boolean>;
   // LeftNav Collapsible open/closed flags (Channels parent, Contacts wrapper,
@@ -122,6 +125,10 @@ export const PACKET_LOG_BOUNDS = {
   storedHistorySize: { min: 0, max: 200_000 },
 } as const;
 
+/** The console drawer's expanded height, in px. The page also caps it below
+ *  the pane's height so the cards never vanish entirely. */
+export const NODE_CONSOLE_HEIGHT = { min: 160, max: 640, default: 360 } as const;
+
 export const DEFAULT_PACKET_LOG_SETTINGS = { liveBufferSize: 2_000, storedHistorySize: 20_000 };
 
 export const DEFAULT_UI_STATE: UiState = {
@@ -130,6 +137,7 @@ export const DEFAULT_UI_STATE: UiState = {
   leftOpen: true,
   rightOpen: false,
   rightWidth: 320,
+  nodeConsole: { open: false, height: NODE_CONSOLE_HEIGHT.default },
   openRailSections: {},
   leftNavOpen: {
     channels: true,

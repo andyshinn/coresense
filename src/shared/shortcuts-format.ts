@@ -78,9 +78,14 @@ function isPunctuation(key: string): boolean {
 export function matchesEvent(ev: ShortcutKeyEvent, chord: Chord): boolean {
   const mods = new Set(chord.mods ?? []);
 
-  // mod (⌘ or Ctrl)
-  const wantMod = mods.has('mod');
-  if ((ev.metaKey || ev.ctrlKey) !== wantMod) return false;
+  // mod (⌘ or Ctrl), or a literal ctrl: Control alone, on every platform, so a
+  // ⌃ chord never fires on ⌘ (macOS keeps ⌘` for cycling windows).
+  if (mods.has('ctrl') && !mods.has('mod')) {
+    if (!ev.ctrlKey || ev.metaKey) return false;
+  } else {
+    const wantMod = mods.has('mod');
+    if ((ev.metaKey || ev.ctrlKey) !== wantMod) return false;
+  }
 
   // alt
   if (ev.altKey !== mods.has('alt')) return false;

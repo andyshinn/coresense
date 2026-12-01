@@ -73,4 +73,13 @@ describe('matchesEvent', () => {
   it('matches Alt+ArrowUp', () => {
     expect(matchesEvent(ev({ altKey: true, key: 'ArrowUp' }), { mods: ['alt'], key: 'ArrowUp' })).toBe(true);
   });
+  it('matches a literal ctrl on Control alone, never on ⌘', () => {
+    const ctrlTick: Chord = { mods: ['ctrl'], key: '`' };
+    expect(matchesEvent(ev({ ctrlKey: true, key: '`' }), ctrlTick)).toBe(true);
+    // ⌘` cycles windows on macOS; it must not toggle anything here.
+    expect(matchesEvent(ev({ metaKey: true, key: '`' }), ctrlTick)).toBe(false);
+    expect(matchesEvent(ev({ metaKey: true, ctrlKey: true, key: '`' }), ctrlTick)).toBe(false);
+    expect(matchesEvent(ev({ key: '`' }), ctrlTick)).toBe(false);
+    expect(matchesEvent(ev({ ctrlKey: true, altKey: true, key: '`' }), ctrlTick)).toBe(false);
+  });
 });

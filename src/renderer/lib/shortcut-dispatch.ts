@@ -6,10 +6,16 @@ import { adjacentUnreadKey, isTypingTarget, nthChannelKey } from './shortcut-sel
 import { useStore } from './store';
 import { computeUnreadConversations } from './unreads';
 
-/** Run the side effect for a resolved shortcut id. */
-function run(id: RendererShortcut['id'], ev: ShortcutKeyEvent): void {
+/** Run the side effect for a resolved shortcut id. False when the shortcut
+ *  doesn't apply where the user is, so the key goes on to the page. */
+function run(id: RendererShortcut['id'], ev: ShortcutKeyEvent): boolean {
   const s = useStore.getState();
   switch (id) {
+    case 'toggleNodeConsole':
+      // Only My node has a console.
+      if (s.ui.activeKey !== 'tool:node') return false;
+      s.toggleNodeConsole();
+      break;
     case 'help':
       s.openHelp();
       break;
@@ -39,6 +45,7 @@ function run(id: RendererShortcut['id'], ev: ShortcutKeyEvent): void {
       // A renderer-surface shortcut with no case above fails to compile here.
       id satisfies never;
   }
+  return true;
 }
 
 /** Match a global keydown against renderer-surface shortcuts and execute it.
@@ -46,6 +53,5 @@ function run(id: RendererShortcut['id'], ev: ShortcutKeyEvent): void {
 export function dispatchShortcut(e: KeyboardEvent): boolean {
   const sc = resolveShortcut(e, isTypingTarget(e.target));
   if (!sc) return false;
-  run(sc.id, e);
-  return true;
+  return run(sc.id, e);
 }

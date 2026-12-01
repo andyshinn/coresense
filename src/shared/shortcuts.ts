@@ -217,6 +217,14 @@ const SHORTCUT_DEFS = [
     menuAction: { kind: 'sendAdvert' },
   },
   {
+    id: 'toggleNodeConsole',
+    category: 'Radio',
+    name: 'Node console',
+    desc: 'Open or close the console at the foot of My node.',
+    chords: [{ mods: ['ctrl'], key: '`' }],
+    surface: 'renderer',
+  },
+  {
     id: 'cliReverseSearch',
     category: 'Radio',
     name: 'CLI reverse search',
