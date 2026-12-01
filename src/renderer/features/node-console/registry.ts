@@ -244,23 +244,25 @@ export const NODE_COMMANDS: readonly NodeCommand[] = [
 export type ConsoleResult =
   | { kind: 'empty' }
   | { kind: 'ok'; cmd: NodeCommand; lines: string[] }
-  | { kind: 'error'; cmd: NodeCommand | null; message: string };
+  /** `refused`: nothing reached the radio (an unknown command, bad
+   *  arguments, no radio). Otherwise the radio or the app failed the call. */
+  | { kind: 'error'; cmd: NodeCommand | null; message: string; refused: boolean };
 
 /** Parse and run one line. Never rejects: every failure is an error result in
  *  the house format "<Action> failed: <reason>". */
 export async function runConsoleLine(line: string, port: ConsolePort): Promise<ConsoleResult> {
   const parsed = parseConsoleLine(line, NODE_COMMANDS);
   if (parsed.kind === 'empty') return { kind: 'empty' };
-  if (parsed.kind === 'unknown') return { kind: 'error', cmd: null, message: parsed.message };
+  if (parsed.kind === 'unknown') return { kind: 'error', cmd: null, message: parsed.message, refused: true };
   const { cmd, args } = parsed;
   if (cmd.needsRadio && !port.getState().connected) {
-    return { kind: 'error', cmd, message: 'Connect a radio to use the console.' };
+    return { kind: 'error', cmd, message: 'Connect a radio to use the console.', refused: true };
   }
   try {
     const result = await cmd.run(port, args);
     return { kind: 'ok', cmd, lines: result.lines };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    return { kind: 'error', cmd, message: `${cmd.action} failed: ${reason}` };
+    return { kind: 'error', cmd, message: `${cmd.action} failed: ${reason}`, refused: err instanceof ConsoleUsageError };
   }
 }
