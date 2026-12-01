@@ -11,6 +11,9 @@ import { type ConsoleOutput, type ConsolePort, ConsoleUsageError, type NodeComma
 
 const out = (...lines: string[]): ConsoleOutput => ({ lines });
 
+/** Why a line can't run: the refused row and the prompt's banner both say it. */
+export const NO_RADIO_MESSAGE = 'Connect a radio to use the console.';
+
 /** Thousands separators for counters; mono and tabular in the transcript. */
 const count = (n: number) => n.toLocaleString('en-US');
 
@@ -256,7 +259,7 @@ export async function runConsoleLine(line: string, port: ConsolePort): Promise<C
   if (parsed.kind === 'unknown') return { kind: 'error', cmd: null, message: parsed.message, refused: true };
   const { cmd, args } = parsed;
   if (cmd.needsRadio && !port.getState().connected) {
-    return { kind: 'error', cmd, message: 'Connect a radio to use the console.', refused: true };
+    return { kind: 'error', cmd, message: NO_RADIO_MESSAGE, refused: true };
   }
   try {
     const result = await cmd.run(port, args);

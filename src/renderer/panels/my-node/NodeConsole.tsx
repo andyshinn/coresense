@@ -1,13 +1,13 @@
 import { ChevronDown, ChevronUp, Eraser, SquareTerminal } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DragResizeHandle } from '@/components/DragResizeHandle';
 import { Kbd } from '@/components/ui/kbd';
 import { cn } from '@/lib/utils';
-import { byId } from '../../../shared/shortcuts';
+import { byId, type ShortcutId } from '../../../shared/shortcuts';
 import { toCaps } from '../../../shared/shortcuts-format';
 import { NODE_CONSOLE_HEIGHT } from '../../../shared/types';
 import { apiConsolePort } from '../../features/node-console/port';
-import { NODE_COMMANDS } from '../../features/node-console/registry';
+import { NO_RADIO_MESSAGE, NODE_COMMANDS } from '../../features/node-console/registry';
 import type { NodeCommand } from '../../features/node-console/types';
 import { type NodeConsoleEntry, useNodeConsole } from '../../features/node-console/useNodeConsole';
 import { useApiClient } from '../../lib/apiClientContext';
@@ -20,11 +20,38 @@ import { KbdHints } from '../repeater-admin/cli/KbdHints';
 import type { CliGroupLabels } from '../repeater-admin/cli/lib/suggest';
 
 const GROUP_LABELS: CliGroupLabels = { recent: 'Recent', serialOnly: 'Unavailable' };
+const HELP_HINT = 'help lists every command';
 const EMPTY_TEXT = 'No matching command. Type help to list every command.';
-const DISCONNECTED = 'Connect a radio to use the console.';
 
 /** The bar's height collapsed, and the drawer's header height expanded. */
 const BAR_PX = 36;
+/** The drawer never takes more of the page than this, so the cards stay. */
+const PAGE_SHARE = 0.75;
+
+/** A chord as the help overlay shows it, from the shortcut registry. */
+const chordCaps = (id: ShortcutId) => toCaps(byId(id).chords[0], rendererPlatform()).join('');
+
+/** The tallest the drawer can be drawn in its page right now: the store's
+ *  bound, or three quarters of the page if that is less. Follows the page as
+ *  the window resizes, so a drag never runs past what's drawn. */
+function usePageMax(rootRef: React.RefObject<HTMLElement | null>): number {
+  const [max, setMax] = useState<number>(NODE_CONSOLE_HEIGHT.max);
+  useEffect(() => {
+    const page = rootRef.current?.parentElement;
+    if (!page || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const h = page.clientHeight;
+      // Unlaid out (0) says nothing about the space; keep the store's bound.
+      if (h <= 0) return;
+      setMax(Math.max(NODE_CONSOLE_HEIGHT.min, Math.min(NODE_CONSOLE_HEIGHT.max, Math.floor(h * PAGE_SHARE))));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(page);
+    return () => ro.disconnect();
+  }, [rootRef]);
+  return max;
+}
 
 function TranscriptEmpty() {
   return (
@@ -39,8 +66,8 @@ function TranscriptEmpty() {
             ['⌃Space', 'suggestions'],
             ['↹', 'complete'],
             ['↑', 'previous'],
-            ['⌃R', 'reverse search'],
-            ['⌃L', 'clear'],
+            [chordCaps('cliReverseSearch'), 'reverse search'],
+            [chordCaps('cliClear'), 'clear'],
           ]}
         />
       </div>
@@ -51,7 +78,7 @@ function TranscriptEmpty() {
 /** The newest command and the first line of its result, for the collapsed bar. */
 function LastResult({ entries }: { entries: NodeConsoleEntry[] }) {
   const last = [...entries].reverse().find((e) => e.kind !== 'info');
-  if (!last) return <span className="truncate text-[12px] text-cs-text-muted">help lists every command</span>;
+  if (!last) return <span className="truncate text-[12px] text-cs-text-muted">{HELP_HINT}</span>;
   const glyph = statusGlyph(last);
   const firstLine = last.reply?.split('\n')[0] ?? '';
   return (
@@ -104,7 +131,10 @@ export function NodeConsole({ ownerKey, connected }: Props) {
     else if (root.contains(document.activeElement)) toggleRef.current?.focus();
   }, [open]);
 
-  const chord = toCaps(byId('toggleNodeConsole').chords[0], rendererPlatform()).join('');
+  const chord = chordCaps('toggleNodeConsole');
+  const pageMax = usePageMax(rootRef);
+  // What is drawn: a height stored in a taller window is shown at the page's cap.
+  const drawn = Math.min(height, pageMax);
 
   return (
     <section
@@ -113,16 +143,18 @@ export function NodeConsole({ ownerKey, connected }: Props) {
       data-testid="node-console"
       data-open={open}
       className="relative flex shrink-0 flex-col border-t border-cs-border bg-cs-bg-2"
-      // At most three quarters of the page, so the cards above never vanish.
-      style={open ? { height, maxHeight: '75%' } : { height: BAR_PX }}
+      // The CSS cap is a backstop for the frame between a window resize and the
+      // observer's next measurement.
+      style={open ? { height: drawn, maxHeight: `${PAGE_SHARE * 100}%` } : { height: BAR_PX }}
     >
       {open ? (
         <DragResizeHandle
           data-testid="node-console-resize"
+          aria-label="Resize console"
           edge="top"
-          size={height}
+          size={drawn}
           min={NODE_CONSOLE_HEIGHT.min}
-          max={NODE_CONSOLE_HEIGHT.max}
+          max={pageMax}
           onChange={setHeight}
           className="absolute -top-1 left-0 z-10 h-2 w-full"
         />
@@ -131,7 +163,7 @@ export function NodeConsole({ ownerKey, connected }: Props) {
         <SquareTerminal aria-hidden="true" className="size-3.5 shrink-0 text-cs-accent" />
         <h2 className="section-title shrink-0 text-cs-text">Console</h2>
         {open ? (
-          <span className="min-w-0 truncate text-[11px] text-cs-text-muted">help lists every command</span>
+          <span className="min-w-0 truncate text-[11px] text-cs-text-muted">{HELP_HINT}</span>
         ) : (
           <button
             type="button"
@@ -187,12 +219,14 @@ export function NodeConsole({ ownerKey, connected }: Props) {
             submitEnabled={connected}
             banner={
               connected ? null : (
-                <div className="border-b border-cs-border px-3 py-1.5 text-[12px] text-cs-text-muted">{DISCONNECTED}</div>
+                <div className="border-b border-cs-border px-3 py-1.5 text-[12px] text-cs-text-muted">
+                  {NO_RADIO_MESSAGE}
+                </div>
               )
             }
             groupLabels={GROUP_LABELS}
             emptyText={EMPTY_TEXT}
-            placeholder="Type a command — help lists every command"
+            placeholder={`Type a command — ${HELP_HINT}`}
             ariaLabel="Node console command"
             queuedCount={console_.queuedCount}
             onSubmit={console_.submit}

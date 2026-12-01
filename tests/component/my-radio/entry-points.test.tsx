@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The ways into My Node and its telemetry view: the owner card's name,
 // battery row and popover link, the connection footer, the command palette,
@@ -33,6 +33,13 @@ import { seedRadio } from './helpers';
 
 const mainPane = () =>
   renderWithClient(<MainPane onScan={() => {}} onConnect={() => {}} onDisconnect={() => {}} renderPacketLog={() => null} />);
+
+// MainPane lazy-loads My node. Transforming that chunk (cards, map, console)
+// can take longer than findBy's 1 s under a full parallel run, so load it up
+// front: the tests below are about routing, not module transform time.
+beforeAll(async () => {
+  await import('../../../src/renderer/panels/my-node');
+});
 
 beforeEach(() => {
   seedRadio();

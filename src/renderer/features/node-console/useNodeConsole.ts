@@ -38,6 +38,10 @@ export interface NodeConsoleOptions {
  * The console's orchestrator: the shared pure queue, drained one line at a
  * time through the command registry. "Sending" a line means running it, so
  * every API call a command makes finishes before the next line starts.
+ *
+ * History is read once, for the `ownerKey` the hook mounts with. Callers key
+ * the component by the owner, so another radio gets a fresh hook (and an empty
+ * transcript) rather than a swap under a mounted one.
  */
 export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) {
   const [queue, setQueue] = useState<CliQueueState<NodeCommand>>({ entries: [] });
@@ -46,14 +50,6 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
   );
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
-
-  // The radio changed under a mounted console: its history is another radio's.
-  const loadedFor = useRef(ownerKey);
-  useEffect(() => {
-    if (loadedFor.current === ownerKey) return;
-    loadedFor.current = ownerKey;
-    setHistory(ownerKey ? nodeConsoleHistory.load(ownerKey, storage) : []);
-  }, [ownerKey, storage]);
 
   const updateHistory = useCallback(
     (fn: (h: CliHistoryEntry[]) => CliHistoryEntry[]) => {
@@ -100,7 +96,18 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
     void (async () => {
       const result = await runConsoleLine(next.text, port);
       runningRef.current = false;
-      if (!mountedRef.current) return;
+      const status = result.kind === 'error' ? 'error' : 'ok';
+      if (!mountedRef.current) {
+        // The page went away mid-run. The transcript goes with it, but the
+        // line's history entry was saved as `sent` at submit: settle it in
+        // storage, or ↑ and Recent would keep the stale status.
+        if (ownerKey) {
+          const saved = nodeConsoleHistory.load(ownerKey, storage);
+          const settled = patchStatusById(saved, next.id, status);
+          if (settled !== saved) nodeConsoleHistory.save(ownerKey, settled, storage);
+        }
+        return;
+      }
       const endedAt = Date.now();
       const patch: Partial<NodeConsoleEntry> =
         result.kind === 'error'
@@ -112,9 +119,9 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
             }
           : { state: 'ok', endedAt, reply: result.kind === 'ok' ? result.lines.join('\n') : null };
       setQueue((q) => settle(q, next.id, patch));
-      updateHistory((h) => patchStatusById(h, next.id, patch.state === 'ok' ? 'ok' : 'error'));
+      updateHistory((h) => patchStatusById(h, next.id, status));
     })();
-  }, [queue, port, updateHistory]);
+  }, [queue, port, updateHistory, ownerKey, storage]);
 
   // A line still queued when the page goes away never runs.
   useEffect(() => {

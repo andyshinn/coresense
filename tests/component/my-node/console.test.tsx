@@ -143,6 +143,46 @@ describe('resizing', () => {
     expect(useStore.getState().ui.nodeConsole.height).toBe(NODE_CONSOLE_HEIGHT.min);
   });
 
+  it('never draws or drags past three quarters of the page', () => {
+    // A 600 px page: the drawer may take 450 px of it.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    setConsole(true, 600);
+    renderConsole();
+    const drawer = screen.getByTestId('node-console');
+    const handle = screen.getByRole('separator', { name: 'Resize console' });
+    // A height saved in a taller window is drawn at the cap, and the drag starts there.
+    expect(drawer.style.height).toBe('450px');
+    expect(handle.getAttribute('aria-valuenow')).toBe('450');
+    expect(handle.getAttribute('aria-valuemax')).toBe('450');
+
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 490 });
+    flush();
+    expect(useStore.getState().ui.nodeConsole.height).toBe(450);
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 490 });
+
+    // No dead zone: the first move down shrinks it at once.
+    fireEvent.pointerDown(handle, { pointerId: 2, clientY: 500 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientY: 520 });
+    fireEvent.pointerUp(handle, { pointerId: 2, clientY: 520 });
+    expect(useStore.getState().ui.nodeConsole.height).toBe(430);
+  });
+
+  it('resizes from the keyboard, within the bounds', () => {
+    setConsole(true, 300);
+    renderConsole();
+    const handle = screen.getByRole('separator', { name: 'Resize console' });
+    expect(handle.getAttribute('aria-orientation')).toBe('horizontal');
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(useStore.getState().ui.nodeConsole.height).toBe(316);
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(useStore.getState().ui.nodeConsole.height).toBe(284);
+    act(() => setConsole(true, NODE_CONSOLE_HEIGHT.min));
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize console' }), { key: 'ArrowDown' });
+    expect(useStore.getState().ui.nodeConsole.height).toBe(NODE_CONSOLE_HEIGHT.min);
+  });
+
   it('clamps a stored height, whoever wrote it', () => {
     useStore.getState().setNodeConsoleHeight(5000);
     expect(useStore.getState().ui.nodeConsole.height).toBe(NODE_CONSOLE_HEIGHT.max);
@@ -246,6 +286,21 @@ describe('history', () => {
     const again = screen.getByRole('combobox', { name: 'Node console command' });
     fireEvent.keyDown(again, { key: 'ArrowUp' });
     expect((again as HTMLInputElement).value).toBe('advert zerohop');
+  });
+
+  it('settles a line that finishes after the page has gone', async () => {
+    let release: () => void = () => {};
+    api.sendAdvert.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ok: true }))));
+    const view = renderConsole(OWN);
+    run('advert flood');
+    await waitFor(() => expect(api.sendAdvert).toHaveBeenCalledTimes(1));
+    expect(nodeConsoleHistory.load(OWN)).toEqual([expect.objectContaining({ text: 'advert flood', status: 'sent' })]);
+
+    view.unmount();
+    await act(async () => release());
+    await waitFor(() =>
+      expect(nodeConsoleHistory.load(OWN)).toEqual([expect.objectContaining({ text: 'advert flood', status: 'ok' })]),
+    );
   });
 
   it('records a failure as an error', async () => {

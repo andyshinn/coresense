@@ -12,6 +12,8 @@ export interface DragResizeHandleProps {
   edge: 'left' | 'top';
   className?: string;
   style?: CSSProperties;
+  /** What the handle resizes, for assistive tech ("Resize right rail"). */
+  'aria-label': string;
   'data-testid'?: string;
 }
 
@@ -35,6 +37,7 @@ export function DragResizeHandle({
   edge,
   className,
   style,
+  'aria-label': ariaLabel,
   'data-testid': testId,
 }: DragResizeHandleProps) {
   const startRef = useRef<{ at: number; size: number } | null>(null);
@@ -122,18 +125,47 @@ export function DragResizeHandle({
   // biome-ignore lint/correctness/useExhaustiveDependencies: unmount-only cleanup; discardPending is referentially stable
   useEffect(() => () => discardPending(), []);
 
+  // The keyboard twin of a drag: the arrow away from the box grows it.
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const grow = edge === 'left' ? 'ArrowLeft' : 'ArrowUp';
+      const shrink = edge === 'left' ? 'ArrowRight' : 'ArrowDown';
+      const step = e.key === grow ? KEY_STEP : e.key === shrink ? -KEY_STEP : 0;
+      if (step === 0) return;
+      e.preventDefault();
+      onChangeRef.current(clamp(size + step, min, max));
+    },
+    [edge, size, min, max],
+  );
+
   return (
+    // biome-ignore lint/a11y/useSemanticElements: a focusable, valued splitter; <hr> is the static separator and takes no input
     <div
+      role="separator"
+      tabIndex={0}
+      aria-orientation={edge === 'left' ? 'vertical' : 'horizontal'}
+      aria-label={ariaLabel}
+      aria-valuenow={Math.round(size)}
+      aria-valuemin={min}
+      aria-valuemax={max}
       data-testid={testId}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onKeyDown={onKeyDown}
       style={style}
-      className={cn(edge === 'left' ? 'cursor-col-resize' : 'cursor-row-resize', className)}
+      className={cn(
+        'outline-none focus-visible:bg-cs-accent/40',
+        edge === 'left' ? 'cursor-col-resize' : 'cursor-row-resize',
+        className,
+      )}
     />
   );
 }
+
+/** px per arrow press. */
+const KEY_STEP = 16;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));

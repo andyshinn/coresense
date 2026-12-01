@@ -13,6 +13,7 @@ export function ResizeHandle({ width, onChange }: { width: number; onChange: (w:
       onChange={onChange}
       min={MIN_WIDTH}
       max={MAX_WIDTH}
+      aria-label="Resize right rail"
       edge="left"
       className="absolute -left-1 top-0 z-10 h-full w-2"
     />
