@@ -151,6 +151,8 @@ describe('runConsoleLine: writes', () => {
     expect(res).toMatchObject({
       kind: 'error',
       message: 'Set TX power failed: TX power must be at most 22 dBm on this radio',
+      // Nothing reached the radio: the console marks it refused, not failed.
+      refused: true,
     });
     expect(port.putDeviceRadio).not.toHaveBeenCalled();
   });
@@ -216,6 +218,7 @@ describe('runConsoleLine: writes', () => {
     expect(await runConsoleLine('advert flood', port)).toMatchObject({
       kind: 'error',
       message: 'Self-advert failed: table full',
+      refused: false,
     });
   });
 });
@@ -279,6 +282,7 @@ describe('runConsoleLine: no radio', () => {
       kind: 'error',
       cmd: null,
       message: 'Unknown command: stat — did you mean stats?',
+      refused: true,
     });
   });
 });

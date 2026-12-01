@@ -37,10 +37,12 @@ async function openMyNode(page: Page) {
   await expect(page.getByLabel('Latitude')).toBeEditable();
 }
 
-/** Drop any position draft, so closing the app isn't held by the quit prompt. */
+/** Drop any position draft, so closing the app isn't held by the quit prompt.
+ *  Checks for the button without waiting: after a test has left My node there
+ *  is none, and isEnabled() alone would wait out the whole action timeout. */
 async function revertDraft(page: Page) {
   const revert = page.getByRole('button', { name: 'Revert' });
-  if (await revert.isEnabled().catch(() => false)) await revert.click();
+  if ((await revert.isVisible()) && (await revert.isEnabled())) await revert.click();
 }
 
 test('My Node: type a position and push it to the radio', async () => {
@@ -76,6 +78,11 @@ test('My Node: leaving with an unsaved position asks first', async () => {
     await expect(page.getByText('Unsaved position')).toBeVisible();
 
     await page.getByRole('button', { name: 'Cancel' }).click();
+    // Let the prompt finish closing first. A nav click that lands while it is
+    // still animating out reopens it mid-exit, and that prompt is lost or
+    // left unanswerable (Radix keeps the body's pointer-events off): about
+    // one run in eight under xvfb, on main too.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByLabel('Latitude')).toHaveValue('40');
 
     await publicItem.click();

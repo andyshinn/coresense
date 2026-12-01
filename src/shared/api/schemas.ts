@@ -135,6 +135,7 @@ export const uiStateSchema = exactly<UiState>()(
     leftOpen: z.boolean(),
     rightOpen: z.boolean(),
     rightWidth: z.number(),
+    nodeConsole: z.object({ open: z.boolean(), height: z.number() }),
     openRailSections: z.record(z.string(), z.boolean()),
     leftNavOpen: z.object({ channels: z.boolean(), contacts: z.boolean(), ...kindFlags }),
     packetLogFilter: z.object({ source: z.enum(['both', 'rf', 'ble']) }),

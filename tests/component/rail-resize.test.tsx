@@ -336,6 +336,20 @@ describe('ResizeHandle coalesces pointermoves into one frame', () => {
     expect(onChange).toHaveBeenCalledWith(360);
   });
 
+  it('is a labelled splitter that also resizes from the keyboard', () => {
+    const onChange = vi.fn();
+    const handle = mountHandle(onChange);
+    expect(handle.getAttribute('role')).toBe('separator');
+    expect(handle.getAttribute('aria-label')).toBe('Resize right rail');
+    expect(handle.getAttribute('aria-orientation')).toBe('vertical');
+    expect(handle.getAttribute('aria-valuenow')).toBe('320');
+    // The handle is on the rail's left edge, so ← widens it.
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(onChange).toHaveBeenLastCalledWith(336);
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenLastCalledWith(304);
+  });
+
   it('clamps to the rail bounds', () => {
     const onChange = vi.fn();
     const handle = mountHandle(onChange);

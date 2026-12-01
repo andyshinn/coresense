@@ -1,0 +1,148 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveCommand } from '../../panels/repeater-admin/cli/lib/parse';
+import {
+  type CliHistoryEntry,
+  historyStore,
+  patchStatusById,
+  pushHistory,
+} from '../../panels/repeater-admin/cli/lib/persistence';
+import {
+  abortAll,
+  beginNext,
+  type CliEntry,
+  type CliQueueState,
+  cancel,
+  enqueue,
+  settle,
+} from '../../panels/repeater-admin/cli/lib/queue';
+import { type CliSuggestCtx, deriveRecent } from '../../panels/repeater-admin/cli/lib/suggest';
+import { NODE_COMMANDS, runConsoleLine } from './registry';
+import type { ConsolePort, NodeCommand } from './types';
+
+/** My node's console history, per radio: `coresense.console.history.<pubkeyHex>`. */
+export const nodeConsoleHistory = historyStore('coresense.console.history.');
+
+export type NodeConsoleEntry = CliEntry<NodeCommand>;
+
+let seq = 0;
+const newId = () => `node-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+
+export interface NodeConsoleOptions {
+  /** Null until the radio is known; history is then kept for this session only. */
+  ownerKey: string | null;
+  port: ConsolePort | null;
+  storage?: Storage;
+}
+
+/**
+ * The console's orchestrator: the shared pure queue, drained one line at a
+ * time through the command registry. "Sending" a line means running it, so
+ * every API call a command makes finishes before the next line starts.
+ *
+ * History is read once, for the `ownerKey` the hook mounts with. Callers key
+ * the component by the owner, so another radio gets a fresh hook (and an empty
+ * transcript) rather than a swap under a mounted one.
+ */
+export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) {
+  const [queue, setQueue] = useState<CliQueueState<NodeCommand>>({ entries: [] });
+  const [history, setHistory] = useState<CliHistoryEntry[]>(() =>
+    ownerKey ? nodeConsoleHistory.load(ownerKey, storage) : [],
+  );
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const updateHistory = useCallback(
+    (fn: (h: CliHistoryEntry[]) => CliHistoryEntry[]) => {
+      setHistory((h) => {
+        const next = fn(h);
+        if (next !== h && ownerKey) nodeConsoleHistory.save(ownerKey, next, storage);
+        return next;
+      });
+    },
+    [ownerKey, storage],
+  );
+
+  const submit = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (trimmed === '') return;
+      const id = newId();
+      // Pushed on submit so ↑ recalls it at once; the status is patched when it settles.
+      updateHistory((h) => pushHistory(h, { text: trimmed, status: 'sent', id }));
+      setQueue((q) =>
+        enqueue(q, {
+          id,
+          text: trimmed,
+          cmd: resolveCommand(trimmed, NODE_COMMANDS),
+          state: 'queued',
+          queuedAt: Date.now(),
+          startedAt: null,
+          endedAt: null,
+          reply: null,
+          error: null,
+        }),
+      );
+    },
+    [updateHistory],
+  );
+
+  // Drain: run the next line whenever nothing is running.
+  useEffect(() => {
+    if (runningRef.current || !port) return;
+    const { state, next } = beginNext(queue);
+    if (!next) return;
+    runningRef.current = true;
+    setQueue(state);
+    void (async () => {
+      const result = await runConsoleLine(next.text, port);
+      runningRef.current = false;
+      const status = result.kind === 'error' ? 'error' : 'ok';
+      if (!mountedRef.current) {
+        // The page went away mid-run. The transcript goes with it, but the
+        // line's history entry was saved as `sent` at submit: settle it in
+        // storage, or ↑ and Recent would keep the stale status.
+        if (ownerKey) {
+          const saved = nodeConsoleHistory.load(ownerKey, storage);
+          const settled = patchStatusById(saved, next.id, status);
+          if (settled !== saved) nodeConsoleHistory.save(ownerKey, settled, storage);
+        }
+        return;
+      }
+      const endedAt = Date.now();
+      const patch: Partial<NodeConsoleEntry> =
+        result.kind === 'error'
+          ? {
+              state: 'error',
+              endedAt,
+              reply: result.message,
+              error: { kind: result.refused ? 'refused' : 'transport', message: result.message },
+            }
+          : { state: 'ok', endedAt, reply: result.kind === 'ok' ? result.lines.join('\n') : null };
+      setQueue((q) => settle(q, next.id, patch));
+      updateHistory((h) => patchStatusById(h, next.id, status));
+    })();
+  }, [queue, port, updateHistory, ownerKey, storage]);
+
+  // A line still queued when the page goes away never runs.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      setQueue((q) => abortAll(q));
+    };
+  }, []);
+
+  const clear = useCallback(() => setQueue({ entries: [] }), []);
+  const cancelEntry = useCallback((id: string) => setQueue((q) => cancel(q, id)), []);
+  const ctx: CliSuggestCtx = useMemo(() => ({ recent: deriveRecent(history, 5, NODE_COMMANDS), nodeValues: {} }), [history]);
+
+  return {
+    entries: queue.entries,
+    history,
+    ctx,
+    queuedCount: queue.entries.filter((e) => e.state === 'queued').length,
+    submit,
+    clear,
+    cancel: cancelEntry,
+  };
+}

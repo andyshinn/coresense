@@ -12,6 +12,7 @@ import { RadioCard } from './cards/RadioCard';
 import { RadioConnectionCard } from './cards/RadioConnectionCard';
 import { RadioStatsCard } from './cards/RadioStatsCard';
 import { TelemetryCard } from './cards/TelemetryCard';
+import { NodeConsole } from './NodeConsole';
 import { NodeHeader } from './NodeHeader';
 
 // Column spans per main-pane width (container queries on the scroll area, not
@@ -38,9 +39,9 @@ interface Props {
   onDisconnect: () => Promise<void> | void;
 }
 
-/** My Node (`tool:node`): a dashboard about the user's own radio. Replaces
- *  the Radio Connection panel; disconnected, the connection controls are its
- *  first card. */
+/** My Node (`tool:node`): a dashboard about the user's own radio, with the
+ *  node console as a drawer at its foot. Replaces the Radio Connection panel;
+ *  disconnected, the connection controls are its first card. */
 export function MyNodePage({ onScan, onConnect, onDisconnect }: Props) {
   const client = useApiClient();
   const transportState = useStore((s) => s.transportState);
@@ -93,6 +94,8 @@ export function MyNodePage({ onScan, onConnect, onDisconnect }: Props) {
           )}
         </div>
       </div>
+      {/* Keyed by radio: another radio gets its own history and an empty transcript. */}
+      <NodeConsole key={ownerKey ?? 'none'} ownerKey={ownerKey} connected={connected} />
     </div>
   );
 }
