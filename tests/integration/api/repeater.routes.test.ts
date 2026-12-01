@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { STATUS_LOCK_HOLD_MS } from '../../../src/main/api/routes/repeater';
 import { type AdminSessionState, adminSessions } from '../../../src/main/bridge/adminSession';
+import { emit } from '../../../src/main/events/bus';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
+import { meshLockHolder, resetMeshLock, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import type {
   ApiErrorBody,
   OkResponse,
@@ -52,7 +55,10 @@ function realAdapter() {
   return adapter.session;
 }
 
-beforeEach(() => adminSessions.clearSession(KEY));
+beforeEach(() => {
+  adminSessions.clearSession(KEY);
+  resetMeshLock();
+});
 
 describe('GET /api/repeater/:key/session', () => {
   it('answers null before any login', async () => {
@@ -231,8 +237,72 @@ describe('POST /api/repeater/:key/status', () => {
 
       expect(res.status).toBe(503);
       expect((await res.json()) as ApiErrorBody).toEqual({ error: 'unknown contact' });
+      expect(meshLockHolder()).toBeNull();
     },
   );
+
+  // #78: the radio keeps one pending mesh request, so the status request holds
+  // the mesh lock until its reply rather than racing telemetry for the slot.
+  const statusSnap = (contactKey: string) => ({ contactKey, receivedAt: 1, payloadHex: '', fields: [] });
+
+  it('answers 409 radio_busy and sends nothing while another mesh request holds the radio', async () => {
+    const send = vi.fn((_key: string) => Promise.resolve({ ok: true }));
+    installSessionStub({ sendStatusReq: send });
+    tryAcquireMeshLock('telemetry', PK);
+
+    const res = await post(`${BASE}/status`);
+
+    expect(res.status).toBe(409);
+    expect((await res.json()) as ApiErrorBody).toMatchObject({ code: 'radio_busy', owner: 'telemetry' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('holds the lock past the 200 until that node’s status reply arrives', async () => {
+    installSessionStub({ sendStatusReq: () => Promise.resolve({ ok: true }) });
+
+    await post(`${BASE}/status`);
+    expect(meshLockHolder()).toMatchObject({ owner: 'status', nodeKey: PK });
+
+    emit.repeaterStatus(statusSnap(`c:${'dd'.repeat(32)}`));
+    expect(meshLockHolder()).toMatchObject({ owner: 'status' });
+
+    emit.repeaterStatus(statusSnap(KEY));
+    expect(meshLockHolder()).toBeNull();
+  });
+
+  it('frees the lock when no reply comes in time', async () => {
+    vi.useFakeTimers();
+    try {
+      installSessionStub({ sendStatusReq: () => Promise.resolve({ ok: true }) });
+
+      await post(`${BASE}/status`);
+      vi.advanceTimersByTime(STATUS_LOCK_HOLD_MS - 1);
+      expect(meshLockHolder()).toMatchObject({ owner: 'status' });
+      vi.advanceTimersByTime(1);
+      expect(meshLockHolder()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('frees the lock when the link drops', async () => {
+    installSessionStub({ sendStatusReq: () => Promise.resolve({ ok: true }) });
+
+    await post(`${BASE}/status`);
+    emit.transportState('idle');
+
+    expect(meshLockHolder()).toBeNull();
+  });
+
+  it('answers 503 and frees the lock when the send throws', async () => {
+    installSessionStub({ sendStatusReq: () => Promise.reject(new Error('link closed')) });
+
+    const res = await post(`${BASE}/status`);
+
+    expect(res.status).toBe(503);
+    expect((await res.json()) as ApiErrorBody).toEqual({ error: 'link closed' });
+    expect(meshLockHolder()).toBeNull();
+  });
 });
 
 describe('POST /api/repeater/:key/acl', () => {
