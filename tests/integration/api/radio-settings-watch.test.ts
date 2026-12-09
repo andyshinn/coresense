@@ -202,6 +202,25 @@ describe('watchRadioSettings over the WebSocket', () => {
     expect(ws.readyState).toBe(WebSocket.OPEN);
   });
 
+  it("gives every new socket the radio's current GPS capability and config", async () => {
+    setup();
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: true });
+    stateHolder().setGpsConfig({ enabled: true, intervalSec: 600 });
+    const server = await bootTestServer();
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?key=${getApiKey()}`);
+    sockets.push(ws);
+    const received: Array<{ type: string; payload: unknown }> = [];
+    ws.on('message', (data) => received.push(JSON.parse(data.toString())));
+
+    await vi.waitFor(() => expect(received.some((m) => m.type === 'gpsConfig')).toBe(true));
+
+    expect(received).toContainEqual({
+      type: 'deviceCapabilities',
+      payload: { ...DEFAULT_DEVICE_CAPABILITIES, gps: true },
+    });
+    expect(received).toContainEqual({ type: 'gpsConfig', payload: { enabled: true, intervalSec: 600 } });
+  });
+
   it('lets everything go when the server closes', async () => {
     const session = setup();
     const server = await bootTestServer();

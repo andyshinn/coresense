@@ -11,7 +11,7 @@ import { Button } from '../../../components/ui/button';
 import { Switch } from '../../../components/ui/switch';
 import { UnsavedPill } from '../../../components/ui/UnsavedPill';
 import { QUICK_ACTIONS_BY_ID } from '../../../features/quick-actions/catalog';
-import { useRadioSettingsWatch } from '../../../hooks/useRadioSettingsWatch';
+import { useOnScreen, useRadioSettingsWatch } from '../../../hooks/useRadioSettingsWatch';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
 import { notify } from '../../../lib/notify';
@@ -44,6 +44,7 @@ function HeaderSwitch({
   checked,
   disabled,
   title,
+  containerRef,
   onChange,
 }: {
   label: string;
@@ -51,11 +52,13 @@ function HeaderSwitch({
   disabled: boolean;
   /** Tooltip, e.g. why the switch is disabled. */
   title?: string;
+  /** Ref for the switch's box (on-screen tracking). */
+  containerRef?: (el: HTMLSpanElement | null) => void;
   onChange: () => void;
 }) {
   const id = useId();
   return (
-    <span className="flex items-center gap-1.5" title={title}>
+    <span ref={containerRef} className="flex items-center gap-1.5" title={title}>
       <Switch
         id={id}
         size="sm"
@@ -247,8 +250,9 @@ export function LocationCard({ className }: { className?: string }) {
   const save = () => push().catch((err) => notify.failure('Save', err));
 
   const switchesDisabled = !connected || !client || busy;
-  // The GPS switch is on screen: follow a toggle made on the radio itself.
-  useRadioSettingsWatch(connected);
+  // While the GPS switch is on screen, follow a toggle made on the radio itself.
+  const [gpsSwitchRef, gpsSwitchOnScreen] = useOnScreen<HTMLSpanElement>();
+  useRadioSettingsWatch(connected && gpsSwitchOnScreen);
   const editable = connected && !!client && !gpsOn && !saving;
   const tilesOk = !manifest.missing && !!manifest.basemap;
   const name = radioName || owner?.name || 'My node';
@@ -261,6 +265,7 @@ export function LocationCard({ className }: { className?: string }) {
       extras={
         <>
           <HeaderSwitch
+            containerRef={gpsSwitchRef}
             label="GPS"
             checked={gpsOn}
             disabled={switchesDisabled || gpsUnavailable !== null}

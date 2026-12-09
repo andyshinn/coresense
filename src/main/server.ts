@@ -215,6 +215,11 @@ export async function startServer(
     );
     ws.send(JSON.stringify({ type: 'updateState', payload: currentUpdateState() } satisfies WsMessage));
     ws.send(JSON.stringify({ type: 'windowFocus', payload: { focused: isMainWindowFocused() } } satisfies WsMessage));
+    // A reconnecting window missed whatever changed while its socket was down,
+    // and the settings poll only announces a change. Give it the radio's GPS
+    // state now, or a toggle made meanwhile would never reach it.
+    ws.send(JSON.stringify({ type: 'deviceCapabilities', payload: holder.getDeviceCapabilities() } satisfies WsMessage));
+    ws.send(JSON.stringify({ type: 'gpsConfig', payload: holder.getGpsConfig() } satisfies WsMessage));
     // Other clients should learn that the population just grew/shrank too.
     broadcastClientCount();
     const drop = () => {

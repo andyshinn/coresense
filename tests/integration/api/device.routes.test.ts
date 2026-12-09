@@ -308,6 +308,33 @@ describe('PUT /api/device/gps', () => {
   });
 });
 
+describe('PUT /api/device/custom-vars', () => {
+  it.each(['gps', 'gps_interval'])('refuses %s without asking a radio that reports no GPS module', async (key) => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: false });
+    const setCustomVar = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setCustomVar });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/custom-vars', { key, value: '1' });
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as ApiErrorBody).code).toBe('gps_unavailable');
+    expect(setCustomVar).not.toHaveBeenCalled();
+  });
+
+  it('still writes other sensor settings on a radio without GPS', async () => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: false });
+    const setCustomVar = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setCustomVar });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/custom-vars', { key: 'temp_offset', value: '1' });
+
+    expect(res.status).toBe(200);
+    expect(setCustomVar).toHaveBeenCalledWith('temp_offset', '1');
+  });
+});
+
 describe('POST /api/device/refresh', () => {
   function recordingRefresh(customVars: () => Promise<Record<string, string>> = () => Promise.resolve({})) {
     const order: string[] = [];

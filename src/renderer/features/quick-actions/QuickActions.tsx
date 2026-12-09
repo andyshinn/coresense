@@ -1,6 +1,6 @@
 import { Settings2 } from 'lucide-react';
 import type { Owner } from '../../../shared/types';
-import { useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
+import { useOnScreen, useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
 import { useApiClient } from '../../lib/apiClientContext';
 import { useStore } from '../../lib/store';
 import { QUICK_ACTIONS_BY_ID, type QuickActionDef } from './catalog';
@@ -31,10 +31,11 @@ export function QuickActions({ owner, idsOverride, shown = true }: Props) {
   const hasOwner = !!owner;
   const enabledOf = (d: QuickActionDef) => (d.requiresConnection ? connected : hasOwner);
   // A GPS toggle on screen follows a change made with the radio's own button.
-  useRadioSettingsWatch(shown && defs.some((d) => d.id === 'gps'));
+  const [blockRef, onScreen] = useOnScreen<HTMLDivElement>();
+  useRadioSettingsWatch(shown && onScreen && defs.some((d) => d.id === 'gps'));
 
   return (
-    <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
+    <div ref={blockRef} className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
       <div className="flex items-center justify-between">
         <span className="font-mono text-[9px] uppercase tracking-wide text-cs-text-dim">Quick actions</span>
         <button

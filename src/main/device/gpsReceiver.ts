@@ -25,9 +25,12 @@ import {
   type GpsReceiverSnapshot,
   type GpsReceiverStatus,
 } from '../../shared/types';
+import { child } from '../log';
 import type { SessionAdapter } from '../protocol';
 import { stateHolder } from '../state/holder';
 import { transportManager } from '../transport/manager';
+
+const log = child('gps');
 
 export type GpsCliStatus = 400 | 409 | 422 | 501 | 503;
 
@@ -96,6 +99,7 @@ type GpsSession = Pick<
   | 'setCompanionGpsFirstFixTimeout'
   | 'companionGpsOnce'
   | 'companionGpsSync'
+  | 'requestCustomVars'
 >;
 
 /** Gate, run, and classify any rejection. */
@@ -128,9 +132,18 @@ export function readGpsDiag(session: GpsSession): Promise<string> {
   return gated(() => session.getCompanionGpsDiag());
 }
 
-/** `gps period <s>`; 0 = continuous. The firmware also turns GPS on. */
-export function setGpsPeriod(session: GpsSession, seconds: number): Promise<void> {
-  return gated(() => session.setCompanionGpsPeriod(seconds));
+/** `gps period <s>`; 0 = continuous. The firmware also turns GPS on
+ *  (CommonGpsPrefs.cpp `gps period <n>` → setGpsEnabled(true)), which the
+ *  library's GpsConfig mirror doesn't learn from a CLI write. Re-read the
+ *  custom vars so `gpsConfig` and every GPS switch follow at once rather than
+ *  at the next settings poll. That re-read is best effort: the period is set. */
+export async function setGpsPeriod(session: GpsSession, seconds: number): Promise<void> {
+  await gated(() => session.setCompanionGpsPeriod(seconds));
+  try {
+    await session.requestCustomVars();
+  } catch (err) {
+    log.warn(`custom vars re-read after gps period failed: ${errorMessage(err)}`);
+  }
 }
 
 /** `gps firstfix <s>`, 0..86400; 0 = no limit. */

@@ -11,7 +11,7 @@ import {
 } from '../../../shared/api/schemas';
 import { errorMessage } from '../../../shared/errors';
 import { validateTxPower } from '../../../shared/radio';
-import { type DeviceStats, LOCAL_STATS_MIN_VER_CODE } from '../../../shared/types';
+import { type DeviceStats, GPS_UNAVAILABLE_REASON, LOCAL_STATS_MIN_VER_CODE } from '../../../shared/types';
 import {
   applyAutoAddConfig,
   applyDeviceIdentity,
@@ -99,6 +99,11 @@ export function registerDeviceRoutes(api: Hono): void {
   api.put('/api/device/custom-vars', async (c) => {
     const { key, value } = await readJson(c, customVarBodySchema);
     if (!transportManager.isConnected()) return c.json({ error: 'no radio attached' }, 503);
+    // As PUT /api/device/gps: a radio that listed no `gps` setting refuses
+    // these, so don't send.
+    if ((key === 'gps' || key === 'gps_interval') && stateHolder().getDeviceCapabilities().gps === false) {
+      return c.json({ error: GPS_UNAVAILABLE_REASON, code: 'gps_unavailable' } satisfies ApiErrorBody, 409);
+    }
     let ok: boolean;
     try {
       ok = await protocolSession().setCustomVar(key, value);

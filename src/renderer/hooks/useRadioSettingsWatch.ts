@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { claimRadioSettingsWatch } from '../lib/radioSettingsWatch';
 import { useStore } from '../lib/store';
 
@@ -15,9 +15,34 @@ export function usePageVisible(): boolean {
 }
 
 /**
+ * Whether the element is on screen: intersecting the viewport after its
+ * scrolling ancestors clip it. `display: none` (an icon-collapsed sidebar)
+ * never intersects. Returns a callback ref to put on the element. Without
+ * IntersectionObserver (jsdom) the element counts as on screen.
+ */
+export function useOnScreen<T extends Element>(): [(el: T | null) => void, boolean] {
+  const [el, setEl] = useState<T | null>(null);
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries.at(-1);
+      if (last) setOnScreen(last.isIntersecting);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      setOnScreen(false);
+    };
+  }, [el]);
+  return [setEl, onScreen];
+}
+
+/**
  * Keep main polling the radio's settings while this GPS control is on screen,
  * so a GPS toggle made on the radio itself shows here (within a minute).
- * `shown` is the caller's own visibility (mounted is assumed); the claim also
+ * `shown` is the caller's own visibility, normally useOnScreen() on the
+ * control itself, so a control scrolled out of view lets go; the claim also
  * needs the page visible and a radio that may have GPS. A radio that reported
  * no GPS module (`deviceCapabilities.gps === false`) is never polled.
  */

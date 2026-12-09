@@ -37,6 +37,7 @@ function gpsSession(overrides: Partial<SessionAdapter> = {}) {
     setCompanionGpsFirstFixTimeout: vi.fn(async (_s: number) => {}),
     companionGpsOnce: vi.fn(async (_o?: { syncClock?: boolean }) => 'waking gps'),
     companionGpsSync: vi.fn(async () => {}),
+    requestCustomVars: vi.fn(async (_key?: string) => ({ gps: '1' })),
   };
   // The returned spies are the defaults; an override replaces one on the stub.
   installSessionStub({ ...stub, ...overrides });
@@ -156,6 +157,37 @@ describe('GPS receiver actions', () => {
     expect([period.status, firstFix.status]).toEqual([200, 200]);
     expect(session.setCompanionGpsPeriod).toHaveBeenCalledWith(600);
     expect(session.setCompanionGpsFirstFixTimeout).toHaveBeenCalledWith(0);
+  });
+
+  it('re-reads the custom vars after a period change, which also turns GPS on', async () => {
+    const session = gpsSession();
+
+    const res = await put('/api/device/gps/period', { seconds: 600 });
+
+    expect(res.status).toBe(200);
+    expect(session.requestCustomVars).toHaveBeenCalledOnce();
+    expect(session.setCompanionGpsPeriod.mock.invocationCallOrder[0]).toBeLessThan(
+      session.requestCustomVars.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('a failed re-read does not fail a period change the radio accepted', async () => {
+    gpsSession({ requestCustomVars: vi.fn(async () => Promise.reject(new Error('timeout'))) });
+
+    const res = await put('/api/device/gps/period', { seconds: 600 });
+
+    expect(res.status).toBe(200);
+  });
+
+  it('a refused period change is not followed by a re-read', async () => {
+    const session = gpsSession({
+      setCompanionGpsPeriod: vi.fn(async () => Promise.reject(cliError('gps period 5', 'Error, invalid gps period'))),
+    });
+
+    const res = await put('/api/device/gps/period', { seconds: 5 });
+
+    expect(res.status).toBe(422);
+    expect(session.requestCustomVars).not.toHaveBeenCalled();
   });
 
   it.each([

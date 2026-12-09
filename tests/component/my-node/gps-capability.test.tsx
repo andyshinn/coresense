@@ -188,6 +188,42 @@ describe('radio-settings poll claim', () => {
     expect(sent).toEqual([true, false, true]);
   });
 
+  it('claims only while the control is scrolled into view', () => {
+    const observers: Array<{ cb: IntersectionObserverCallback; el: Element | null }> = [];
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        private rec: { cb: IntersectionObserverCallback; el: Element | null };
+        constructor(cb: IntersectionObserverCallback) {
+          this.rec = { cb, el: null };
+          observers.push(this.rec);
+        }
+        observe(el: Element) {
+          this.rec.el = el;
+        }
+        disconnect() {}
+      },
+    );
+    const scroll = (isIntersecting: boolean) =>
+      act(() => {
+        for (const o of observers) o.cb([{ isIntersecting, target: o.el } as IntersectionObserverEntry], {} as never);
+      });
+    try {
+      seed();
+      const sent = watchMessages();
+      renderWithClient(<PositionSection />);
+      const beforeInView = [...sent];
+
+      scroll(true);
+      scroll(false);
+
+      expect(beforeInView).toEqual([]);
+      expect(sent).toEqual([true, false]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a reconnected socket is told about a standing claim', () => {
     seed();
     const first = watchMessages();
