@@ -8,10 +8,10 @@ import { CHANNEL_ID_MIGRATION, migrateChannelMessageIds } from '../../../src/mai
 import { closeDb, openDb } from '../../../src/main/storage/db';
 import { messagesStore } from '../../../src/main/storage/messages';
 import { searchMessages } from '../../../src/main/storage/search';
+import type { Message } from '../../../src/shared/types';
 import { captureBus } from '../../support/bus';
 import { channelMsgV3 } from '../../support/companionFrames';
 import { makeTestSession } from '../../support/session-harness';
-import type { Message } from '../../../src/shared/types';
 
 // meshcore-ts 0.12.0 re-ids inbound channel messages: chmsg- hashed the text
 // with the "<sender>: " prefix stripped, chmsg2- hashes the full text. Stored

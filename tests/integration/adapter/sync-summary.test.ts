@@ -77,4 +77,3 @@ describe('contact sync summary', () => {
     expect(isContactWalkInFlight()).toBe(false);
   });
 });
-
