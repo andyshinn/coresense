@@ -77,11 +77,6 @@ export function wireSessionEvents(session: MeshCoreSession): void {
     emit.channels(merged);
   });
   ev.on('channelPresence', (keys) => emit.channelPresence(keys));
-  // `phase` is 'idle' until a connect starts the handshake, 'syncing' while it
-  // runs, 'done' when it finishes, and back to 'idle' on disconnect — nothing
-  // else moves it, so an idle/syncing → done edge is exactly "one handshake
-  // completed", once per connect.
-  let syncPhase: 'idle' | 'syncing' | 'done' = 'idle';
   ev.on('syncProgress', (p) => {
     // `contacts.done < total` means RESP_CONTACT frames are still arriving, i.e.
     // the radio is mid-walk RIGHT NOW. That is the only reliable signal we get:
@@ -92,17 +87,9 @@ export function wireSessionEvents(session: MeshCoreSession): void {
     // delete contacts (see state/contactWalk.ts).
     if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) noteContactWalkStreaming();
     emit.syncProgress(p);
-    const finished = p.phase === 'done' && syncPhase !== 'done';
-    syncPhase = p.phase;
-    // The library's handshake asks for device info, contacts, channels and
-    // battery — never CMD_GET_AUTO_ADD_CONFIG. Without this the per-kind flags
-    // and `autoadd_max_hops` the Contacts panel presents as the RADIO's prefs
-    // are only ever whatever coresense last wrote locally, and a limit set from
-    // the repeater CLI or another client is reported as "no limit" until the
-    // user happens to press Refresh in Device Info. Issued after the handshake
-    // rather than on 'connected' so it can't race CMD_APP_START — the radio has
-    // to have a session before it will answer anything else.
-    if (finished) void session.requestAutoAddConfig();
+    // No post-handshake CMD_GET_AUTO_ADD_CONFIG here any more: since
+    // meshcore-ts 0.11.0 the library's own handshake sends it right after
+    // APP_START, and its reply lands on the `autoAddConfig` handler above.
     // 'idle' after a handshake is the disconnect edge: the next radio may hold
     // a different policy, and nothing may re-send ours until it is read again.
     if (p.phase === 'idle') forgetRadioTelemetryPolicy();

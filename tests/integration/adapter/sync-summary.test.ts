@@ -1,5 +1,5 @@
 import { Protocol } from '@andyshinn/meshcore-ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { flushContactSyncEmits } from '../../../src/main/state/contactSync';
 import { stateHolder } from '../../../src/main/state/holder';
 import { captureBus } from '../../support/bus';
@@ -30,22 +30,26 @@ describe('contact sync summary', () => {
     expect(stateHolder().getContacts()).toHaveLength(N);
   });
 
-  it('counts delivered from the records actually received, not the header count', async () => {
-    const { receive } = makeTestSession();
+  // CONTACTS_START claims 5 and END_OF_CONTACTS follows with no RESP_CONTACT.
+  // Through meshcore-ts 0.11 the lib took that END at its word and reported a
+  // complete walk of 0. Since 0.12.0 an END short of the declared count is held
+  // for 1 s (it may be a stale END from an earlier walk) and, when nothing
+  // follows, ends the walk INCOMPLETE: no `contactsSynced`, so coresense must
+  // report no summary and must not reconcile on_radio against an empty list.
+  it('reports no summary for a walk short of its declared count', async () => {
+    vi.useFakeTimers();
+    try {
+      const { receive } = makeTestSession();
+      const summaries = captureBus('contactSyncSummary');
 
-    const summaries = captureBus('contactSyncSummary');
+      receive(u32Frame(RESP.CONTACTS_START, 5));
+      receive(u32Frame(RESP.END_OF_CONTACTS, 0));
+      await vi.advanceTimersByTimeAsync(1_500);
+      await flushContactSyncEmits();
 
-    // CONTACTS_START and END_OF_CONTACTS both claim 5, but no RESP_CONTACT
-    // arrives. `delivered` must reflect the records we actually saw (0), not
-    // the radio's advertised count — otherwise an optimistic or stale header
-    // would raise a false "INCOMPLETE" on every sync.
-    receive(u32Frame(RESP.CONTACTS_START, 5));
-    receive(u32Frame(RESP.END_OF_CONTACTS, 5));
-    await flushContactSyncEmits();
-
-    expect(summaries.values).toHaveLength(1);
-    expect(summaries.values[0].delivered).toBe(0);
-    expect(summaries.values[0].stored).toBe(0);
-    expect(summaries.values[0].complete).toBe(true);
+      expect(summaries.values).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

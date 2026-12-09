@@ -8,7 +8,10 @@ import { makeTestSession } from '../../support/session-harness';
 
 describe('RESP_CUSTOM_VARS handled via the feature registry', () => {
   it('folds gps + gps_interval into GpsConfig and emits gpsConfig', async () => {
-    const { receive } = makeTestSession();
+    // The library applies an unsolicited RESP_CUSTOM_VARS only on a live link
+    // (meshcore-ts 0.12.0 drops a reply from a torn-down or never-up one).
+    const { receive, transport } = makeTestSession();
+    transport.setState('connected');
     const seen = captureBus('gpsConfig');
 
     receive(Buffer.from([0x15, ...Buffer.from('gps:1\ngps_interval:45', 'utf8')]));
@@ -22,7 +25,8 @@ describe('RESP_CUSTOM_VARS handled via the feature registry', () => {
     // gps_interval is write-only in firmware, so the session seeds the
     // library's mirror from the holder at start (SessionAdapter.seedGpsConfig).
     stateHolder().setGpsConfig({ ...DEFAULT_GPS_CONFIG, enabled: true, intervalSec: 120 });
-    const { receive } = makeTestSession();
+    const { receive, transport } = makeTestSession();
+    transport.setState('connected');
 
     receive(Buffer.from([0x15, ...Buffer.from('gps:0', 'utf8')]));
     await Promise.resolve();

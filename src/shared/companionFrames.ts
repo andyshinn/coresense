@@ -54,6 +54,7 @@ const RESP_NAMES: Record<number, string> = {
   26: 'RESP_ALLOWED_REPEAT_FREQ',
   27: 'RESP_CHANNEL_DATA_RECV',
   28: 'RESP_DEFAULT_FLOOD_SCOPE',
+  29: 'RESP_CLI_REPLY',
 };
 
 /** A frame code's name, e.g. `RESP_SELF_INFO`, or `frame 0xNN` for one we don't know. */

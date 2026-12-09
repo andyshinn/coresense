@@ -69,12 +69,9 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
       expect(stateHolder().getOwner()).toMatchObject({ name: 'Hilltop Base' });
     });
 
-    // BUG (meshcore-ts#60, encodeSetRadioParams): the frequency is written in Hz,
-    // but firmware reads that field in kHz (it reports 915000 in SELF_INFO,
-    // which the library multiplies up to frequencyHz) and refuses anything
-    // outside 300000..2500000. So every radio-parameter change — spreading
-    // factor, bandwidth, repeat mode — is answered ERR_CODE_ILLEGAL_ARG.
-    test.fails('changing one radio parameter keeps the others as the radio holds them', async ({ radio, transport }) => {
+    // Was pinned on meshcore-ts#60 (frequency written in Hz where firmware
+    // reads kHz, so every change was refused ILLEGAL_ARG); fixed in 0.11.0.
+    test('changing one radio parameter keeps the others as the radio holds them', async ({ radio, transport }) => {
       const app = await connectApp(transport);
 
       const res = await app.settle(app.put('/api/device/radio', { spreadingFactor: 9 }));
@@ -206,10 +203,10 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
       expect(stateHolder().getGpsConfig().enabled).toBe(false);
     });
 
-    // BUG (coresense #63): GPS state is never read on connect — only the
-    // manual device refresh sends GET_CUSTOM_VARS — so the app shows whatever
-    // was last set from here, even on a radio where GPS is already on.
-    test.fails('connecting to a radio whose GPS is already on shows it on', async ({ world }) => {
+    // Was pinned on coresense #63 (GPS state never read on connect). Since
+    // meshcore-ts 0.12.0 the handshake sends CMD_GET_CUSTOM_VARS, and its
+    // `gpsConfig` lands in the holder through adapterEvents.
+    test('connecting to a radio whose GPS is already on shows it on', async ({ world }) => {
       const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '1' } });
 
       const app = await connectApp(radio.connectInProcess());

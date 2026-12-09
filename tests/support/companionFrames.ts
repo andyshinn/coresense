@@ -35,6 +35,8 @@ export interface ContactRecordOptions {
   outPathHex?: string;
   /** Written only when given; otherwise left 0. */
   lastAdvertUnix?: number;
+  /** Firmware `lastmod` (u32 at 144). Written only when given; otherwise 0. */
+  lastmod?: number;
 }
 
 /** The 148-byte contact record that RESP_CONTACT and PUSH_NEW_ADVERT share;
@@ -48,7 +50,7 @@ export interface ContactRecordOptions {
  *    [36..99]   out_path
  *    [100..131] advert name, NUL-padded
  *    [132..135] last_advert u32 LE
- *    [136..147] lat i32, lon i32, lastmod u32 (left zero) */
+ *    [136..147] lat i32, lon i32, lastmod u32 (lat/lon left zero) */
 export function contactRecord(pubkeyHex: string, name: string, opts: ContactRecordOptions = {}): Buffer {
   const frame = Buffer.alloc(148);
   frame[0] = opts.code ?? RESP.CONTACT;
@@ -58,6 +60,7 @@ export function contactRecord(pubkeyHex: string, name: string, opts: ContactReco
   if (opts.outPathHex) Buffer.from(opts.outPathHex, 'hex').copy(frame, 36);
   Buffer.from(name, 'utf8').copy(frame, 100);
   if (opts.lastAdvertUnix !== undefined) frame.writeUInt32LE(opts.lastAdvertUnix, 132);
+  if (opts.lastmod !== undefined) frame.writeUInt32LE(opts.lastmod, 144);
   return frame;
 }
 
@@ -92,13 +95,20 @@ export function u32Frame(code: number, value: number): Buffer {
 }
 
 /** A complete GET_CONTACTS iteration of `n` records: CONTACTS_START, then
- *  record i = `syncPubkey(i)` named `Node i` with last_advert 1_750_000_000 + i,
- *  then END_OF_CONTACTS. */
+ *  record i = `syncPubkey(i)` named `Node i` with last_advert and lastmod
+ *  1_750_000_000 + i, then END_OF_CONTACTS carrying the newest lastmod the walk
+ *  streamed (firmware `_most_recent_lastmod`, 0 for an empty store).
+ *
+ *  The END value matters: since meshcore-ts 0.12.0 an END whose lastmod is not
+ *  the walk's max (or that arrives short of the declared count) is held for
+ *  1 s as possibly stale from an earlier walk, so a fixture that doesn't match
+ *  firmware leaves the walk open past a synchronous test. */
 export function contactsSync(n: number): Buffer[] {
+  const lastmod = (i: number) => 1_750_000_000 + i;
   const records = Array.from({ length: n }, (_, i) =>
-    contactSyncFrame(syncPubkey(i), `Node ${i}`, { lastAdvertUnix: 1_750_000_000 + i }),
+    contactSyncFrame(syncPubkey(i), `Node ${i}`, { lastAdvertUnix: lastmod(i), lastmod: lastmod(i) }),
   );
-  return [u32Frame(RESP.CONTACTS_START, n), ...records, u32Frame(RESP.END_OF_CONTACTS, n)];
+  return [u32Frame(RESP.CONTACTS_START, n), ...records, u32Frame(RESP.END_OF_CONTACTS, n === 0 ? 0 : lastmod(n - 1))];
 }
 
 export interface MsgV3Options {

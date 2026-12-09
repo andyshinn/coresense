@@ -5,12 +5,12 @@ import { DEFAULT_AUTO_ADD_CONFIG } from '../../../src/shared/types';
 import { u32Frame } from '../../support/companionFrames';
 import { makeTestSession, type TestSession } from '../../support/session-harness';
 
-// The library's handshake asks for device info, contacts, channels and battery
-// — never CMD_GET_AUTO_ADD_CONFIG (0x3b). Without an explicit request the kind
-// flags and `autoadd_max_hops` the Contacts panel presents as the RADIO's prefs
-// are only ever whatever coresense last wrote locally, so a limit configured
-// from the repeater CLI or another client is reported as "no limit" until the
-// user happens to press Refresh in Device Info.
+// Since meshcore-ts 0.11.0 the library's handshake sends CMD_GET_AUTO_ADD_CONFIG
+// (0x3b) right after APP_START, and coresense no longer issues its own copy
+// after the handshake. These tests pin that the radio's kind flags and
+// `autoadd_max_hops` still reach the holder on every connect, asked exactly
+// once (a second, coresense-issued query would be a regression back to the
+// pre-0.11 workaround).
 
 const { CMD, RESP } = Protocol;
 
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('auto-add config is read from the radio on connect', () => {
-  it('issues CMD_GET_AUTO_ADD_CONFIG once the handshake completes', async () => {
+  it('issues CMD_GET_AUTO_ADD_CONFIG exactly once per handshake', async () => {
     const s = await handshake();
 
     expect(codes(s)).toContain(CMD.GET_AUTO_ADD_CONFIG);
