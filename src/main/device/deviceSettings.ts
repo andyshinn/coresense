@@ -48,14 +48,18 @@ async function radioWrites(run: () => Promise<void>): Promise<DeviceWriteResult>
  *  applied modulation (committed by adapterEvents before this runs), so a
  *  holder that now matches the request everywhere but TX power means only the
  *  TX power was refused. */
-function radioParamsRefusal(next: RadioSettings): string {
+function radioParamsRefusal(before: RadioSettings, next: RadioSettings): string {
   const now = stateHolder().getRadioSettings();
-  const modulationApplied =
-    now.frequencyHz === next.frequencyHz &&
-    now.bandwidthHz === next.bandwidthHz &&
-    now.spreadingFactor === next.spreadingFactor &&
-    now.codingRate === next.codingRate &&
-    now.repeatMode === next.repeatMode;
+  const sameModulation = (a: RadioSettings, b: RadioSettings) =>
+    a.frequencyHz === b.frequencyHz &&
+    a.bandwidthHz === b.bandwidthHz &&
+    a.spreadingFactor === b.spreadingFactor &&
+    a.codingRate === b.codingRate &&
+    a.repeatMode === b.repeatMode;
+  // Only a modulation this request CHANGED and the holder now shows is
+  // evidence the first frame was acked; with an unchanged modulation a
+  // timeout on that frame would look the same.
+  const modulationApplied = !sameModulation(before, next) && sameModulation(now, next);
   return modulationApplied && now.txPowerDbm !== next.txPowerDbm
     ? 'radio applied the frequency, bandwidth, SF and CR but refused the TX power'
     : 'radio rejected SET_RADIO_PARAMS or timed out';
@@ -95,7 +99,7 @@ export async function applyRadioSettings(next: RadioSettings, pushToDevice: bool
         txPowerDbm: next.txPowerDbm,
         repeatMode: next.repeatMode,
       });
-      if (!ok) throw new Error(radioParamsRefusal(next));
+      if (!ok) throw new Error(radioParamsRefusal(current, next));
     }
     if (next.pathHashMode !== current.pathHashMode) await session.setPathHashMode(next.pathHashMode);
   });

@@ -91,6 +91,16 @@ describe('channel-message id migration (meshcore-ts 0.12.0)', () => {
     expect(mids()).toEqual([newId('ch:General', TS, 'nate: anyone near the ridge')]);
   });
 
+  // messagesStore.insert strips search sentinels from the body, so a stored
+  // body can differ from the text the old id hashed. Re-hashing it would mint
+  // an id the library never will; such a row keeps its old id.
+  it('leaves a row whose stored body no longer matches its old id', () => {
+    const mid = oldId(NATE.key, TS, 'anyone \u{1F539}START\u{1F539}near the ridge');
+    seedLegacyDb([{ mid, ...NATE }]);
+
+    expect(mids()).toEqual([mid]);
+  });
+
   it('hashes the body alone for a post with no sender prefix', () => {
     seedLegacyDb([
       { mid: oldId('ch:General', TS, 'no prefix here'), key: 'ch:General', body: 'no prefix here', fromPk: 'unknown' },

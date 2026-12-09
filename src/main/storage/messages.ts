@@ -386,6 +386,27 @@ export const messagesStore = {
     });
   },
 
+  /** Move DMs stored under a placeholder sender (`c:<6-byte-prefix>`) to the
+   *  real contact `c:<publicKeyHex>`, widening a prefix-only sender to the
+   *  full key. meshcore-ts (0.11.0+) re-keys the rows it holds in memory, but
+   *  not ones stored by an earlier run of the app, which only this can reach.
+   *  Returns the moved ids. */
+  rekeyPlaceholder(publicKeyHex: string): string[] {
+    const pk = publicKeyHex.toLowerCase();
+    const prefix = pk.slice(0, 12);
+    if (pk.length !== 64) return [];
+    return all<{ mid: string }>(
+      openDb().prepare(
+        `UPDATE messages SET key = ?, from_pk = CASE WHEN from_pk = ? THEN ? ELSE from_pk END
+         WHERE key = ? RETURNING mid`,
+      ),
+      `c:${pk}`,
+      prefix,
+      pk,
+      `c:${prefix}`,
+    ).map((r) => r.mid);
+  },
+
   /** True when the user deleted this id. */
   isDeleted(id: string): boolean {
     const db = openDb();

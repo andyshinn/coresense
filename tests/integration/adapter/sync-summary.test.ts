@@ -1,6 +1,7 @@
 import { Protocol } from '@andyshinn/meshcore-ts';
 import { describe, expect, it, vi } from 'vitest';
 import { flushContactSyncEmits } from '../../../src/main/state/contactSync';
+import { isContactWalkInFlight } from '../../../src/main/state/contactWalk';
 import { stateHolder } from '../../../src/main/state/holder';
 import { captureBus } from '../../support/bus';
 import { contactsSync, u32Frame } from '../../support/companionFrames';
@@ -48,6 +49,9 @@ describe('contact sync summary', () => {
       await flushContactSyncEmits();
 
       expect(summaries.values).toHaveLength(0);
+      // ...but the walk is over, so Refresh must not stay "already syncing"
+      // until the 120 s stale timer.
+      expect(isContactWalkInFlight()).toBe(false);
     } finally {
       vi.useRealTimers();
     }

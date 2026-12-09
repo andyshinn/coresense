@@ -4,7 +4,7 @@ import { child } from '../log';
 import { sampleAdvertPathAfterAdvert } from '../state/advertPath';
 import { commit } from '../state/commit';
 import { applyLibContacts, ingestObservedContact, noteHeard, scheduleDiscoveredEmit } from '../state/contactSync';
-import { endContactWalk, noteContactWalkStreaming } from '../state/contactWalk';
+import { endContactWalk, isContactWalkInFlight, noteContactWalkStreaming } from '../state/contactWalk';
 import { stateHolder } from '../state/holder';
 import { discoveredStore } from '../storage/discoveredContacts';
 import { messagesStore } from '../storage/messages';
@@ -77,12 +77,26 @@ export function wireSessionEvents(session: MeshCoreSession): void {
     emit.channels(merged);
   });
   ev.on('channelPresence', (keys) => emit.channelPresence(keys));
+  // Whether the last snapshot showed RESP_CONTACT frames still due.
+  let contactsStreaming = false;
   ev.on('syncProgress', (p) => {
     // `contacts.done < total` means RESP_CONTACT frames are still arriving, i.e.
     // the radio is mid-walk RIGHT NOW. `phase` is set by the handshake and
     // nothing else, so a walk the library starts on its own (a re-sync after an
     // advert) never shows there. See state/contactWalk.ts.
-    if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) noteContactWalkStreaming();
+    if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) {
+      contactsStreaming = true;
+      noteContactWalkStreaming();
+    } else if (contactsStreaming) {
+      // meshcore-ts 0.12.0 settles every walk it ends, complete or not, as
+      // { done, total: done } (0/0 when nothing arrived). An incomplete walk
+      // emits no `contactsSynced`, so this edge is what releases the guard
+      // after a short handshake walk. Keyed on the streaming → settled edge,
+      // not on done === total alone: the handshake's later snapshots repeat
+      // the settled pair and must not end a walk the user starts afterwards.
+      contactsStreaming = false;
+      if (isContactWalkInFlight()) endContactWalk();
+    }
     emit.syncProgress(p);
     // No post-handshake CMD_GET_AUTO_ADD_CONFIG here any more: since
     // meshcore-ts 0.11.0 the library's own handshake sends it right after
@@ -118,6 +132,7 @@ function wireContacts(session: MeshCoreSession): void {
   const ev = session.events;
   ev.on('contactObserved', (record, source) => {
     ingestObservedContact(record, source);
+    adoptPlaceholderRows(session, record.publicKeyHex);
     // A live advert is the one moment the radio's 16-slot advert-path ring is
     // guaranteed to hold this node, so it is the only trigger that makes the
     // inbound hop count fill in on its own (#45 item 7). A 'sync' record is the
@@ -192,6 +207,21 @@ function wireContacts(session: MeshCoreSession): void {
       log.warn(`contact sync INCOMPLETE: radio delivered ${count} but only ${stored} stored`);
     }
   });
+}
+
+/** Move DMs an earlier run stored under this contact's placeholder key to the
+ *  real key, once the radio holds the contact (only then does the library file
+ *  that sender's next DM under the full key too; a discovered-only node's DMs
+ *  keep going to the placeholder). The library re-keys what it holds in
+ *  memory itself; this covers rows from before a restart. */
+function adoptPlaceholderRows(session: MeshCoreSession, publicKeyHex: string): void {
+  const to = `c:${publicKeyHex.toLowerCase()}`;
+  if (session.state.getContact(to) === null) return;
+  const ids = messagesStore.rekeyPlaceholder(publicKeyHex);
+  if (ids.length === 0) return;
+  const from = `c:${publicKeyHex.toLowerCase().slice(0, 12)}`;
+  emit.conversationRekeyed({ from, to, ids });
+  emit.messages(to, stateHolder().getMessagesForKey(to));
 }
 
 function wireMessages(session: MeshCoreSession): void {

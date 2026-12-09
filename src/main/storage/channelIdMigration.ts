@@ -39,6 +39,10 @@ function wireText(fromPk: string | null, body: string): string {
 export function migratedChannelMessageId(oldId: string, fromPk: string | null, body: string): string | null {
   const m = LEGACY_ID_RE.exec(oldId);
   if (!m) return null;
+  // The old id hashed the body as received; a stored body that no longer
+  // matches it (messagesStore.insert strips search sentinels) can't yield the
+  // id the library will mint, so leave such a row under its old id.
+  if (createHash('sha1').update(body).digest('hex').slice(0, 12) !== m[3]) return null;
   return Features.channelMessageId(m[1], Number(m[2]), wireText(fromPk, body));
 }
 

@@ -131,6 +131,19 @@ describe('PUT /api/settings/radio', () => {
     });
   });
 
+  // With the modulation unchanged, a false return can't tell a refused TX
+  // power from a first frame that timed out, so claim nothing partial.
+  it('gives the generic refusal for a TX-power-only edit', async () => {
+    stateHolder().setRadioSettings(DEFAULT_RADIO_SETTINGS);
+    radioStub({ params: () => Promise.resolve(false) });
+    transportManager.setState('connected');
+
+    const res = await putRadio({ ...DEFAULT_RADIO_SETTINGS, txPowerDbm: DEFAULT_RADIO_SETTINGS.txPowerDbm + 3 });
+
+    expect(res.status).toBe(503);
+    expect((await res.json()) as ApiErrorBody).toEqual({ error: 'radio rejected SET_RADIO_PARAMS or timed out' });
+  });
+
   // The device-settings service turns a throw into a rejection: 503, not 500.
   it('answers 503 with the message when a setter throws', async () => {
     stateHolder().setRadioSettings(DEFAULT_RADIO_SETTINGS);
