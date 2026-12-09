@@ -338,6 +338,19 @@ describe('the radio CLI', () => {
     expect(api.runDeviceCli).not.toHaveBeenCalled();
   });
 
+  it('keeps a credential out of history and the transcript', async () => {
+    setFirmware('v1.19.0', 14);
+    api.runDeviceCli.mockResolvedValueOnce({ reply: 'OK' });
+    setConsole(true);
+    renderConsole();
+    run('set wifi.pwd hunter2');
+    expect(await screen.findByText('OK')).toBeTruthy();
+    expect(api.runDeviceCli).toHaveBeenCalledWith(expect.anything(), 'set wifi.pwd hunter2');
+    expect(screen.getByText('set wifi.pwd ••••••')).toBeTruthy();
+    expect(screen.queryByText(/hunter2/)).toBeNull();
+    expect(localStorage.getItem(`coresense.console.history.${OWN}`) ?? '').not.toContain('hunter2');
+  });
+
   it('says the CLI needs 1.18 on an older radio', async () => {
     setFirmware('v1.17.1', 13);
     setConsole(true);

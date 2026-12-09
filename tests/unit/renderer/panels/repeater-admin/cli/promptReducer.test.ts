@@ -250,6 +250,20 @@ describe('reverse-i-search', () => {
     expect(state.rsearch).toBeNull();
   });
 
+  it('a recalled danger command still waits for the confirm', () => {
+    const base = withHistory(['ver', 'poweroff']);
+    const { state, effect } = run(
+      base,
+      { kind: 'key/ctrlR' },
+      { kind: 'rsearch/setQuery', query: 'power' },
+      { kind: 'key/enter' },
+    );
+    expect(effect).toBeUndefined();
+    expect(state.rsearch).toBeNull();
+    expect(state.confirmPending?.cmd.name).toBe('poweroff');
+    expect(state.value).toBe('poweroff');
+  });
+
   it('⌃R clamps at the oldest match', () => {
     const base = withHistory(['radio a', 'radio b']); // both match 'radio'
     const s = run(

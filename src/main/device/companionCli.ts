@@ -223,6 +223,17 @@ export async function readCompanionSettings(
   return { tzOffset, tzWholeHoursOnly: is119 === false, bleName, adcMultiplier, buzzer, readAt: now() };
 }
 
+async function requireFractionalTz(session: CompanionCliSession): Promise<void> {
+  try {
+    await session.getCompanionBleName();
+  } catch (err) {
+    if (err instanceof Errors.CompanionCliError && err.unknownCommand) {
+      throw new CompanionCliFailure('unsupported', 'Fractional offsets need companion firmware 1.19 or later');
+    }
+    throw err;
+  }
+}
+
 /** Write one setting. Resolves `rebootRequired` for the BLE name, which the
  *  firmware applies only on reboot. Rejects `CompanionCliFailure`. */
 export async function writeCompanionSetting(
@@ -235,6 +246,10 @@ export async function writeCompanionSetting(
   }
   try {
     if ('tzOffset' in patch) {
+      // 1.18 stores a fractional offset truncated to whole hours and only then
+      // fails the library's read-back, so the radio would be left changed.
+      // `get ble.name` tells 1.19 from 1.18 (both report ver code 14) first.
+      if (!Number.isInteger(patch.tzOffset)) await requireFractionalTz(session);
       await session.setCompanionTzOffset(patch.tzOffset);
       return { rebootRequired: false };
     }

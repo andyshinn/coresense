@@ -16,6 +16,7 @@ import {
   settle,
 } from '../../panels/repeater-admin/cli/lib/queue';
 import { type CliSuggestCtx, deriveRecent } from '../../panels/repeater-admin/cli/lib/suggest';
+import { redactCredential } from './radioCli';
 import { NODE_COMMANDS, runConsoleLine } from './registry';
 import type { ConsolePort, NodeCommand } from './types';
 
@@ -52,6 +53,9 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
     ownerKey ? nodeConsoleHistory.load(ownerKey, storage) : [],
   );
   const runningRef = useRef(false);
+  // A credential line's real text, by entry id, until it runs. The queue and
+  // the transcript only ever hold the masked line, and history never sees it.
+  const secretLines = useRef(new Map<string, string>());
   const mountedRef = useRef(true);
 
   const updateHistory = useCallback(
@@ -70,12 +74,14 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
       const trimmed = text.trim();
       if (trimmed === '') return;
       const id = newId();
+      const masked = redactCredential(trimmed);
+      if (masked) secretLines.current.set(id, trimmed);
       // Pushed on submit so ↑ recalls it at once; the status is patched when it settles.
-      updateHistory((h) => pushHistory(h, { text: trimmed, status: 'sent', id }));
+      else updateHistory((h) => pushHistory(h, { text: trimmed, status: 'sent', id }));
       setQueue((q) =>
         enqueue(q, {
           id,
-          text: trimmed,
+          text: masked ?? trimmed,
           cmd: resolveCommand(trimmed, commands),
           state: 'queued',
           queuedAt: Date.now(),
@@ -97,7 +103,9 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
     runningRef.current = true;
     setQueue(state);
     void (async () => {
-      const result = await runConsoleLine(next.text, port);
+      const line = secretLines.current.get(next.id) ?? next.text;
+      secretLines.current.delete(next.id);
+      const result = await runConsoleLine(line, port);
       runningRef.current = false;
       const status = result.kind === 'error' ? 'error' : 'ok';
       if (!mountedRef.current) {
@@ -135,8 +143,14 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
     };
   }, []);
 
-  const clear = useCallback(() => setQueue({ entries: [] }), []);
-  const cancelEntry = useCallback((id: string) => setQueue((q) => cancel(q, id)), []);
+  const clear = useCallback(() => {
+    secretLines.current.clear();
+    setQueue({ entries: [] });
+  }, []);
+  const cancelEntry = useCallback((id: string) => {
+    secretLines.current.delete(id);
+    setQueue((q) => cancel(q, id));
+  }, []);
   const ctx: CliSuggestCtx = useMemo(
     () => ({ recent: deriveRecent(history, 5, commands), nodeValues: {} }),
     [history, commands],

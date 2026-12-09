@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { didYouMean, editDistance } from '../../../../src/renderer/features/node-console/didYouMean';
 import { parseConsoleLine, tokenize } from '../../../../src/renderer/features/node-console/parse';
+import { redactCredential } from '../../../../src/renderer/features/node-console/radioCli';
 import { consoleCommands, NODE_COMMANDS, runConsoleLine } from '../../../../src/renderer/features/node-console/registry';
 import type { ConsolePort, ConsoleState } from '../../../../src/renderer/features/node-console/types';
+import { ApiError } from '../../../../src/renderer/lib/api';
 import {
   DEFAULT_DEVICE_IDENTITY,
   DEFAULT_DEVICE_INFO,
@@ -356,13 +358,51 @@ describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
     expect(port.runCli).not.toHaveBeenCalled();
   });
 
-  it('poweroff never answers; a lost wait is the expected outcome', async () => {
+  it('poweroff never answers; a timed-out wait is the expected outcome', async () => {
     const port = makePort({ deviceInfo: v118 });
-    port.runCli.mockRejectedValueOnce(new Error('transport disconnected'));
+    port.runCli.mockRejectedValueOnce(new ApiError('no reply', 504, 'cli_timeout'));
     expect(await runConsoleLine('poweroff', port)).toMatchObject({
       kind: 'ok',
       lines: [expect.stringMatching(/powers off/)],
     });
+  });
+
+  it('poweroff is not reported sent when the request failed', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockRejectedValueOnce(new ApiError('transport disconnected', 503, null));
+    expect(await runConsoleLine('poweroff', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/Not confirmed · the link dropped/),
+    });
+    port.runCli.mockRejectedValueOnce(new ApiError('boom', 500, null));
+    expect(await runConsoleLine('shutdown', port)).toMatchObject({ kind: 'error', message: 'Radio CLI failed: boom' });
+  });
+
+  it('classifies the reply under a caller tag, and drops it from a plain reply', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('ab|Unknown command');
+    expect(await runConsoleLine('ab|get frob', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/^Unknown command/),
+      refused: true,
+    });
+    port.runCli.mockResolvedValueOnce('ab|Error, must be from -12 to +14');
+    expect(await runConsoleLine('ab|set tz.offset 20', port)).toMatchObject({ kind: 'error', refused: false });
+    port.runCli.mockResolvedValueOnce('ab|');
+    expect(await runConsoleLine('ab|set cad on', port)).toMatchObject({
+      kind: 'ok',
+      lines: [expect.stringMatching(/no reply/)],
+    });
+    port.runCli.mockResolvedValueOnce('ab|> 5');
+    expect(await runConsoleLine('ab|get tz.offset', port)).toMatchObject({ kind: 'ok', lines: ['> 5'] });
+  });
+
+  it('masks credential arguments', () => {
+    expect(redactCredential('set wifi.pwd hunter2')).toBe('set wifi.pwd ••••••');
+    expect(redactCredential('  SET PIN 123456 ')).toBe('SET PIN ••••••');
+    expect(redactCredential('xy|set pin 123456')).toBe('xy|set pin ••••••');
+    expect(redactCredential('get wifi.pwd')).toBeNull();
+    expect(redactCredential('set wifi.ssid home')).toBeNull();
   });
 
   it('refuses the rescue-console commands without sending', async () => {

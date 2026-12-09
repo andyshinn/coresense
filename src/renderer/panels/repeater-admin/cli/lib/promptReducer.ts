@@ -265,6 +265,13 @@ export function cliPromptReducer<C extends ConsoleCommand>(
       if (s.rsearch) {
         const { text } = rsearchView(s);
         if (text === null) return { state: s };
+        // A recalled destructive line still waits for the hold-to-send confirm.
+        const recalled = resolveCommand(text, s.commands);
+        if (recalled?.danger) {
+          return {
+            state: { ...s, rsearch: null, value: text, caret: text.length, confirmPending: { text, cmd: recalled } },
+          };
+        }
         return { state: clearLine({ ...s, rsearch: null }), effect: { kind: 'submit', text } };
       }
       if (isPaletteOpen(s) && s.navigated) {

@@ -38,8 +38,35 @@ export class RadioCliRefusal extends Error {
 
 const isErrorReply = (reply: string) => /^error\b/i.test(reply);
 
-/** A reply as transcript lines, or a refusal for an error reply. */
-export function replyOutput(reply: string, cmd: CompanionCliCommand | null): ConsoleOutput {
+/** A line's own `XX|` reply tag, which the library restores on the reply
+ *  (the same rule as its `tagCommand`: 3rd byte `|`, more than 4 bytes). */
+export function callerTag(line: string): string | null {
+  const body = line.replace(/^ +/, '');
+  return body.length > 4 && body[2] === '|' ? body.slice(0, 3) : null;
+}
+
+// `set pin <pin>`, `set wifi.pwd <password>`: kept out of history and the transcript.
+const CREDENTIAL_LINE = /^(set\s+(?:pin|wifi\.pwd))\s+\S.*$/i;
+
+/** The line with a credential argument masked, or null when it carries none. */
+export function redactCredential(line: string): string | null {
+  const trimmed = line.trim();
+  const tag = callerTag(trimmed) ?? '';
+  const m = CREDENTIAL_LINE.exec(trimmed.slice(tag.length));
+  return m ? `${tag}${m[1]} ••••••` : null;
+}
+
+/** A reply as transcript lines, or a refusal for an error reply. A caller's
+ *  tag is taken off before the reply is classified (a refusal keeps it). */
+export function replyOutput(reply: string, cmd: CompanionCliCommand | null, tag: string | null = null): ConsoleOutput {
+  if (tag && reply.startsWith(tag)) {
+    try {
+      return replyOutput(reply.slice(tag.length), cmd);
+    } catch (err) {
+      if (err instanceof RadioCliRefusal) throw new RadioCliRefusal(`${tag}${err.message}`, err.unknownCommand);
+      throw err;
+    }
+  }
   if (reply === LOCAL_CLI_UNKNOWN_COMMAND) {
     const why = cmd ? availabilityNote(cmd) : null;
     throw new RadioCliRefusal(why ? `${LOCAL_CLI_UNKNOWN_COMMAND} — ${why}` : LOCAL_CLI_UNKNOWN_COMMAND, true);
@@ -65,12 +92,17 @@ async function sendLine(port: ConsolePort, line: string, cmd: CompanionCliComman
   try {
     reply = await port.runCli(line.trim());
   } catch (err) {
-    // poweroff/shutdown never answer: the radio goes dark mid-wait.
-    if (cmd?.noReply) return { lines: ['Sent · the radio powers off without replying'] };
     if (err instanceof ApiError && err.status === 400) throw new ConsoleUsageError(err.message);
+    if (cmd?.noReply && err instanceof ApiError) {
+      // poweroff/shutdown never answer: the radio goes dark mid-wait, so the
+      // wait times out or the link drops. Neither proves the frame went out.
+      if (err.code === 'cli_timeout') return { lines: ['Sent · no reply, as expected: the radio powers off without one'] };
+      if (err.status === 503)
+        throw new Error(`Not confirmed · the link dropped (${err.message}); the radio may have powered off`);
+    }
     throw new Error(failureMessage(err, state));
   }
-  return replyOutput(reply, cmd);
+  return replyOutput(reply, cmd, callerTag(line));
 }
 
 function toNodeCommand(cli: CompanionCliCommand, supported: boolean): NodeCommand {

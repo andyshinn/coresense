@@ -215,4 +215,18 @@ describe('writeCompanionSetting', () => {
     await expect(writeCompanionSetting(s, 14, { buzzer: true })).rejects.toMatchObject({ kind: 'unsupported' });
     await expect(writeCompanionSetting(s, 13, { buzzer: true })).rejects.toMatchObject({ kind: 'unsupported' });
   });
+
+  it('refuses a fractional offset on 1.18 before writing it', async () => {
+    const s = session119({
+      getCompanionBleName: vi.fn(async () => {
+        throw unknown('get ble.name');
+      }),
+    });
+    await expect(writeCompanionSetting(s, 14, { tzOffset: 5.5 })).rejects.toMatchObject({ kind: 'unsupported' });
+    expect(s.setCompanionTzOffset).not.toHaveBeenCalled();
+    // Whole hours need no probe.
+    await writeCompanionSetting(s, 14, { tzOffset: 5 });
+    expect(s.getCompanionBleName).toHaveBeenCalledTimes(1);
+    expect(s.setCompanionTzOffset).toHaveBeenCalledWith(5);
+  });
 });

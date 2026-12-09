@@ -59,17 +59,17 @@ describe('the radio CLI on a mock radio (fw-1.18)', () => {
     expect(cli.body).toEqual({ reply: '> -5' });
   });
 
-  // 1.18 truncates 5.5 to 5 and still answers OK; the library's read-back
-  // catches it. The radio then holds 5, which a re-read shows.
-  test('a fractional offset on 1.18 is refused after the radio truncated it', async ({ transport }) => {
+  // 1.18 would truncate 5.5 to 5 and answer OK, so the write is refused
+  // before it is sent and the radio keeps its offset.
+  test('a fractional offset on 1.18 is refused without changing the radio', async ({ transport }) => {
     const app = await connectApp(transport);
 
     const res = await app.settle(app.put('/api/device/companion-settings', { tzOffset: 5.5 }), 2_000);
 
-    expect(res.status).toBe(422);
-    expect(res.body.code).toBe('cli_refused');
+    expect(res.status).toBe(501);
+    expect(res.body.code).toBe('cli_unsupported');
     const after = await app.settle(app.get('/api/device/companion-settings'), 2_000);
-    expect((after.body as CompanionSettings).tzOffset).toEqual({ state: 'ok', value: 5 });
+    expect((after.body as CompanionSettings).tzOffset).toEqual({ state: 'ok', value: 0 });
   });
 
   test('a 1.19 setting is refused as unsupported', async ({ transport }) => {
