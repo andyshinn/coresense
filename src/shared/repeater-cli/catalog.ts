@@ -7,7 +7,8 @@
 // reboot-required / destructive flags that decide whether a user waits 30
 // seconds for silence.
 //
-// AUTHORITY: docs/firmware/CommonCLI.cpp (shared dispatcher) and
+// AUTHORITY: docs/firmware/CommonCLI.cpp (shared dispatcher),
+// docs/firmware/CommonRadioPrefs.cpp (radio keys, split out in 1.18) and
 // docs/firmware/MyMeshRepeater.cpp (three repeater-local handlers). The mockup
 // at .design-ref/cli-autocomplete/cli-data.js is the port source, distilled
 // from docs and wrong in places; every entry is reconciled against firmware.
@@ -103,7 +104,7 @@ const OPERATIONAL: CliCommand[] = [
     desc: 'Power the node down',
     noReply: true,
     danger: true,
-    note: 'The node goes dark and cannot be woken over the air — someone must power-cycle it in person. `shutdown` is a firmware alias (CommonCLI.cpp:216).',
+    note: 'The node goes dark and cannot be woken over the air — someone must power-cycle it in person. `shutdown` is a firmware alias (CommonCLI.cpp:194).',
   },
   {
     name: 'clkreboot',
@@ -130,7 +131,7 @@ const OPERATIONAL: CliCommand[] = [
     desc: 'Factory reset — wipes all settings and keys',
     serialOnly: true,
     danger: true,
-    note: 'Wipes settings, ACL and node identity. Serial console only — guarded by sender_timestamp == 0 (CommonCLI.cpp:302); over the air it returns "Unknown command".',
+    note: 'Wipes settings, ACL and node identity. Serial console only — guarded by sender_timestamp == 0 (CommonCLI.cpp:288); over the air it returns "Unknown command".',
   },
 ];
 
@@ -160,21 +161,21 @@ const STATISTICS: CliCommand[] = [
     group: 'Statistics',
     desc: 'Battery, uptime, queue length, debug flags',
     serialOnly: true,
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:474).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:442).',
   },
   {
     name: 'stats-radio',
     group: 'Statistics',
     desc: 'Noise floor, last RSSI/SNR, airtime, rx errors',
     serialOnly: true,
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:472).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:440).',
   },
   {
     name: 'stats-packets',
     group: 'Statistics',
     desc: 'Packet counters — received and sent',
     serialOnly: true,
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:470).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:438).',
   },
 ];
 
@@ -193,7 +194,7 @@ const LOGGING: CliCommand[] = [
     group: 'Logging',
     desc: 'Print the captured log to serial',
     serialOnly: true,
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:467).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:435).',
   },
 ];
 
@@ -258,7 +259,7 @@ const RADIO: CliCommand[] = [
     reboot: true,
     key: 'freq',
     spec: '<frequency>',
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:696).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:604).',
   },
   {
     name: 'get radio.rxgain',
@@ -284,7 +285,7 @@ const RADIO: CliCommand[] = [
     key: 'int.thresh',
     spec: '<value>',
     args: [{ name: 'value', hint: 'threshold' }],
-    note: 'Added in reconciliation — present in CommonCLI.cpp (set :499 / get :777), absent from the mockup.',
+    note: 'Added in reconciliation — present in CommonRadioPrefs.cpp (set :122 / get :118), absent from the mockup.',
   },
   {
     name: 'get agc.reset.interval',
@@ -300,7 +301,7 @@ const RADIO: CliCommand[] = [
     key: 'agc.reset.interval',
     spec: '<seconds>',
     args: [{ name: 'seconds', hint: 'rounded to a multiple of 4' }],
-    note: 'Firmware divides by 4 on store and rounds the echo (CommonCLI.cpp:503).',
+    note: 'Firmware divides by 4 on store and rounds the echo (CommonRadioPrefs.cpp:183).',
   },
 ];
 
@@ -324,7 +325,7 @@ const SYSTEM: CliCommand[] = [
     desc: 'Private key',
     serialOnly: true,
     danger: true,
-    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:791).',
+    note: 'Serial only — guarded by sender_timestamp == 0 (CommonCLI.cpp:724).',
   },
   {
     name: 'set prv.key',
@@ -586,7 +587,7 @@ const ROUTING: CliCommand[] = [
     desc: 'Limit hops for an unscoped flood',
     key: 'flood.max.unscoped',
     args: [{ name: 'value', hint: '0–64', range: [0, 64] }],
-    note: 'Added in reconciliation — present in CommonCLI.cpp (set :615 / get :819), absent from the mockup.',
+    note: 'Added in reconciliation — present in CommonCLI.cpp (set :547 / get :739), absent from the mockup.',
   },
 ];
 
@@ -596,7 +597,7 @@ const ACL: CliCommand[] = [
     group: 'ACL',
     desc: 'View the current ACL',
     serialOnly: true,
-    note: 'The ACL dump is serial only — guarded by sender_timestamp == 0 (MyMeshRepeater.cpp:1234). Over the air it falls through to CommonCLI.cpp and returns "??: acl".',
+    note: 'The ACL dump is serial only — guarded by sender_timestamp == 0 (MyMeshRepeater.cpp:1400). Over the air it falls through to CommonCLI.cpp and returns "??: acl".',
   },
   {
     name: 'setperm',
@@ -632,7 +633,7 @@ const REGION: CliCommand[] = [
     desc: 'Begin a region-load session',
     noReply: true,
     fw: '1.10',
-    note: 'Writes no reply (CommonCLI.cpp:1008); pairs with an un-vendored bulk push.',
+    note: 'Writes no reply (CommonCLI.cpp:924); pairs with an un-vendored bulk push.',
   },
   {
     name: 'region allowf',
@@ -667,7 +668,7 @@ const REGION: CliCommand[] = [
     fw: '1.10',
     spec: '<name>',
     args: [{ name: 'name', hint: 'region name' }],
-    note: 'Added in reconciliation — CommonCLI.cpp:1031.',
+    note: 'Added in reconciliation — CommonCLI.cpp:947.',
   },
   {
     name: 'region home',
@@ -675,7 +676,7 @@ const REGION: CliCommand[] = [
     desc: 'Show or set the home region',
     fw: '1.10',
     spec: '[name]',
-    note: 'Added in reconciliation — bare `region home` shows it, a name sets it (CommonCLI.cpp:1043/1051).',
+    note: 'Added in reconciliation — bare `region home` shows it, a name sets it (CommonCLI.cpp:959/967).',
   },
   {
     name: 'region default',
@@ -683,7 +684,7 @@ const REGION: CliCommand[] = [
     desc: 'Show or set the default scope',
     fw: '1.10',
     spec: '[name|<null>]',
-    note: 'Added in reconciliation — CommonCLI.cpp:1054/1075.',
+    note: 'Added in reconciliation — CommonCLI.cpp:970/991.',
   },
   {
     name: 'region list',
