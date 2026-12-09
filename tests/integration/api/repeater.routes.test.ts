@@ -1,9 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Errors } from '@andyshinn/meshcore-ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STATUS_LOCK_HOLD_MS } from '../../../src/main/api/routes/repeater';
 import { type AdminSessionState, adminSessions } from '../../../src/main/bridge/adminSession';
 import { emit } from '../../../src/main/events/bus';
+import { protocolSession } from '../../../src/main/protocol';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
+import { stateHolder } from '../../../src/main/state/holder';
 import { meshLockHolder, resetMeshLock, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
+import {
+  clearTelemetrySubscription,
+  resetTelemetrySubscriptions,
+  setTelemetrySubscription,
+  telemetrySubscriptionStatus,
+} from '../../../src/main/telemetry/subscriptions';
+import { transportManager } from '../../../src/main/transport/manager';
 import type {
   ApiErrorBody,
   OkResponse,
@@ -13,6 +23,7 @@ import type {
   RepeaterOwnerResponse,
   RepeaterSessionResponse,
 } from '../../../src/shared/api/contract';
+import type { Contact } from '../../../src/shared/types';
 import { installSessionStub, json, testRoutes } from '../../support/api';
 import { makeTestSession } from '../../support/session-harness';
 
@@ -382,5 +393,59 @@ describe('POST /api/repeater/:key/owner', () => {
 
     expect(res.status).toBe(503);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'timed out' });
+  });
+});
+
+describe('login and live telemetry (slice 4)', () => {
+  const NODE: Contact = { key: `c:${PK}`, publicKeyHex: PK, name: 'Hilltop', kind: 'repeater' };
+
+  beforeEach(() => {
+    stateHolder().setContacts([NODE]);
+    transportManager.setState('connected');
+  });
+  afterEach(() => {
+    clearTelemetrySubscription(PK);
+    resetTelemetrySubscriptions();
+    stateHolder().setContacts([]);
+    transportManager.setState('idle');
+  });
+
+  it('maps a telemetry push that answered the login to 409 telemetry_push_as_login', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockRejectedValue(new Errors.TelemetryPushAsLoginError(KEY, '01020304', 'push'));
+
+    const res = await post(`${BASE}/login`, json('POST', { password: 'hunter2' }));
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as ApiErrorBody).code).toBe('telemetry_push_as_login');
+    expect(adminSessions.getSession(KEY)).toBeNull();
+  });
+
+  it('subscribes a wanted node once its login succeeds, after the login releases the mesh lock', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+    const adapter = protocolSession();
+    vi.spyOn(adapter, 'hasRadioContact').mockReturnValue(true);
+    vi.spyOn(adapter, 'getTelemetrySubscription').mockReturnValue(null);
+    const subscribe = vi.spyOn(adapter, 'subscribeTelemetry').mockResolvedValue({
+      contactKey: KEY,
+      pushTagHex: '01020380',
+      autoRenew: false,
+      grantedSecs: 3600,
+      scopeName: 'austin',
+      subscribedAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+      minDeltas: [{ channel: 1, type: 116, delta: 0.05 }],
+    });
+    expect(setTelemetrySubscription(PK, [{ channel: 1, type: 116, delta: 0.05 }]).status).toBe('ok');
+    expect(subscribe).not.toHaveBeenCalled();
+
+    const res = await post(`${BASE}/login`, json('POST', { password: 'hunter2' }));
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(telemetrySubscriptionStatus(PK)?.phase).toBe('active'));
+
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledWith(KEY, expect.objectContaining({ autoRenew: false, timeoutSecs: 3600 }));
+    expect(meshLockHolder()).toBeNull();
   });
 });

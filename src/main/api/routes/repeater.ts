@@ -1,4 +1,4 @@
-import { Protocol } from '@andyshinn/meshcore-ts';
+import { Errors, Protocol } from '@andyshinn/meshcore-ts';
 import type { Context, Hono } from 'hono';
 import type {
   ApiErrorBody,
@@ -29,6 +29,7 @@ import {
   tryAcquireMeshLock,
   withMeshLock,
 } from '../../telemetry/meshLock';
+import { noteRepeaterLogin } from '../../telemetry/subscriptions';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
 
@@ -118,8 +119,22 @@ export function registerRepeaterRoutes(api: Hono): void {
     return underMeshLock(c, 'login', key, async () => {
       try {
         const result = await protocolSession().repeaterLogin(key, body.password);
+        // Restores the node's live telemetry, if wanted; it queues for the
+        // mesh lock this login still holds.
+        noteRepeaterLogin(key);
         return c.json({ ok: true, session: adminSessions.getSession(key), login: result } satisfies RepeaterLoginResponse);
       } catch (err) {
+        // The companion matches a login reply by key prefix alone, so the
+        // node's telemetry push (or its reply to a SUBSCRIBE) took its place.
+        if (err instanceof Errors.TelemetryPushAsLoginError) {
+          return c.json(
+            {
+              error: 'The node’s telemetry push answered the login: log in again',
+              code: 'telemetry_push_as_login',
+            } satisfies ApiErrorBody,
+            409,
+          );
+        }
         return fail503(c, err);
       }
     });

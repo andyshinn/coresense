@@ -64,7 +64,14 @@ export type ApiErrorCode =
   /** "Save snapshot" with no live read from the connected radio yet (409). */
   | 'no_live_read'
   /** "Save snapshot" with a live read too old to save (409). */
-  | 'stale_live_read';
+  | 'stale_live_read'
+  /** Telemetry thresholds the node can't take (400). */
+  | 'telemetry_watch_invalid'
+  /** Live updates asked of a node that isn't a repeater or sensor (422). */
+  | 'not_subscribable'
+  /** A login was answered by the node's telemetry push or subscription reply
+   *  instead of its login reply (409); log in again. */
+  | 'telemetry_push_as_login';
 
 export interface ApiErrorBody {
   error: string;

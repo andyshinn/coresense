@@ -10,6 +10,7 @@ import { resetDiscoveredFlagCache } from '../../src/main/storage/discoveredConta
 import { resetMeshLock } from '../../src/main/telemetry/meshLock';
 import { forgetRadioTelemetryPolicy } from '../../src/main/telemetry/policy';
 import { resetSelfLiveState, resetTelemetryState } from '../../src/main/telemetry/service';
+import { resetTelemetrySubscriptions } from '../../src/main/telemetry/subscriptions';
 
 let currentDir: string | null = null;
 
@@ -29,6 +30,7 @@ export function useTempUserData(): string {
   // read back from the radio" flag are module state too.
   resetTelemetryState();
   resetMeshLock();
+  resetTelemetrySubscriptions();
   forgetRadioTelemetryPolicy();
   // The node cache loads node-cache.json once and remembers the connected radio.
   resetNodeCacheState();

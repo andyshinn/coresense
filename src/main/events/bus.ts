@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { DiscoveredContact } from '../../shared/contacts/discovered';
+import type { TelemetrySubscriptionsPayload } from '../../shared/telemetry/subscriptions';
 import type { TelemetryDeletedPayload, TelemetryInFlightPayload, TelemetrySavedPayload } from '../../shared/telemetry/types';
 import type {
   AppSettings,
@@ -95,6 +96,7 @@ export type BusEventMap = {
   telemetrySaved: [payload: TelemetrySavedPayload];
   telemetryDeleted: [payload: TelemetryDeletedPayload];
   telemetryInFlight: [payload: TelemetryInFlightPayload];
+  telemetrySubscriptions: [payload: TelemetrySubscriptionsPayload];
   pathLearned: [event: PathLearnedEvent];
   uiState: [state: UiState];
   windowFocus: [focused: boolean];
@@ -172,6 +174,7 @@ export const emit = {
   telemetrySaved: emitter('telemetrySaved'),
   telemetryDeleted: emitter('telemetryDeleted'),
   telemetryInFlight: emitter('telemetryInFlight'),
+  telemetrySubscriptions: emitter('telemetrySubscriptions'),
   pathLearned: emitter('pathLearned'),
   uiState: emitter('uiState'),
   windowFocus: emitter('windowFocus'),

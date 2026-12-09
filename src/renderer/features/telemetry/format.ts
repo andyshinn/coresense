@@ -15,7 +15,8 @@ import { dayKey, fmtTime } from '../../lib/time';
 export type RequestSummary = Pick<
   SavedRequestDto,
   'id' | 'requestedAt' | 'outcome' | 'error' | 'roundTripMs' | 'hops' | 'route' | 'aclRole' | 'readings' | 'rawHex'
->;
+> &
+  Partial<Pick<SavedRequestDto, 'trigger'>>;
 
 /**
  * Wall clock with seconds ("21:29:48" / "9:29:48 PM"), honouring the 12/24-hour
@@ -86,8 +87,10 @@ export function requestChip(req: Pick<RequestSummary, 'outcome' | 'readings' | '
   return { tone: req.aclRole === 'guest' ? 'warn' : 'off', text: `${n} reading${n === 1 ? '' : 's'}` };
 }
 
-/** How the request travelled: "2 hops" / "flood" / "local read", or null when unknown. */
-export function routeLabel(req: Pick<RequestSummary, 'hops' | 'route'>): string | null {
+/** How the request travelled: "2 hops" / "flood" / "local read", "pushed"
+ *  for a live update (a subscription push answers no request), or null when unknown. */
+export function routeLabel(req: Pick<RequestSummary, 'hops' | 'route' | 'trigger'>): string | null {
+  if (req.trigger === 'push') return 'pushed';
   if (req.route === 'local') return 'local read';
   if (req.route === 'flood') return 'flood';
   if (req.hops !== null) return formatHops(req.hops);

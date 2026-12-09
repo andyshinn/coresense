@@ -174,9 +174,19 @@ function initSchema(conn: DatabaseSync): void {
       route         TEXT,                      -- 'direct' | 'flood' | 'local'
       acl_role      TEXT,                      -- RepeaterAclRole at request time
       perms_granted INTEGER,                   -- inferred TELEM_PERM_* mask
-      raw_hex       TEXT
+      raw_hex       TEXT,
+      trigger_kind  TEXT    NOT NULL DEFAULT 'request' -- 'request' | 'push' (subscription)
     );
     CREATE INDEX IF NOT EXISTS telemetry_by_node_time ON telemetry_requests (node_key, requested_at DESC);
+
+    -- Nodes the user wants live telemetry from (telemetry/subscriptions.ts),
+    -- with the thresholds to subscribe with. A lease lives on one connection
+    -- only; this is what gets restored after the next login to the node.
+    CREATE TABLE IF NOT EXISTS telemetry_subscriptions (
+      node_key        TEXT PRIMARY KEY,         -- bare lowercase 64-hex
+      min_deltas_json TEXT    NOT NULL,         -- TelemetryWatch[]
+      updated_at      INTEGER NOT NULL          -- epoch ms
+    );
   `);
 
   // The observed_* columns above were added after the app shipped (#45 item 7),
@@ -198,6 +208,8 @@ function initSchema(conn: DatabaseSync): void {
     // Sender's packet timestamp; `ts` is the local receive time. NULL on rows
     // written before this column, whose `ts` is still the packet time.
     'ALTER TABLE messages ADD COLUMN sent_ts INTEGER',
+    // Pushed samples from telemetry subscriptions (telemetry/subscriptions.ts).
+    "ALTER TABLE telemetry_requests ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'request'",
   ]) {
     addColumnIfMissing(conn, ddl);
   }

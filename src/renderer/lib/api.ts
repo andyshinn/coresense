@@ -31,6 +31,7 @@ import type {
   UpdateCheckResponse,
 } from '../../shared/api/contract';
 import type { MacroManifest, MacroTemplate, RenderResult, ValidateResult } from '../../shared/macros/types';
+import type { TelemetrySubscriptionStatus, TelemetryWatch } from '../../shared/telemetry/subscriptions';
 import type { RequestDetailDto, SavedRequestDto, SelfLiveReadDto } from '../../shared/telemetry/types';
 import type {
   AppSettings,
@@ -283,6 +284,15 @@ export const api = {
   deleteTelemetryRequest: (c: ApiClient, id: string) => del<OkResponse>(c, apiPath`/api/telemetry/request/${id}`),
   /** Delete every saved request for one node. */
   clearTelemetry: (c: ApiClient, nodeKey: string) => del<OkResponse>(c, apiPath`/api/telemetry/${nodeKey}`),
+  /** Want live updates (pushed telemetry) from a repeater or sensor with these
+   *  thresholds. Answers at once with the node's status; the subscribe waits
+   *  for a login and reports through the `telemetrySubscriptions` push. 400
+   *  `telemetry_watch_invalid` for thresholds the node can't take. */
+  setTelemetrySubscription: (c: ApiClient, nodeKey: string, minDeltas: TelemetryWatch[]) =>
+    put<TelemetrySubscriptionStatus>(c, apiPath`/api/telemetry/${nodeKey}/subscription`, { minDeltas }),
+  /** Stop live updates from a node (unsubscribes when a lease is held). */
+  clearTelemetrySubscription: (c: ApiClient, nodeKey: string) =>
+    del<{ subscription: TelemetrySubscriptionStatus | null }>(c, apiPath`/api/telemetry/${nodeKey}/subscription`),
   /** My Node: the companion's own telemetry now, not saved. 409 `busy_skip`
    *  means a user command was in flight; try again next tick. */
   readSelfTelemetryLive: (c: ApiClient) => post<SelfLiveReadDto>(c, '/api/telemetry/self/live'),

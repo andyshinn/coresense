@@ -5,6 +5,7 @@ import { LOG_LEVELS } from '../logLevels';
 import type { MacroTemplate } from '../macros/types';
 import { QUICK_ACTION_IDS } from '../quickActions';
 import { validateNodeName } from '../radio';
+import type { TelemetrySubscriptionBody } from '../telemetry/subscriptions';
 import {
   type AppSettings,
   type AutoAddConfig,
@@ -368,6 +369,14 @@ export const contactPathBodySchema = z.object({ outPathHex: z.string().optional(
 
 /** POST /api/messages/:key. */
 export const sendMessageBodySchema = z.object({ body: z.string().min(1) });
+
+/** PUT /api/telemetry/:nodeKey/subscription. Shape only: main checks the
+ *  thresholds against the firmware (telemetry/subscriptions.ts). */
+export const telemetrySubscriptionBodySchema = exactly<TelemetrySubscriptionBody>()(
+  z.object({
+    minDeltas: z.array(z.object({ channel: z.number().int(), type: z.number().int(), delta: z.number() })).max(16),
+  }),
+);
 
 /** POST /api/repeater/:key/login. */
 export const repeaterLoginBodySchema = z.object({ password: z.string() });

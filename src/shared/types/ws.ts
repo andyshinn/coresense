@@ -1,6 +1,7 @@
 // The websocket protocol: the hydration snapshot, push messages and menu actions.
 
 import type { MacroTemplate } from '../macros/types';
+import type { TelemetrySubscriptionStatus, TelemetrySubscriptionsPayload } from '../telemetry/subscriptions';
 import type {
   TelemetryDeletedPayload,
   TelemetryInFlight,
@@ -84,6 +85,10 @@ export interface StateSnapshot {
   /** Pending telemetry requests, the same snapshot `telemetryInFlight` pushes.
    *  Optional so a renderer hydrating from an older main reads it as empty. */
   telemetryInFlight?: TelemetryInFlight[];
+  /** Live-update status per tracked node, the same snapshot
+   *  `telemetrySubscriptions` pushes. Optional so a renderer hydrating from an
+   *  older main reads it as empty. */
+  telemetrySubscriptions?: TelemetrySubscriptionStatus[];
 }
 
 export type MenuAction =
@@ -153,6 +158,8 @@ export type WsMessage =
   | { type: 'telemetrySaved'; payload: TelemetrySavedPayload }
   | { type: 'telemetryDeleted'; payload: TelemetryDeletedPayload }
   | { type: 'telemetryInFlight'; payload: TelemetryInFlightPayload }
+  // Telemetry subscriptions ("live updates"), every tracked node each time.
+  | { type: 'telemetrySubscriptions'; payload: TelemetrySubscriptionsPayload }
   | { type: 'pathLearned'; payload: PathLearnedEvent }
   | { type: 'deviceIdentity'; payload: DeviceIdentity }
   | { type: 'autoAddConfig'; payload: AutoAddConfig }

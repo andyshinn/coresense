@@ -141,6 +141,9 @@ export function createWsMessageHandler(deps: WsMessageHandlerDeps): (msg: WsMess
       case 'telemetryInFlight':
         s.applyTelemetryInFlight(msg.payload.inFlight);
         break;
+      case 'telemetrySubscriptions':
+        s.applyTelemetrySubscriptions(msg.payload.subscriptions);
+        break;
       case 'deviceIdentity':
         s.applyDeviceIdentity(msg.payload);
         break;

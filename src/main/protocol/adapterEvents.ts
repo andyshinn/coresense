@@ -9,6 +9,7 @@ import { stateHolder } from '../state/holder';
 import { discoveredStore } from '../storage/discoveredContacts';
 import { messagesStore } from '../storage/messages';
 import { forgetRadioTelemetryPolicy, markRadioTelemetryPolicyKnown } from '../telemetry/policy';
+import { wireTelemetrySubscriptionEvents } from '../telemetry/subscriptions';
 import { fromLibAutoAdd } from './autoAddMapping';
 import { mergeSyncedChannels } from './mergeChannels';
 
@@ -133,6 +134,10 @@ export function wireSessionEvents(session: MeshCoreSession): void {
   // legacy CMD_SEND_TELEMETRY_REQ) has nothing in the app to land in.
   ev.on('repeaterTelemetry', (s) => noteHeard(s.contactKey));
   ev.on('contactsFull', () => emit.error('radio contact store is full — remove or favourite contacts to make room'));
+
+  // Telemetry subscriptions: pushes are saved like requested samples, and a
+  // lease's end (expiry, unsubscribe, link drop) moves the node's live status.
+  wireTelemetrySubscriptionEvents(ev);
 
   wireContacts(session); // Task C2
   wireMessages(session); // Task C3

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { normalizeNodeKey } from '../../shared/telemetry/dto';
+import type { TelemetrySubscriptionStatus } from '../../shared/telemetry/subscriptions';
 import type { SavedRequestDto, TelemetryInFlight, TelemetrySource } from '../../shared/telemetry/types';
 import { type ApiClient, api } from './api';
 import { notify } from './notify';
@@ -116,7 +117,20 @@ export function useTelemetryInFlight(nodeKey: string | null | undefined): Teleme
  * airtime and takes no lock, so it doesn't count.
  */
 export function useRadioBusy(): boolean {
-  return useStore((s) => s.telemetryInFlight.some((f) => f.source !== 'companion'));
+  return useStore(
+    (s) =>
+      s.telemetryInFlight.some((f) => f.source !== 'companion') ||
+      // A subscribe, renewal or unsubscribe holds the same lock while it waits for its reply.
+      Object.values(s.telemetrySubscriptions).some(
+        (sub) => sub.phase === 'subscribing' || sub.phase === 'renewing' || sub.phase === 'unsubscribing',
+      ),
+  );
+}
+
+/** The node's live-update status, or null when it isn't tracked. */
+export function useTelemetrySubscription(nodeKey: string | null | undefined): TelemetrySubscriptionStatus | null {
+  const key = telemetryNodeKey(nodeKey);
+  return useStore((s) => (key ? s.telemetrySubscriptions[key] : undefined) ?? null);
 }
 
 /** Saved requests kept per node (global AppSettings value, clamped). */
@@ -159,6 +173,8 @@ export function loadTelemetry(client: ApiClient, nodeKey: string): Promise<void>
 export async function resyncTelemetryAfterReconnect(client: ApiClient): Promise<void> {
   const snap = await api.snapshot(client);
   useStore.getState().resyncTelemetry(snap.telemetryInFlight ?? []);
+  // A lost telemetrySubscriptions push would leave a stale live-update status.
+  useStore.getState().applyTelemetrySubscriptions(snap.telemetrySubscriptions ?? []);
 }
 
 /** Load a node's saved requests on mount, and again after a re-hydrate. */

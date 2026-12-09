@@ -1,6 +1,8 @@
 import type { Hono } from 'hono';
 import type { ApiErrorBody } from '../../../shared/api/contract';
+import { telemetrySubscriptionBodySchema } from '../../../shared/api/schemas';
 import { normalizeNodeKey } from '../../../shared/telemetry/dto';
+import type { TelemetrySubscriptionsPayload } from '../../../shared/telemetry/subscriptions';
 import { radioBusyBody } from '../../telemetry/meshLock';
 import {
   clearTelemetry,
@@ -11,6 +13,13 @@ import {
   requestTelemetry,
   saveSelfSnapshot,
 } from '../../telemetry/service';
+import {
+  clearTelemetrySubscription,
+  setTelemetrySubscription,
+  telemetrySubscriptionStatus,
+  telemetrySubscriptionsSnapshot,
+} from '../../telemetry/subscriptions';
+import { readJson } from '../body';
 import { isUserCommandInFlight } from '../middleware/userCommandGate';
 
 /** Saved telemetry requests (telemetry/service.ts).
@@ -63,6 +72,44 @@ export function registerTelemetryRoutes(api: Hono): void {
           409,
         );
     }
+  });
+
+  // Live updates (telemetry/subscriptions.ts). Registered before `/:nodeKey`,
+  // which `subscriptions` would otherwise match.
+  api.get('/api/telemetry/subscriptions', (c) =>
+    c.json({ subscriptions: telemetrySubscriptionsSnapshot() } satisfies TelemetrySubscriptionsPayload),
+  );
+
+  // Want live updates from a node with these thresholds. Answers at once with
+  // the node's status; the subscribe itself waits for a login and the mesh
+  // lock, and reports through the `telemetrySubscriptions` push.
+  api.put('/api/telemetry/:nodeKey/subscription', async (c) => {
+    const nodeKey = normalizeNodeKey(c.req.param('nodeKey'));
+    if (!nodeKey) return c.json({ error: 'nodeKey must be a 64-hex public key or c:<hex>' }, 400);
+    const body = await readJson(c, telemetrySubscriptionBodySchema);
+    const res = setTelemetrySubscription(nodeKey, body.minDeltas);
+    switch (res.status) {
+      case 'ok':
+        return c.json(res.subscription);
+      case 'invalid':
+        return c.json({ error: res.message, code: 'telemetry_watch_invalid' } satisfies ApiErrorBody, 400);
+      default:
+        return c.json({ error: res.message, code: 'not_subscribable' } satisfies ApiErrorBody, 422);
+    }
+  });
+
+  // Stop live updates: forget the node, and unsubscribe when this connection
+  // holds a lease. `subscription` stays non-null while that runs out.
+  api.delete('/api/telemetry/:nodeKey/subscription', (c) => {
+    const nodeKey = normalizeNodeKey(c.req.param('nodeKey'));
+    if (!nodeKey) return c.json({ error: 'nodeKey must be a 64-hex public key or c:<hex>' }, 400);
+    return c.json({ subscription: clearTelemetrySubscription(nodeKey) });
+  });
+
+  api.get('/api/telemetry/:nodeKey/subscription', (c) => {
+    const nodeKey = normalizeNodeKey(c.req.param('nodeKey'));
+    if (!nodeKey) return c.json({ error: 'nodeKey must be a 64-hex public key or c:<hex>' }, 400);
+    return c.json({ subscription: telemetrySubscriptionStatus(nodeKey) });
   });
 
   api.get('/api/telemetry/request/:id', (c) => {
