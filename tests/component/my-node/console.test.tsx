@@ -351,6 +351,19 @@ describe('the radio CLI', () => {
     expect(localStorage.getItem(`coresense.console.history.${OWN}`) ?? '').not.toContain('hunter2');
   });
 
+  it('masks a PIN the radio echoes back', async () => {
+    setFirmware('v1.19.0', 14);
+    api.runDeviceCli.mockResolvedValueOnce({ reply: 'OK - PIN set to 482913' });
+    setConsole(true);
+    renderConsole();
+    run('set pin 482913');
+    // A danger command: hold to send (900 ms).
+    fireEvent.mouseDown(await screen.findByRole('button', { name: 'Hold to send' }));
+    expect(await screen.findByText('OK - PIN set to ••••••', undefined, { timeout: 3_000 })).toBeTruthy();
+    expect(api.runDeviceCli).toHaveBeenCalledWith(expect.anything(), 'set pin 482913');
+    expect(screen.queryByText(/482913/)).toBeNull();
+  });
+
   it('says the CLI needs 1.18 on an older radio', async () => {
     setFirmware('v1.17.1', 13);
     setConsole(true);

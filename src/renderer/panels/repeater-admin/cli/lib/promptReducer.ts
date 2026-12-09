@@ -55,7 +55,9 @@ export type CliPromptAction<C extends ConsoleCommand = CliCommand> =
   | { kind: 'ctx/setRecent'; recent: string[] }
   | { kind: 'commands/set'; commands: readonly C[] }
   | { kind: 'rsearch/setQuery'; query: string }
-  | { kind: 'confirm/cancel' };
+  | { kind: 'confirm/cancel' }
+  /** The hold-to-send completed: submit the held line and clear it, as Enter does. */
+  | { kind: 'confirm/accept' };
 
 // The catalog overload comes first, as in suggest().
 export function initialPromptState<C extends ConsoleCommand>(
@@ -364,5 +366,11 @@ export function cliPromptReducer<C extends ConsoleCommand>(
 
     case 'confirm/cancel':
       return { state: { ...s, confirmPending: null } };
+
+    case 'confirm/accept': {
+      if (!s.confirmPending) return { state: s };
+      const { text } = s.confirmPending;
+      return { state: clearLine({ ...s, confirmPending: null }), effect: { kind: 'submit', text } };
+    }
   }
 }

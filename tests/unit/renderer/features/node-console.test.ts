@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { didYouMean, editDistance } from '../../../../src/renderer/features/node-console/didYouMean';
 import { parseConsoleLine, tokenize } from '../../../../src/renderer/features/node-console/parse';
-import { redactCredential } from '../../../../src/renderer/features/node-console/radioCli';
+import { callerTag, redactCredential } from '../../../../src/renderer/features/node-console/radioCli';
 import { consoleCommands, NODE_COMMANDS, runConsoleLine } from '../../../../src/renderer/features/node-console/registry';
 import type { ConsolePort, ConsoleState } from '../../../../src/renderer/features/node-console/types';
 import { ApiError } from '../../../../src/renderer/lib/api';
@@ -363,7 +363,7 @@ describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
     port.runCli.mockRejectedValueOnce(new ApiError('no reply', 504, 'cli_timeout'));
     expect(await runConsoleLine('poweroff', port)).toMatchObject({
       kind: 'ok',
-      lines: [expect.stringMatching(/powers off/)],
+      lines: [expect.stringMatching(/powers off, but delivery is not confirmed/)],
     });
   });
 
@@ -398,11 +398,23 @@ describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
   });
 
   it('masks credential arguments', () => {
-    expect(redactCredential('set wifi.pwd hunter2')).toBe('set wifi.pwd ••••••');
-    expect(redactCredential('  SET PIN 123456 ')).toBe('SET PIN ••••••');
-    expect(redactCredential('xy|set pin 123456')).toBe('xy|set pin ••••••');
+    expect(redactCredential('set wifi.pwd hunter2')).toEqual({ masked: 'set wifi.pwd ••••••', secret: 'hunter2' });
+    expect(redactCredential('  SET PIN 123456 ')?.masked).toBe('SET PIN ••••••');
+    expect(redactCredential('xy|set pin 123456')?.masked).toBe('xy|set pin ••••••');
+    // One 2-byte character and `|` is a tag to the library too.
+    expect(redactCredential('é|set pin 123456')?.masked).toBe('é|set pin ••••••');
     expect(redactCredential('get wifi.pwd')).toBeNull();
     expect(redactCredential('set wifi.ssid home')).toBeNull();
+  });
+
+  it('finds a caller tag by UTF-8 bytes, as the library does', async () => {
+    expect(callerTag('ab|ver')).toBe('ab|');
+    expect(callerTag('é|ver')).toBe('é|');
+    expect(callerTag('aé|ver')).toBeNull(); // `|` is the 4th byte
+    expect(callerTag('ab|v')).toBeNull(); // 4 bytes: too short
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('é|Unknown command');
+    expect(await runConsoleLine('é|get frob', port)).toMatchObject({ kind: 'error', refused: true });
   });
 
   it('refuses the rescue-console commands without sending', async () => {

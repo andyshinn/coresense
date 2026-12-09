@@ -143,6 +143,10 @@ describe('Enter', () => {
     expect(effect).toBeUndefined();
     expect(state.confirmPending?.cmd.name).toBe('poweroff');
     expect(run(state, { kind: 'confirm/cancel' }).state.confirmPending).toBeNull();
+    const accepted = run(state, { kind: 'confirm/accept' });
+    expect(accepted.effect).toEqual({ kind: 'submit', text: 'poweroff' });
+    expect(accepted.state.confirmPending).toBeNull();
+    expect(accepted.state.value).toBe('');
   });
 
   it('a plain command submits and clears the line', () => {
