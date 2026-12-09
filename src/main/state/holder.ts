@@ -329,14 +329,16 @@ class StateHolder {
   }
   /** Persist a message the library already merged (idempotent by id). Bumps a
    *  block-rule match counter on genuinely-new ids, but does NOT merge
-   *  paths/timesHeard itself (the lib owns that). */
-  recordLibMessage(libMessage: Message, receivedAt: number = Date.now()): void {
-    // The user deleted this id — do not let a re-heard packet re-create it.
-    // Channel-message ids are deterministic, and messagesStore.insert upserts
-    // on mid. Guard runs before the block-rule bump below so a resurrect
-    // attempt doesn't also inflate a rule's matchCount.
-    // Removed once andyshinn/meshcore-ts#2 lands a suppression API.
-    if (messagesStore.isDeleted(libMessage.id)) return;
+   *  paths/timesHeard itself (the lib owns that). Returns false, storing
+   *  nothing, when the user deleted this message. */
+  recordLibMessage(libMessage: Message, receivedAt: number = Date.now()): boolean {
+    // The user deleted this message — do not let a re-heard packet re-create
+    // it. The library suppresses ids we seeded at start or removed since
+    // (meshcore-ts 0.12.0), so this mostly catches a pre-0.12 channel
+    // tombstone, which only the old id can match. Runs before the block-rule
+    // bump below so a resurrect attempt doesn't also inflate a rule's
+    // matchCount.
+    if (messagesStore.isDeletedMessage(libMessage)) return false;
     const existing = messagesStore.findById(libMessage.id);
     const isNew = !existing;
     // The lib's `ts` is the packet's timestamp — the sender's clock, which is
@@ -369,6 +371,7 @@ class StateHolder {
       }
     }
     messagesStore.insert(message);
+    return true;
   }
   setMessageState(id: string, state: Message['state']): void {
     messagesStore.markState(id, state);

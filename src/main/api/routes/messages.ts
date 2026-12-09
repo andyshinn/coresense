@@ -4,6 +4,7 @@ import { searchOptionsSchema, sendMessageBodySchema } from '../../../shared/api/
 import { conversationKind, isChannelKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
 import { sendMessage } from '../../messaging/sendMessage';
+import { existingProtocolSession } from '../../protocol';
 import { stateHolder } from '../../state/holder';
 import { searchMessages } from '../../storage/search';
 import { readJson } from '../body';
@@ -38,7 +39,8 @@ export function registerMessageRoutes(api: Hono): void {
 
   // Local-only. MeshCore has no retract primitive, so unlike DELETE
   // /api/contacts/:key there is no radio round-trip to make and nothing to
-  // desync with. A tombstone stops a re-heard packet resurrecting the row.
+  // desync with. A tombstone plus the library's id suppression stop a re-heard
+  // packet resurrecting the row.
   api.delete('/api/messages/:key/:id', (c) => {
     const key = c.req.param('key');
     const id = c.req.param('id');
@@ -51,6 +53,11 @@ export function registerMessageRoutes(api: Hono): void {
     // rows were removed.
     const removed = stateHolder().removeMessages(key, [id]);
     if (removed.length === 0) return c.json({ error: 'not found' }, 404);
+    // The tombstone keeps the row from coming back through recordLibMessage;
+    // this also drops it from the library's in-memory store and suppresses
+    // the id there, so a re-delivery is not even announced. A session built
+    // later seeds the same suppression from the tombstones at start().
+    existingProtocolSession()?.forgetDeletedMessages(removed);
     emit.messagesDeleted({ key, ids: removed });
     return c.json({ ok: true });
   });

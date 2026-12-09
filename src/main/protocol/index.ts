@@ -12,6 +12,13 @@ export function protocolSession(): SessionAdapter {
   return _session;
 }
 
+/** The session if one has been built, without building it. For callers that
+ *  only need to tell a live session something it would otherwise learn at
+ *  start() (e.g. a deletion, which start() seeds from storage anyway). */
+export function existingProtocolSession(): SessionAdapter | null {
+  return _session;
+}
+
 wireAdvertPathSession(protocolSession);
 wireNodeCacheSession(protocolSession);
 

@@ -5,6 +5,7 @@ import type { TelemetryPerms, TelemetryPolicy } from '../../shared/types';
 import { adminSessions } from '../bridge/adminSession';
 import { child } from '../log';
 import { stateHolder } from '../state/holder';
+import { messagesStore } from '../storage/messages';
 import { policyFromSelfInfo } from '../telemetry/policy';
 import { wireSessionEvents } from './adapterEvents';
 import { type LibAutoAddFlags, toLibAutoAdd } from './autoAddMapping';
@@ -69,6 +70,7 @@ export class SessionAdapter {
     this.started = true;
     this.seedAutoAddConfig();
     this.seedGpsConfig();
+    this.seedSuppressedMessages();
     if (!this.wired) {
       this.wired = true;
       wireSessionEvents(this.session);
@@ -113,6 +115,24 @@ export class SessionAdapter {
    *  last set from CoreSense. */
   private seedGpsConfig(): void {
     this.session.state.setGpsConfig(stateHolder().getGpsConfig());
+  }
+
+  /** Seed the library's message-id suppression from the user's deletions, so a
+   *  deleted message the radio delivers again (its seen-table wrapped, it
+   *  rebooted, or it queued it while we were away) is neither stored nor
+   *  announced. The set is in-memory only; deleted_messages is what makes a
+   *  deletion outlive the process. Idempotent, so a restart may re-seed. */
+  private seedSuppressedMessages(): void {
+    this.session.state.suppressMessageIds(messagesStore.deletedIds());
+  }
+
+  /** Drop messages the user just deleted from the library's store and
+   *  suppress their ids for the rest of this process (see
+   *  seedSuppressedMessages for later ones). Without it the library keeps the
+   *  rows in memory, and a re-delivery merges into them and is announced
+   *  again. */
+  forgetDeletedMessages(ids: readonly string[]): void {
+    for (const id of ids) this.session.state.removeMessage(id);
   }
 
   /** The library's AutoAddConfig mirror, verbatim.

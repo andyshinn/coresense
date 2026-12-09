@@ -3,6 +3,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 import { errorMessage } from '../../shared/errors';
 import { child } from '../log';
 import { userDataDir } from '../runtime/userData';
+import { migrateChannelMessageIds } from './channelIdMigration';
 
 const log = child('db');
 
@@ -126,14 +127,14 @@ function initSchema(conn: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS discovered_by_last_advert ON discovered_contacts (last_advert_unix DESC);
     CREATE INDEX IF NOT EXISTS discovered_by_on_radio    ON discovered_contacts (on_radio);
 
-    -- Ids of messages the user deleted. Consulted on the inbound write path so
-    -- a re-heard packet can't resurrect a deleted row: the library mints
-    -- channel-message ids deterministically (chmsg-<key>-<ts>-<bodyhash>) and
-    -- messagesStore.insert upserts on mid, so without this a second flood
-    -- receipt silently re-creates the row. Kept forever — ~40 bytes each, and
-    -- the library rebuilds its in-memory map each session so a process-scoped
-    -- guard would let the message return on the next launch.
-    -- Removed once andyshinn/meshcore-ts#2 lands a suppression API.
+    -- Ids of messages the user deleted. The library mints channel-message and
+    -- inbound-DM ids deterministically (chmsg2-<key>-<ts>-<hash>), so a
+    -- re-delivered packet would re-create a deleted row. SessionAdapter.start()
+    -- seeds the library's id suppression (meshcore-ts 0.12.0) from this table,
+    -- and recordLibMessage still checks it. Kept forever — ~40 bytes each, and
+    -- the library's suppression set is in-memory, so without this the message
+    -- could return on the next launch. Rows written before 0.12 hold the old
+    -- chmsg- id; see storage/channelIdMigration.ts.
     CREATE TABLE IF NOT EXISTS deleted_messages (
       mid TEXT PRIMARY KEY,
       ts  INTEGER NOT NULL
@@ -200,6 +201,9 @@ function initSchema(conn: DatabaseSync): void {
   ]) {
     addColumnIfMissing(conn, ddl);
   }
+
+  // meshcore-ts 0.12.0 re-ids every inbound channel message (run once).
+  migrateChannelMessageIds(conn);
 }
 
 /** Run one guarded `ALTER TABLE … ADD COLUMN`. Only "duplicate column name"

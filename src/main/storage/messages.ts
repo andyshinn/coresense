@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { conversationKind } from '../../shared/conversationKey';
 import { DAY_MS, HOUR_MS } from '../../shared/time';
 import type { ActivityBand, ChannelActivity, ChannelStats, Message, MessageMeta, MessageState } from '../../shared/types';
+import { legacyChannelMessageId } from './channelIdMigration';
 import { all, clampLimit, get, openDb, withTransaction } from './db';
 
 /** The columns every Message read selects; keep in step with Row. */
@@ -385,9 +386,29 @@ export const messagesStore = {
     });
   },
 
-  /** True when the user deleted this id. Guards the inbound write path. */
+  /** True when the user deleted this id. */
   isDeleted(id: string): boolean {
     const db = openDb();
     return get<{ present: number }>(db.prepare(`SELECT 1 AS present FROM deleted_messages WHERE mid = ?`), id) != null;
+  },
+
+  /** True when the user deleted this message, under its id or, for a channel
+   *  message, under the id meshcore-ts gave it before 0.12.0. A tombstone
+   *  written before 0.12 holds only that old id (no sender, so it can't be
+   *  rewritten ahead of time); a match is re-recorded under the current id so
+   *  the next launch seeds the library's suppression with it. Guards the
+   *  inbound write path. */
+  isDeletedMessage(message: Pick<Message, 'id' | 'key' | 'body'>): boolean {
+    if (this.isDeleted(message.id)) return true;
+    const legacy = legacyChannelMessageId(message);
+    if (legacy === null || !this.isDeleted(legacy)) return false;
+    openDb().prepare(`INSERT OR IGNORE INTO deleted_messages (mid, ts) VALUES (?, ?)`).run(message.id, Date.now());
+    return true;
+  },
+
+  /** Every tombstoned id, oldest first: the seed for the library's id
+   *  suppression at session start. */
+  deletedIds(): string[] {
+    return all<{ mid: string }>(openDb().prepare(`SELECT mid FROM deleted_messages ORDER BY ts, mid`)).map((r) => r.mid);
   },
 };

@@ -201,7 +201,13 @@ function wireMessages(session: MeshCoreSession): void {
   const ev = session.events;
   const holder = stateHolder();
   ev.on('messageUpserted', (m) => {
-    holder.recordLibMessage(m);
+    // Deleted by the user (only a pre-0.12 channel tombstone gets this far;
+    // other deleted ids are suppressed inside the library). Drop it from the
+    // library's store too and suppress the id, so it stays gone.
+    if (!holder.recordLibMessage(m)) {
+      session.state.removeMessage(m.id);
+      return;
+    }
     // An inbound DM is a reception from its sender. `noteHeard` filters the
     // cases that aren't: a channel post carries `name:<n>` rather than a pubkey,
     // and coresense's own outbound messages never come through here at all (the
