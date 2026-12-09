@@ -407,6 +407,20 @@ export const messagesStore = {
     ).map((r) => r.mid);
   },
 
+  /** A channel row the 0.12 id migration left under its `chmsg-` id (its
+   *  stored body no longer hashed to that id) takes the 0.12 id when the same
+   *  message is delivered again, rather than gaining a twin. The old id hashed
+   *  the body without the sender, so the sender must match too. Returns the
+   *  old id when it renamed a row. */
+  adoptLegacyChannelRow(message: Pick<Message, 'id' | 'key' | 'body' | 'fromPublicKeyHex'>): string | null {
+    const legacy = legacyChannelMessageId(message);
+    if (legacy === null || this.findById(message.id)) return null;
+    const renamed = openDb()
+      .prepare(`UPDATE messages SET mid = ? WHERE mid = ? AND key = ? AND from_pk IS ?`)
+      .run(message.id, legacy, message.key, message.fromPublicKeyHex ?? null);
+    return Number(renamed.changes) > 0 ? legacy : null;
+  },
+
   /** True when the user deleted this id. */
   isDeleted(id: string): boolean {
     const db = openDb();

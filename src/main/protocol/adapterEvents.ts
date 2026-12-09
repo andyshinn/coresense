@@ -79,12 +79,22 @@ export function wireSessionEvents(session: MeshCoreSession): void {
   ev.on('channelPresence', (keys) => emit.channelPresence(keys));
   // Whether the last snapshot showed RESP_CONTACT frames still due.
   let contactsStreaming = false;
+  let lastPhase: string | undefined;
   ev.on('syncProgress', (p) => {
+    const handshakeEnded = lastPhase === 'syncing' && p.phase !== 'syncing';
+    lastPhase = p.phase;
     // `contacts.done < total` means RESP_CONTACT frames are still arriving, i.e.
     // the radio is mid-walk RIGHT NOW. `phase` is set by the handshake and
     // nothing else, so a walk the library starts on its own (a re-sync after an
     // advert) never shows there. See state/contactWalk.ts.
-    if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) {
+    if (handshakeEnded) {
+      // The handshake waits for its walk to end before leaving 'syncing'. A
+      // walk the library's 10 s watchdog ended (the radio went quiet
+      // mid-list) leaves the counters short, e.g. 4/5, and they must not
+      // re-arm the guard here.
+      contactsStreaming = false;
+      if (isContactWalkInFlight()) endContactWalk();
+    } else if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) {
       contactsStreaming = true;
       noteContactWalkStreaming();
     } else if (contactsStreaming) {
@@ -233,6 +243,9 @@ function wireMessages(session: MeshCoreSession): void {
     // library's store too and suppress the id, so it stays gone.
     // Read before the write: a row whose key changes is a placeholder-sender
     // DM the library just re-keyed to the real contact (meshcore-ts 0.11.0).
+    // A legacy-id channel row this re-delivery matches takes the new id first,
+    // so the write below merges into it.
+    const legacyId = messagesStore.adoptLegacyChannelRow(m);
     const previousKey = messagesStore.findById(m.id)?.key;
     if (!holder.recordLibMessage(m)) {
       session.state.removeMessage(m.id);
@@ -241,6 +254,8 @@ function wireMessages(session: MeshCoreSession): void {
     if (previousKey !== undefined && previousKey !== m.key) {
       emit.conversationRekeyed({ from: previousKey, to: m.key, ids: [m.id] });
     }
+    // The renderer merges snapshots by id; drop the old one it holds.
+    if (legacyId !== null) emit.messagesDeleted({ key: m.key, ids: [legacyId] });
     // An inbound DM is a reception from its sender. `noteHeard` filters the
     // cases that aren't: a channel post carries `name:<n>` rather than a pubkey,
     // and coresense's own outbound messages never come through here at all (the

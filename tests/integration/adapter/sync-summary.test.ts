@@ -56,4 +56,25 @@ describe('contact sync summary', () => {
       vi.useRealTimers();
     }
   });
+
+  // A handshake walk that goes quiet mid-list (5 declared, 4 sent, no END) is
+  // ended by the library's 10 s watchdog, which settles nothing: the
+  // handshake leaves 'syncing' with the counters still at 4/5. That edge must
+  // release the guard rather than re-arm it, or Refresh says "already
+  // syncing" for 120 s. The snapshots below are the ones handshakeInner and
+  // contactsSync emit for that run (meshcore-ts 0.12.0).
+  it('frees Refresh when a handshake walk the watchdog ended leaves the counters short', () => {
+    const { adapter } = makeTestSession();
+    const ev = adapter.session.events;
+    const channels = { done: 8, total: 8 };
+
+    ev.emit('syncProgress', { phase: 'syncing', channels: { done: 0, total: 8 }, contacts: { done: 0, total: 0 } });
+    ev.emit('syncProgress', { phase: 'syncing', channels, contacts: { done: 0, total: 5 } });
+    ev.emit('syncProgress', { phase: 'syncing', channels, contacts: { done: 4, total: 5 } });
+    expect(isContactWalkInFlight()).toBe(true);
+
+    ev.emit('syncProgress', { phase: 'done', channels, contacts: { done: 4, total: 5 } });
+    expect(isContactWalkInFlight()).toBe(false);
+  });
 });
+

@@ -8,6 +8,9 @@ import { CHANNEL_ID_MIGRATION, migrateChannelMessageIds } from '../../../src/mai
 import { closeDb, openDb } from '../../../src/main/storage/db';
 import { messagesStore } from '../../../src/main/storage/messages';
 import { searchMessages } from '../../../src/main/storage/search';
+import { captureBus } from '../../support/bus';
+import { channelMsgV3 } from '../../support/companionFrames';
+import { makeTestSession } from '../../support/session-harness';
 import type { Message } from '../../../src/shared/types';
 
 // meshcore-ts 0.12.0 re-ids inbound channel messages: chmsg- hashed the text
@@ -99,6 +102,35 @@ describe('channel-message id migration (meshcore-ts 0.12.0)', () => {
     seedLegacyDb([{ mid, ...NATE }]);
 
     expect(mids()).toEqual([mid]);
+  });
+
+  it('gives that row the new id when the message is delivered again', () => {
+    const raw = 'anyone \u{1F539}START\u{1F539}near the ridge';
+    const mid = oldId(NATE.key, TS, raw);
+    seedLegacyDb([{ mid, ...NATE }]);
+    expect(mids()).toEqual([mid]);
+    const { adapter, receive } = makeTestSession();
+    adapter.session.markChannelPresent({ key: 'ch:General', name: 'General', kind: 'public', idx: 0 });
+    const deleted = captureBus('messagesDeleted');
+
+    receive(channelMsgV3(0, TS, `nate: ${raw}`));
+
+    const id = newId('ch:General', TS, `nate: ${raw}`);
+    expect(mids()).toEqual([id]);
+    expect(messagesStore.findById(id)?.ts).toBe(RECEIVED_MS);
+    expect(deleted.values).toEqual([{ key: 'ch:General', ids: [mid] }]);
+  });
+
+  it('does not hand a legacy row to another sender’s identical post', () => {
+    const raw = 'anyone \u{1F539}START\u{1F539}near the ridge';
+    const mid = oldId(NATE.key, TS, raw);
+    seedLegacyDb([{ mid, ...NATE }]);
+    const { adapter, receive } = makeTestSession();
+    adapter.session.markChannelPresent({ key: 'ch:General', name: 'General', kind: 'public', idx: 0 });
+
+    receive(channelMsgV3(0, TS, `olga: ${raw}`));
+
+    expect(mids()).toEqual([mid, newId('ch:General', TS, `olga: ${raw}`)]);
   });
 
   it('hashes the body alone for a post with no sender prefix', () => {
