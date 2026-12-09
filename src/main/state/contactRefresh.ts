@@ -2,7 +2,7 @@ import { errorMessage } from '../../shared/errors';
 import { child } from '../log';
 import { protocolSession } from '../protocol';
 import { transportManager } from '../transport/manager';
-import { beginContactWalk, endContactWalk, endContactWalkIfSilent, isContactWalkInFlight } from './contactWalk';
+import { beginContactWalk, endContactWalk, isContactWalkInFlight } from './contactWalk';
 import { stateHolder } from './holder';
 
 const log = child('contacts');
@@ -37,18 +37,14 @@ export type ContactRefreshResult =
  *   - `getSyncProgress().phase === 'syncing'` only ever catches a HANDSHAKE.
  *     meshcore-ts sets that phase in handshakeInner and nowhere else, so a walk
  *     started by getContacts() leaves it on 'done' the whole time;
- *   - the lib's own `withSyncLock` QUEUES a second walk rather than rejecting
- *     it, and only until `getContacts()` resolves — which on a big radio is the
- *     10s END_OF_CONTACTS waiter timing out, mid-stream.
+ *   - the lib QUEUES a second walk rather than rejecting it (since meshcore-ts
+ *     0.12.0 it runs walks one at a time, so a queued one is a whole extra
+ *     walk of the radio's store, not a corrupting overlap as before).
  *
- *  Overlapping walks are not merely wasteful: they make the library delete real
- *  contacts (see contactWalk.ts). Hence the shared guard rather than "await the
- *  promise" — two conditions, because neither covers the other:
- *    `pending`               our own request hasn't settled, so the lib's sync
- *                            lock is still held and a second call would queue.
- *    isContactWalkInFlight() frames are still arriving after our request
- *                            settled, i.e. the request resolved mid-stream on
- *                            the lib's 10s waiter timeout. */
+ *  Two conditions, because neither covers the other:
+ *    `pending`               our own request hasn't settled.
+ *    isContactWalkInFlight() a walk we did not start (the handshake's) is
+ *                            streaming. */
 let pending = false;
 
 export async function refreshContacts(): Promise<ContactRefreshResult> {
@@ -62,12 +58,16 @@ export async function refreshContacts(): Promise<ContactRefreshResult> {
   beginContactWalk();
   try {
     const list = await protocolSession().getContacts();
-    // Resolution means either END_OF_CONTACTS (the guard was already released by
-    // the `contactsSynced` handler) or the lib's 10s waiter timing out. Only
-    // release here if no contact frame ever arrived, i.e. nothing is streaming.
-    endContactWalkIfSilent();
+    // Since meshcore-ts 0.12.0 getContacts() resolves only once its walk has
+    // ended: at END_OF_CONTACTS, after 10 s of silence, or partial on a link
+    // drop. An incomplete walk emits no `contactsSynced`, so release the guard
+    // here rather than leave it to the stale timer. (Through 0.11 it could
+    // resolve mid-stream on a fixed 10 s timeout.)
+    endContactWalk();
     return { status: 'ok', count: list.length };
   } catch (err) {
+    // 0.12.0: rejects `connection closed before GET_CONTACTS was sent` when
+    // the link drops while it waits behind another walk.
     endContactWalk();
     return { status: 'failed', message: errorMessage(err) };
   } finally {
