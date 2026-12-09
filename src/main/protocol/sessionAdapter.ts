@@ -95,6 +95,13 @@ export class SessionAdapter {
    *  had, so the emit is a no-op for those fields and a genuine correction for
    *  the ones the radio did report.
    *
+   *  Still needed since meshcore-ts 0.11.0, whose handshake reads the radio's
+   *  config with CMD_GET_AUTOADD_CONFIG right after APP_START: the APP_START
+   *  reply's emit lands first, and when that read times out nothing replaces
+   *  it. The read's own reply (or, on firmware before v1.12, its refusal,
+   *  mirrored as every kind flag off) is the radio's truth and does overwrite
+   *  the seeded kind flags, as it should.
+   *
    *  It does NOT hand a `mode` to the library's `shouldAutoAdd`, the gate on its
    *  post-advert GET_CONTACTS re-sync. As of meshcore-ts 0.8.1 that gate reads
    *  bit 0 of `manualAddContacts` and, only when that bit is set, the per-kind

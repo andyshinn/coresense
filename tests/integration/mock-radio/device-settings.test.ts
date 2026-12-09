@@ -1,4 +1,4 @@
-import { toHex } from '@andyshinn/meshcore-mock-radio';
+import { gpsSensorSettings, toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
@@ -14,8 +14,8 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
 
   beforeEach(() => {
-    // The state holder outlives a test; GPS state is not re-read on connect
-    // (see the #63 pin below), so start every test from the default.
+    // The state holder outlives a test, and a radio that doesn't list `gps`
+    // leaves it as it was, so start every test from the default.
     stateHolder().setGpsConfig({ ...DEFAULT_GPS_CONFIG });
   });
 
@@ -179,14 +179,16 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
 
   describe('GPS', () => {
     test('GPS can be switched on where the board has one', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '0' } });
+      // A GPS board as firmware's EnvironmentSensorManager models it: `gps`
+      // listed, `gps_interval` write-only.
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true, active: false }) });
       const app = await connectApp(radio.connectInProcess());
 
       const res = await app.settle(app.put('/api/device/gps', { enabled: true, intervalSec: 300 }));
       const vars = await app.settle(app.get('/api/device/custom-vars'));
 
       expect(res).toEqual({ status: 200, body: { ok: true } });
-      expect(radio.state.customVars.get('gps')).toBe('1');
+      expect(radio.state.sensors.get()).toContainEqual({ name: 'gps', value: '1' });
       expect(vars).toEqual({ status: 200, body: { gps: '1' } });
       expect(stateHolder().getGpsConfig().enabled).toBe(true);
     });

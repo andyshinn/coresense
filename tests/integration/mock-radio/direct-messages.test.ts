@@ -236,6 +236,30 @@ describe.each(PROFILES)('direct messages over a mock radio (%s)', (profile) => {
       expect(radio).toHavePushed('SEND_CONFIRMED');
     });
 
+    // A firmware ≥ v1.19 recipient drops a DM holding a control character with
+    // no ACK, so it would retry five times and fail silently. coresense refuses
+    // it up front (meshcore-ts 0.12.0 also would), on every profile.
+    test('a DM with a control character is refused with the reason and nothing goes on air', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const app = await connectApp(transport);
+      const onAirBefore = world.onAir.length;
+
+      const res = await app.send(keyOf(alice), 'red \u001b[31malert');
+      await app.advance(10_000);
+
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatch(/U\+001B/);
+      expect(app.dms(alice)).toEqual([]);
+      expect(world.onAir.length).toBe(onAirBefore);
+      expect(alice.messages).toEqual([]);
+    });
+
     test.for([1, 3])(
       'a DM over %i relay(s) is acknowledged and the path is learned',
       async (hops, { world, radio, transport }) => {
