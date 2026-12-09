@@ -265,6 +265,13 @@ export function cliPromptReducer<C extends ConsoleCommand>(
       if (s.rsearch) {
         const { text } = rsearchView(s);
         if (text === null) return { state: s };
+        // A recalled danger command still asks first, like a typed one.
+        const recalled = resolveCommand(text, s.commands);
+        if (recalled?.danger) {
+          return {
+            state: { ...s, rsearch: null, value: text, caret: text.length, confirmPending: { text, cmd: recalled } },
+          };
+        }
         return { state: clearLine({ ...s, rsearch: null }), effect: { kind: 'submit', text } };
       }
       if (isPaletteOpen(s) && s.navigated) {

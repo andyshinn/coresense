@@ -145,6 +145,31 @@ describe('Enter', () => {
     expect(run(state, { kind: 'confirm/cancel' }).state.confirmPending).toBeNull();
   });
 
+  it('gps once asks first, since an older node runs gps on for it', () => {
+    const s = { ...initialPromptState(), value: 'gps once -s', caret: 11, dismissed: true };
+    const { state, effect } = run(s, { kind: 'key/enter' });
+    expect(effect).toBeUndefined();
+    expect(state.confirmPending?.cmd.name).toBe('gps once');
+  });
+
+  it('a danger command recalled by reverse search asks first too', () => {
+    const { state, effect } = run(
+      withHistory(['ver', 'gps once -s']),
+      { kind: 'key/ctrlR' },
+      { kind: 'rsearch/setQuery', query: 'gps' },
+      { kind: 'key/enter' },
+    );
+    expect(effect).toBeUndefined();
+    expect(state.rsearch).toBeNull();
+    expect(state.confirmPending).toMatchObject({ text: 'gps once -s', cmd: { name: 'gps once' } });
+  });
+
+  it('a danger command recalled with ↑ asks first too', () => {
+    const { state, effect } = run(withHistory(['poweroff']), { kind: 'key/arrowUp' }, { kind: 'key/enter' });
+    expect(effect).toBeUndefined();
+    expect(state.confirmPending?.cmd.name).toBe('poweroff');
+  });
+
   it('a plain command submits and clears the line', () => {
     const s = { ...initialPromptState(), value: 'ver', caret: 3, dismissed: true };
     const { state, effect } = run(s, { kind: 'key/enter' });

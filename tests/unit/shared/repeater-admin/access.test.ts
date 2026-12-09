@@ -113,10 +113,14 @@ describe('describeAccess', () => {
 });
 
 describe('BLANK_LOGIN', () => {
-  it('only promises a guest login where a blank password can give one', () => {
-    expect(BLANK_LOGIN.repeater.button).toBe('Log In as Guest');
-    expect(BLANK_LOGIN.room.button).not.toMatch(/guest/i);
-    expect(BLANK_LOGIN.sensor.button).not.toMatch(/guest/i);
+  it('never promises a guest login: a saved ACL entry wins on every kind', () => {
+    for (const kind of ['repeater', 'room', 'sensor'] as const) {
+      expect(BLANK_LOGIN[kind].button).not.toMatch(/guest/i);
+    }
+    expect(BLANK_LOGIN.repeater.explain).toContain('saved');
+    expect(BLANK_LOGIN.room.explain).toContain('saved');
+    expect(BLANK_LOGIN.sensor.explain).toContain('ACL');
+    expect(BLANK_LOGIN.repeater.explain).toContain('guest');
     expect(BLANK_LOGIN.sensor.explain).toContain('times out');
     expect(BLANK_LOGIN.room.explain).toContain('times out');
   });

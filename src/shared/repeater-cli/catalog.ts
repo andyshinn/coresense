@@ -901,6 +901,9 @@ const GPS: CliCommand[] = [
     spec: '[-s]',
     args: [{ name: 'flag', enum: ['-s'], enumDesc: { '-s': 'also sync the clock' } }],
     fw: '1.19',
+    // Confirmed before sending: a node's version can't be read, and on an
+    // older one this persistently turns GPS on.
+    danger: true,
     note: 'Switches the GPS on until it has a fix, then off; replies "OK - <state>". Before 1.19 the node runs `gps on` instead (it matches the first six characters): GPS turns on and stays on, `-s` is ignored, and the reply is a bare `ok`. Replies "Error, gps hw switch off" when a hardware switch is off.',
     // 1.19's `gps once` replies "OK - …" (CommonGpsPrefs.cpp:167); 1.16–1.18
     // `gps on` replies lower-case "ok".

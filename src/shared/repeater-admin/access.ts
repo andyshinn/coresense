@@ -155,8 +155,8 @@ export function describeAccess(kind: AdminNodeKind, role: RepeaterAclRole): stri
  *    (SensorMesh.cpp:437-445). */
 export const BLANK_LOGIN: Record<AdminNodeKind, { button: string; placeholder: string; explain: string }> = {
   repeater: {
-    button: 'Log In as Guest',
-    placeholder: 'Password (blank = guest)',
+    button: 'Log In without Password',
+    placeholder: 'Password (blank = saved access, else guest)',
     explain:
       'A blank password logs in with the access this repeater saved for you, or as a guest (base telemetry, status, neighbours) unless the repeater has set a guest password.',
   },
