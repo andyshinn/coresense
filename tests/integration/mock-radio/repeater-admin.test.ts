@@ -3,6 +3,10 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe } from 'vitest';
 import { adminSessions } from '../../../src/main/bridge/adminSession';
 import { meshLockHolder, resetMeshLock } from '../../../src/main/telemetry/meshLock';
+import { isRefusalReply } from '../../../src/renderer/panels/repeater-admin/cli/lib/send';
+import { featureAccess } from '../../../src/shared/repeater-admin/access';
+import { decodeErrEvents, ERR_EVENTS_FIELD, formatDupCounter } from '../../../src/shared/repeater-admin/status';
+import { unknownCommandReply } from '../../../src/shared/repeater-cli/catalog';
 import { captureBus } from '../../support/bus';
 import {
   connectApp,
@@ -19,6 +23,7 @@ import {
 // models (login, ACL, status, neighbours, owner info, remote CLI).
 
 const LINK = { snr: 9.5, rssi: -72 };
+const DUP_FIELD = 'Direct dups';
 const ADMIN = 'hunter2';
 
 /** Run an awaited admin request to completion: fire it, advance fake time
@@ -70,6 +75,29 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
 
       expect(res.status).toBe(200);
       expect(res.body.session).toMatchObject({ role: 'guest' });
+    });
+
+    test('the read-only password logs in read-only on 1.19, and is just a wrong password before it', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN, guestPassword: 'visitor', roPassword: 'reader' });
+      world.link(radio, hill, LINK);
+      radio.knows(hill);
+      const app = await connectApp(transport);
+      const key = keyOf(hill);
+
+      const res = await admin(app, key, 'login', { password: 'reader' }, 60_000);
+
+      if (profile === 'fw-1.19') {
+        expect(res.status).toBe(200);
+        expect(res.body.session).toMatchObject({ role: 'readOnly' });
+        expect(featureAccess('repeater', 'readOnly', 'cli').allowed).toBe(false);
+      } else {
+        expect(res.status).toBe(503);
+        expect(adminSessions.getSession(key)).toBeNull();
+      }
     });
 
     test('a wrong password times out as an error, leaves no session and frees the radio', async ({
@@ -276,6 +304,42 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       expect(statuses.values).toHaveLength(1);
       expect(statuses.last()).toMatchObject({ contactKey: key });
       expect(statuses.last()?.fields).toContainEqual({ name: 'Battery', value: 4.02, unit: 'V' });
+    });
+
+    test('the status counters read the way this firmware sends them: 1.19 saturates dups, older wraps', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { hill, app, key } = await loggedIn({ world, radio, transport });
+      hill.seedStats({ directDups: 70_000, errFlags: 0x102 });
+      const statuses = captureBus('repeaterStatus');
+
+      const res = await admin(app, key, 'status', undefined, 10_000);
+
+      expect(res.status).toBe(200);
+      const fields = statuses.last()?.fields ?? [];
+      const value = (name: string) => fields.find((f) => f.name === name)?.value;
+      const dups = value(DUP_FIELD) as number;
+      expect(dups).toBe(profile === 'fw-1.19' ? 65535 : 70_000 & 0xffff);
+      expect(formatDupCounter(dups).saturated).toBe(profile === 'fw-1.19');
+      expect(decodeErrEvents(value(ERR_EVENTS_FIELD) as number).flags.map((f) => f.key)).toEqual(['CAD_TIMEOUT', 'DIAG1']);
+    });
+
+    test('ro.password is a 1.19 command; older firmware answers it as unknown', async ({ world, radio, transport }) => {
+      const { app, key } = await loggedIn({ world, radio, transport });
+
+      const res = await admin(app, key, 'cli', { command: 'set ro.password reader' });
+
+      expect(res.status).toBe(200);
+      const reply = String(res.body.reply);
+      if (profile === 'fw-1.19') {
+        expect(reply).toBe('OK');
+        expect(isRefusalReply(reply)).toBe(false);
+      } else {
+        expect(unknownCommandReply(reply)).toBe(true);
+        expect(isRefusalReply(reply)).toBe(true);
+      }
     });
 
     test('a telemetry request is saved with the repeater’s readings', async ({ world, radio, transport }) => {
