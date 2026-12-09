@@ -214,7 +214,7 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     });
 
     test('the radio reports whether it has a GPS module', async ({ world, transport }) => {
-      const withGps = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '0' } });
+      const withGps = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
 
       await connectApp(transport);
       const without = stateHolder().getDeviceCapabilities().gps;
@@ -239,7 +239,7 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     // meshcore-ts 0.12.0 the handshake sends CMD_GET_CUSTOM_VARS, and its
     // `gpsConfig` lands in the holder through adapterEvents.
     test('connecting to a radio whose GPS is already on shows it on', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '1' } });
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true, active: true }) });
 
       await connectApp(radio.connectInProcess());
 
@@ -247,18 +247,19 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     });
 
     test('a GPS toggle made on the radio shows up while a GPS control is shown', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '0' } });
+      const gps = gpsSensorSettings({ detected: true, active: false });
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gps });
       const app = await connectApp(radio.connectInProcess());
       showGpsControl(true);
 
-      radio.state.customVars.set('gps', '1'); // the radio's own GPS button
+      gps.active = true; // the radio's own GPS button
       await app.advance(RADIO_SETTINGS_POLL_MS);
 
       expect(stateHolder().getGpsConfig().enabled).toBe(true);
     });
 
     test('the radio is polled only while a GPS control is shown', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '0' } });
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
       const app = await connectApp(radio.connectInProcess());
       const afterConnect = customVarReads(radio);
 
@@ -285,17 +286,40 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
       expect(customVarReads(radio)).toBe(afterConnect);
     });
 
-    test('the GPS receiver reports firmware before 1.19 as unsupported', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '1' } });
+    test('the GPS receiver needs the 1.19 CLI and a location provider', async ({ world }) => {
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
       const app = await connectApp(radio.connectInProcess());
 
       const res = await app.settle(app.get('/api/device/gps/receiver'));
 
-      expect(res.status).toBe(501);
-      expect(res.body).toMatchObject({ code: 'gps_cli_unsupported' });
-      // 1.18 answers one `gps` with "Unknown command"; 1.17 has no CLI command at all.
-      expect(commands(radio, 'RUN_CLI_COMMAND')).toBe(profile === 'fw-1.18' ? 1 : 0);
+      // 1.19 knows `gps` but the mock's build has no location provider; 1.18
+      // answers "Unknown command"; 1.17 has no CLI command, so nothing is sent.
+      const expected = {
+        'fw-1.19': { status: 501, code: 'gps_no_provider', frames: 1 },
+        'fw-1.18': { status: 501, code: 'gps_cli_unsupported', frames: 1 },
+        'fw-1.17': { status: 501, code: 'gps_cli_unsupported', frames: 0 },
+      }[profile];
+      expect({
+        status: res.status,
+        code: (res.body as { code?: string }).code,
+        frames: commands(radio, 'RUN_CLI_COMMAND'),
+      }).toEqual(expected);
     });
+
+    test.skipIf(profile !== 'fw-1.19')(
+      'a GPS period the 1.19 firmware refuses is reported in its words and not followed by a re-read',
+      async ({ world }) => {
+        const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
+        const app = await connectApp(radio.connectInProcess());
+        const reads = customVarReads(radio);
+
+        const res = await app.settle(app.put('/api/device/gps/period', { seconds: 600 }));
+
+        expect(res.status).toBe(501);
+        expect((res.body as { code?: string }).code).toBe('gps_no_provider');
+        expect(customVarReads(radio)).toBe(reads);
+      },
+    );
   });
 
   describe('channel slots', () => {
