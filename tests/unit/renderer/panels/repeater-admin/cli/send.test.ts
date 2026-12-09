@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../../../../../src/renderer/lib/api';
-import { settlePatchForError, settlePatchForReply } from '../../../../../../src/renderer/panels/repeater-admin/cli/lib/send';
+import {
+  isRefusalReply,
+  settlePatchForError,
+  settlePatchForReply,
+} from '../../../../../../src/renderer/panels/repeater-admin/cli/lib/send';
 
 describe('settlePatchForReply', () => {
   it('marks an ordinary reply ok and keeps the text', () => {
@@ -71,6 +75,30 @@ describe('settlePatchForError', () => {
       state: 'error',
       error: { kind: 'transport', message: 'boom' },
       endedAt: 5,
+    });
+  });
+});
+
+describe('isRefusalReply', () => {
+  it.each([
+    ['Err - unknown command', true],
+    ['ERROR: unsupported', true],
+    ['(ERR: bad value)', true],
+    ['  err -3', true],
+    ['Unknown command', true],
+    ['??: ro.password', true],
+    ['unknown config: cad on', true],
+    ['> off', false],
+    ['OK', false],
+    ['OK - name changed', false],
+  ])('%j → %s', (reply, want) => {
+    expect(isRefusalReply(reply)).toBe(want);
+  });
+
+  it('settles an older node’s unknown-command reply as refused, so the row can say which firmware it needs', () => {
+    expect(settlePatchForReply({ ok: true, reply: 'unknown config: ro.password x' }, 5)).toMatchObject({
+      state: 'error',
+      error: { kind: 'refused', message: 'unknown config: ro.password x' },
     });
   });
 });

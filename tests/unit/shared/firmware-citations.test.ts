@@ -47,6 +47,8 @@ const ANCHORS: ReadonlyArray<readonly [string, number, string]> = [
   ['MyMeshRepeater.cpp', 1378, '"setperm "'],
   ['MyMeshRepeater.cpp', 1400, 'sender_timestamp == 0 && strcmp(command, "get acl")'],
   ['MyMeshRepeater.cpp', 1411, '"discover.neighbors"'],
+  ['CommonCLI.cpp', 837, '"extra.sf"'],
+  ['MyMeshRoomServer.cpp', 988, '"room.post"'],
   ['MyMesh.cpp', 171, 'void MyMesh::writeContactRespFrame'],
   ['MyMesh.cpp', 364, 'PUSH_CODE_ADVERT'],
 ];

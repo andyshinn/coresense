@@ -8,15 +8,23 @@
 // message text is never parsed here.
 
 import { errorMessage } from '../../../../../shared/errors';
+import { unknownCommandReply } from '../../../../../shared/repeater-cli/catalog';
 import { ApiError } from '../../../../lib/api';
 import type { CliEntry } from './queue';
 
 export type CliReplyResult = { ok: true; reply: string } | { ok: true; sent: true };
 
+/** A firmware refusal. Its wording varies by handler — `Err - …`, `Error, …`,
+ *  `Error: …`, `ERROR: …`, `ERR …`, `(ERR: …)` — and a command the node doesn't
+ *  know (unknownCommandReply) is a refusal too. */
+export function isRefusalReply(reply: string): boolean {
+  return /^\(?err/i.test(reply.trimStart()) || unknownCommandReply(reply);
+}
+
 export function settlePatchForReply(result: CliReplyResult, endedAt: number): Partial<CliEntry> {
   if ('reply' in result) {
     const reply = result.reply;
-    if (reply.trimStart().startsWith('Err')) {
+    if (isRefusalReply(reply)) {
       return { state: 'error', reply, error: { kind: 'refused', message: reply }, endedAt };
     }
     return { state: 'ok', reply, error: null, endedAt };
