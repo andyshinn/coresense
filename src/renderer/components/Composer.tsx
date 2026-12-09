@@ -1,6 +1,6 @@
 import { Loader2, Send } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import { messageTextBudget, utf8ByteLength } from '../../shared/messageBudget';
+import { messageTextBudget, refusedTextReason, utf8ByteLength } from '../../shared/messageBudget';
 import type { RadioSettings } from '../../shared/types';
 import { flushDrafts } from '../app/useDraftsPersistence';
 import { ComposerMacroPopover, type ComposerMacroPopoverHandle } from '../features/macros/ComposerMacroPopover';
@@ -140,9 +140,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // or a draft saved under a longer budget can still put the text over. Such
   // text can't go out in one packet, so it can't be sent until it's shortened.
   const overBudget = count > budget;
+  // A DM with a control character (a pasted ANSI escape, say) is dropped
+  // unanswered by a firmware ≥ v1.19 recipient, and refused before sending.
+  const refusedReason = refusedTextReason(draftKey ?? '', trimmed);
+  const blocked = overBudget || refusedReason !== null;
 
   const submit = async () => {
-    if (!trimmed || overBudget || sending || disabled) return;
+    if (!trimmed || blocked || sending || disabled) return;
     setSending(true);
     try {
       await onSend(trimmed);
@@ -266,7 +270,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           data-testid="message-send-button"
           type="button"
           onClick={submit}
-          disabled={!trimmed || overBudget || sending || disabled}
+          disabled={!trimmed || blocked || sending || disabled}
           aria-label="Send"
           title={returnToSend ? 'Send (Return)' : 'Send (⌘Return)'}
           className={cn(
@@ -285,6 +289,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </span>{' '}
           bytes
           {overBudget && <span className="text-cs-danger"> · too long for one packet</span>}
+          {refusedReason && <span className="text-cs-danger"> · {refusedReason}</span>}
           {airtime > 0 && count > 0 && ` · ~${airtime.toFixed(0)} ms airtime`}
         </span>
         <span>{returnToSend ? '↩ send · ⇧↩ newline' : '⌘↩ send · ↩ newline'}</span>

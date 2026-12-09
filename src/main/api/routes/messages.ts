@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import type { SendMessageResponse } from '../../../shared/api/contract';
+import type { ApiErrorBody, SendMessageResponse } from '../../../shared/api/contract';
 import { searchOptionsSchema, sendMessageBodySchema } from '../../../shared/api/schemas';
 import { conversationKind, isChannelKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
@@ -29,8 +29,13 @@ export function registerMessageRoutes(api: Hono): void {
     const body = await readJson(c, sendMessageBodySchema);
     const result = await sendMessage(key, body.body);
     // 413 Content Too Large: the text can't fit in one packet (see
-    // shared/messageBudget.ts). Nothing was recorded or sent.
-    if ('refused' in result) return c.json({ error: result.error }, 413);
+    // shared/messageBudget.ts). 422: a DM with a control character a v1.19
+    // recipient drops. Nothing was recorded or sent either way.
+    if ('refused' in result) {
+      return result.refused === 'too_long'
+        ? c.json({ error: result.error }, 413)
+        : c.json({ error: result.error, code: 'text_refused' } satisfies ApiErrorBody, 422);
+    }
     if (isChannelKey(key)) {
       return result.ok ? c.json({ ok: true, id: result.id }) : c.json({ error: result.error }, 503);
     }

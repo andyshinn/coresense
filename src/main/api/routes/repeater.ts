@@ -1,3 +1,4 @@
+import { Protocol } from '@andyshinn/meshcore-ts';
 import type { Context, Hono } from 'hono';
 import type {
   ApiErrorBody,
@@ -176,6 +177,11 @@ export function registerRepeaterRoutes(api: Hono): void {
     const body = await readJson(c, repeaterCliBodySchema);
     // Defaults to a reply-expecting send; only an explicit false opts out.
     const expectReply = body.expectReply !== false;
+    // A v1.19 node drops a CLI text holding a control character without a
+    // reply, and meshcore-ts 0.12.0 refuses it before writing; say so up front
+    // rather than as a transport failure, and without taking the mesh lock.
+    const refused = Protocol.refusedTextError(body.command, 'CLI command');
+    if (refused) return c.json({ error: refused, code: 'text_refused' } satisfies ApiErrorBody, 422);
     return underMeshLock(c, 'cli', key, async () => {
       try {
         // Forward the HTTP request's own AbortSignal: if the client aborts (repeater
@@ -200,7 +206,10 @@ export function registerRepeaterRoutes(api: Hono): void {
         // library only reports these as message text: a lapsed reply rejects with
         // `CLI command timed out after <ms>ms` (§7.1), and a newer command to the
         // same repeater rejects the older one with `superseded by newer CLI
-        // command` (§5.4). Anything else is a transport-tier failure.
+        // command` (§5.4). Anything else is a transport-tier failure, including
+        // the radio refusing the send itself (since meshcore-ts 0.12.0 a
+        // ProtocolError at once, e.g. NOT_FOUND / TABLE_FULL, whose message
+        // names the reason).
         if (message.includes('timed out after')) {
           return c.json({ error: message, code: 'cli_timeout' } satisfies ApiErrorBody, 504);
         }

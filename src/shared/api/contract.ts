@@ -48,6 +48,9 @@ export type ApiErrorCode =
   | 'cli_timeout'
   /** A newer CLI command to the same repeater replaced this one (503). */
   | 'cli_superseded'
+  /** DM or CLI text holds a control character a firmware ≥ v1.19 node drops
+   *  unanswered; nothing was sent (422). */
+  | 'text_refused'
   /** The link to the radio failed mid-request (503). */
   | 'transport'
   /** Another awaited mesh request holds the radio (409); see `owner`. */

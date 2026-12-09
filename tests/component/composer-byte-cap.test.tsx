@@ -46,6 +46,21 @@ describe('Composer byte cap', () => {
     expect(screen.getByText('2/158')).toBeTruthy();
   });
 
+  // A firmware ≥ v1.19 recipient drops a DM holding a control character, and
+  // meshcore-ts 0.12.0 refuses to send one; the composer says why up front.
+  test('a DM with a control character cannot be sent and says why', () => {
+    render(<Composer {...baseProps} draftKey="c:abcd" />);
+    type('colour \u001b[31mred');
+    expect(sendButton().disabled).toBe(true);
+    expect(screen.getByText(/control character U\+001B/)).toBeTruthy();
+  });
+
+  test('a channel post with a control character is not blocked', () => {
+    render(<Composer {...baseProps} draftKey="ch:one" />);
+    type('bell \u0007 ok');
+    expect(sendButton().disabled).toBe(false);
+  });
+
   test('the channel budget follows our node name', () => {
     render(<Composer {...baseProps} draftKey="ch:one" />);
     type('hi');
