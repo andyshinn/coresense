@@ -91,6 +91,7 @@ describe('runLocalCli', () => {
       [new Error('transport disconnected'), 'transport'],
       [unknown('get buzzer'), 'unsupported'],
       [refused('set tz.offset 5.5', 'Error, must be from -12 to +14'), 'refused'],
+      [refused('set adc.multiplier 2', 'Error: unsupported'), 'unsupported'],
     ];
     for (const [err, kind] of cases) {
       const s = session119({

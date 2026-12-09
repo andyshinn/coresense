@@ -67,7 +67,9 @@ export function classifyCliError(err: unknown): CompanionCliFailure {
     return new CompanionCliFailure('timeout', 'The radio did not answer the CLI command in time');
   }
   if (err instanceof Errors.CompanionCliError) {
-    return new CompanionCliFailure(err.unknownCommand ? 'unsupported' : 'refused', err.reply || message);
+    // "Error: unsupported": a 1.19 board without the hardware (e.g. no adjustable ADC).
+    const missing = err.unknownCommand || /^error:? unsupported$/i.test(err.reply.trim());
+    return new CompanionCliFailure(missing ? 'unsupported' : 'refused', err.reply || message);
   }
   if (err instanceof Errors.ProtocolError) {
     // Firmware before 1.18 answers CMD_RUN_CLI_COMMAND with ERR_CODE_UNSUPPORTED_CMD.

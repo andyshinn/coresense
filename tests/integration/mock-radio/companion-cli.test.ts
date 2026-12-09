@@ -117,3 +117,67 @@ describe('the radio CLI on a mock radio (fw-1.17)', () => {
     expect(write.status).toBe(501);
   });
 });
+
+// The fw-1.19 mock models a build with no buzzer, no adjustable ADC and no
+// GPS provider, a float tz.offset and ble.name.
+describe('the radio CLI on a mock radio (fw-1.19)', () => {
+  const test = mockRadioTest('fw-1.19');
+
+  test('reads the settings and says which ones this board lacks', async ({ transport }) => {
+    const app = await connectApp(transport);
+
+    const res = await app.settle(app.get('/api/device/companion-settings'), 2_000);
+
+    expect(res.status).toBe(200);
+    const s = res.body as CompanionSettings;
+    expect(s.tzOffset).toEqual({ state: 'ok', value: 0 });
+    expect(s.tzWholeHoursOnly).toBe(false);
+    expect(s.bleName).toEqual({ state: 'ok', value: 'MeshCore-Base' });
+    expect(s.adcMultiplier).toEqual({ state: 'unsupported', reason: "This board's battery reading can't be calibrated" });
+    expect(s.buzzer).toEqual({ state: 'unsupported', reason: 'This radio has no buzzer' });
+  });
+
+  test('keeps a fractional offset', async ({ transport }) => {
+    const app = await connectApp(transport);
+
+    const res = await app.settle(app.put('/api/device/companion-settings', { tzOffset: 5.75 }), 2_000);
+
+    expect(res.status).toBe(200);
+    expect((res.body as unknown as CompanionSettingsWriteResponse).settings.tzOffset).toEqual({ state: 'ok', value: 5.75 });
+    const cli = await app.settle(app.post('/api/device/cli', { command: 'get tz.offset' }), 1_000);
+    expect(cli.body).toEqual({ reply: '> 5.75' });
+  });
+
+  test('sets and resets the BLE name, which needs a reboot', async ({ transport }) => {
+    const app = await connectApp(transport);
+
+    const set = await app.settle(app.put('/api/device/companion-settings', { bleName: 'Field Unit' }), 2_000);
+    expect(set.status).toBe(200);
+    const body = set.body as unknown as CompanionSettingsWriteResponse;
+    expect(body.rebootRequired).toBe(true);
+    expect(body.settings.bleName).toEqual({ state: 'ok', value: 'Field Unit' });
+
+    const reset = await app.settle(app.put('/api/device/companion-settings', { bleName: null }), 2_000);
+    expect((reset.body as unknown as CompanionSettingsWriteResponse).settings.bleName).toEqual({
+      state: 'ok',
+      value: 'MeshCore-Base',
+    });
+  });
+
+  test('a setting the board lacks is refused as unsupported', async ({ transport }) => {
+    const app = await connectApp(transport);
+
+    const adc = await app.settle(app.put('/api/device/companion-settings', { adcMultiplier: 2 }), 2_000);
+    expect(adc.status).toBe(501);
+    expect(adc.body).toMatchObject({ code: 'cli_unsupported', error: 'Error: unsupported' });
+
+    const buzzer = await app.settle(app.put('/api/device/companion-settings', { buzzer: true }), 2_000);
+    expect(buzzer.status).toBe(501);
+  });
+
+  test('a GPS command on a build without GPS answers its error verbatim', async ({ transport }) => {
+    const app = await connectApp(transport);
+    const res = await app.settle(app.post('/api/device/cli', { command: 'gps' }), 1_000);
+    expect(res.body).toEqual({ reply: 'Error, gps provider not found' });
+  });
+});
