@@ -11,6 +11,7 @@ import { Button } from '../../../components/ui/button';
 import { Switch } from '../../../components/ui/switch';
 import { UnsavedPill } from '../../../components/ui/UnsavedPill';
 import { QUICK_ACTIONS_BY_ID } from '../../../features/quick-actions/catalog';
+import { useRadioSettingsWatch } from '../../../hooks/useRadioSettingsWatch';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
 import { notify } from '../../../lib/notify';
@@ -18,6 +19,7 @@ import { useStore } from '../../../lib/store';
 import { cn } from '../../../lib/utils';
 import { useSectionDraft } from '../../settings/useSectionDraft';
 import { NodeCard } from '../NodeCard';
+import { GpsReceiverBlock } from './GpsReceiver';
 
 /** My Node edits position to 5 decimal places (about a metre). */
 const DECIMALS = 5;
@@ -41,16 +43,19 @@ function HeaderSwitch({
   label,
   checked,
   disabled,
+  title,
   onChange,
 }: {
   label: string;
   checked: boolean;
   disabled: boolean;
+  /** Tooltip, e.g. why the switch is disabled. */
+  title?: string;
   onChange: () => void;
 }) {
   const id = useId();
   return (
-    <span className="flex items-center gap-1.5">
+    <span className="flex items-center gap-1.5" title={title}>
       <Switch
         id={id}
         size="sm"
@@ -181,6 +186,8 @@ export function LocationCard({ className }: { className?: string }) {
   const owner = useStore((s) => s.owner);
   const connected = useStore((s) => s.transportState === 'connected');
   const gpsOn = useStore((s) => QUICK_ACTIONS_BY_ID.gps.getState?.(s) ?? false);
+  // Only `false` (the radio listed no `gps` setting) locks the GPS controls.
+  const gpsUnavailable = useStore((s) => QUICK_ACTIONS_BY_ID.gps.unavailableReason?.(s) ?? null);
   const shared = useStore((s) => QUICK_ACTIONS_BY_ID.shareLoc.getState?.(s) ?? false);
   const lat = useStore((s) => s.deviceIdentity.lat);
   const lon = useStore((s) => s.deviceIdentity.lon);
@@ -240,6 +247,8 @@ export function LocationCard({ className }: { className?: string }) {
   const save = () => push().catch((err) => notify.failure('Save', err));
 
   const switchesDisabled = !connected || !client || busy;
+  // The GPS switch is on screen: follow a toggle made on the radio itself.
+  useRadioSettingsWatch(connected);
   const editable = connected && !!client && !gpsOn && !saving;
   const tilesOk = !manifest.missing && !!manifest.basemap;
   const name = radioName || owner?.name || 'My node';
@@ -251,7 +260,13 @@ export function LocationCard({ className }: { className?: string }) {
       className={className}
       extras={
         <>
-          <HeaderSwitch label="GPS" checked={gpsOn} disabled={switchesDisabled} onChange={() => void run('gps')()} />
+          <HeaderSwitch
+            label="GPS"
+            checked={gpsOn}
+            disabled={switchesDisabled || gpsUnavailable !== null}
+            title={gpsUnavailable ?? undefined}
+            onChange={() => void run('gps')()}
+          />
           <HeaderSwitch
             label="Share in advert"
             checked={shared}
@@ -346,10 +361,13 @@ export function LocationCard({ className }: { className?: string }) {
       </div>
 
       <p className="text-[11px] text-cs-text-muted">
+        {gpsUnavailable && `${gpsUnavailable} `}
         {gpsOn
           ? 'GPS is on, so the radio sets its own position. Turn GPS off to place it by hand.'
           : `Drag the pin or type coordinates. ${shared ? 'Adverts share this position.' : "Adverts don't share it."}`}
       </p>
+
+      {connected && client && !gpsUnavailable && <GpsReceiverBlock client={client} />}
 
       <LeaveGuardDialog
         title="Unsaved position"

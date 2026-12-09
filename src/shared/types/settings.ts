@@ -358,6 +358,14 @@ export interface DeviceCapabilities {
   identityKeyIO: boolean;
   /** Firmware ver_code ≥ 9 — repeat mode and client_repeat byte. */
   repeatMode: boolean;
+  /** The radio lists the `gps` custom var: built with GPS support AND a module
+   *  was detected at boot. Asked of the radio (CMD_GET_CUSTOM_VARS, once per
+   *  connect and on every settings re-read), not derived from the version.
+   *  `undefined` until the radio answers, on firmware without the command, and
+   *  after a disconnect: treat it as "allow". Only `false` disables the GPS
+   *  controls. Detection is at boot, so a module attached later reads `false`
+   *  until the radio reboots. */
+  gps?: boolean;
 }
 
 export const DEFAULT_DEVICE_CAPABILITIES: DeviceCapabilities = {

@@ -1,5 +1,6 @@
 import { Settings2 } from 'lucide-react';
 import type { Owner } from '../../../shared/types';
+import { useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
 import { useApiClient } from '../../lib/apiClientContext';
 import { useStore } from '../../lib/store';
 import { QUICK_ACTIONS_BY_ID, type QuickActionDef } from './catalog';
@@ -11,11 +12,14 @@ interface Props {
   owner: Owner | null;
   /** Override the persisted ids (used by the settings-tab live preview). */
   idsOverride?: QuickActionId[];
+  /** Whether the block is on screen (false in an icon-collapsed sidebar). A
+   *  shown GPS toggle keeps the radio's settings polled. Default true. */
+  shown?: boolean;
 }
 
 /** The owner-card quick-action block: a primary button + up to three secondary
  *  icon buttons, rendered from the user's configured ids. */
-export function QuickActions({ owner, idsOverride }: Props) {
+export function QuickActions({ owner, idsOverride, shown = true }: Props) {
   const client = useApiClient();
   const persisted = useStore((s) => s.appSettings.quickActions);
   const connected = useStore((s) => s.transportState === 'connected');
@@ -26,6 +30,8 @@ export function QuickActions({ owner, idsOverride }: Props) {
   const ctx = { client, owner };
   const hasOwner = !!owner;
   const enabledOf = (d: QuickActionDef) => (d.requiresConnection ? connected : hasOwner);
+  // A GPS toggle on screen follows a change made with the radio's own button.
+  useRadioSettingsWatch(shown && defs.some((d) => d.id === 'gps'));
 
   return (
     <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">

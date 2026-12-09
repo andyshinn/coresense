@@ -404,6 +404,41 @@ export class SessionAdapter {
   requestCustomVars(key?: string) {
     return this.session.requestCustomVars(key);
   }
+  /** Opt-in poll of CMD_GET_CUSTOM_VARS for settings changed on the radio
+   *  itself; returns an idempotent stop. Held by device/radioSettingsWatch. */
+  watchRadioSettings(opts?: Parameters<MeshCoreSession['watchRadioSettings']>[0]) {
+    return this.session.watchRadioSettings(opts);
+  }
+
+  // The GPS receiver over the radio's own CLI (companion 1.19+). Each rejects
+  // Errors.CompanionCliError on an error reply; device/gpsReceiver maps them.
+  getCompanionGpsStatus() {
+    return this.session.getCompanionGpsStatus();
+  }
+  getCompanionGpsFix() {
+    return this.session.getCompanionGpsFix();
+  }
+  getCompanionGpsFirstFixTimeout() {
+    return this.session.getCompanionGpsFirstFixTimeout();
+  }
+  setCompanionGpsFirstFixTimeout(seconds: number) {
+    return this.session.setCompanionGpsFirstFixTimeout(seconds);
+  }
+  setCompanionGpsPeriod(seconds: number) {
+    return this.session.setCompanionGpsPeriod(seconds);
+  }
+  getCompanionGpsFixStats() {
+    return this.session.getCompanionGpsFixStats();
+  }
+  getCompanionGpsDiag() {
+    return this.session.getCompanionGpsDiag();
+  }
+  companionGpsOnce(opts?: { syncClock?: boolean }) {
+    return this.session.companionGpsOnce(opts);
+  }
+  companionGpsSync() {
+    return this.session.companionGpsSync();
+  }
 
   // channels
   setChannel(idx: number, name: string, secretHex: string) {

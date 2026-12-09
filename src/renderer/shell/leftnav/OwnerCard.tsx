@@ -4,7 +4,7 @@ import type { Owner } from '../../../shared/types';
 import { CopyButton } from '../../components/CopyButton';
 import { PathHashBadge } from '../../components/PathHashBadge';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../../components/ui/hover-card';
-import { SidebarMenu, SidebarMenuItem } from '../../components/ui/sidebar';
+import { SidebarMenu, SidebarMenuItem, useOptionalSidebar } from '../../components/ui/sidebar';
 import { Identicon } from '../../features/quick-actions/Identicon';
 import { QuickActions } from '../../features/quick-actions/QuickActions';
 import { useStore } from '../../lib/store';
@@ -19,6 +19,10 @@ export function OwnerCard({ owner }: { owner: Owner | null }) {
   const transport = useStore((s) => s.transportState);
   const setActiveKey = useStore((s) => s.setActiveKey);
   const connected = transport === 'connected';
+  // The detail block (and its quick actions) is CSS-hidden in an icon-collapsed
+  // sidebar, so it is mounted but not on screen.
+  const sidebar = useOptionalSidebar();
+  const detailShown = !sidebar || (sidebar.isMobile ? sidebar.openMobile : sidebar.open);
 
   const battMv = deviceInfo.batteryMv;
   const battPct = lipoPercent(battMv);
@@ -104,7 +108,7 @@ export function OwnerCard({ owner }: { owner: Owner | null }) {
               </button>
 
               {/* Configurable quick actions */}
-              <QuickActions owner={owner} />
+              <QuickActions owner={owner} shown={detailShown} />
             </div>
           </div>
           <HoverCardContent align="start" side="right" sideOffset={8} className="w-72 p-3">

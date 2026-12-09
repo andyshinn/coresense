@@ -1,4 +1,5 @@
 import { afterEach, beforeEach } from 'vitest';
+import { resetRadioSettingsWatch } from '../../src/main/device/radioSettingsWatch';
 import { bus } from '../../src/main/events/bus';
 import { setAppInfo } from '../../src/main/runtime/appInfo';
 import { setAppLifecycle } from '../../src/main/runtime/appLifecycle';
@@ -26,6 +27,8 @@ afterEach(async () => {
     await runDeferredTeardowns();
   } finally {
     bus.removeAllListeners();
+    // Its capability listener just went with the bus's; drop it with them.
+    resetRadioSettingsWatch();
     transportManager.clearTransport();
     transportManager.setState('idle');
     // Drain fire-and-forget settings writes before removing the temp dir, so a

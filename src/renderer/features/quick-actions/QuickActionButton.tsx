@@ -16,6 +16,9 @@ interface Props {
 export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
   const [open, setOpen] = useState(false);
   const on = useStore((s) => (def.getState ? def.getState(s) : false));
+  const unavailable = useStore((s) => def.unavailableReason?.(s) ?? null);
+  const disabled = !enabled || unavailable !== null;
+  const title = unavailable ?? def.label;
   const Icon = def.icon;
   const isToggle = def.kind === 'toggle';
   const isDanger = def.kind === 'danger';
@@ -48,14 +51,7 @@ export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
 
   if (!def.confirm) {
     return (
-      <button
-        type="button"
-        onClick={fire}
-        disabled={!enabled}
-        title={def.label}
-        aria-label={def.label}
-        className={className}
-      >
+      <button type="button" onClick={fire} disabled={disabled} title={title} aria-label={def.label} className={className}>
         {inner}
       </button>
     );
@@ -64,7 +60,7 @@ export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" disabled={!enabled} title={def.label} aria-label={def.label} className={className}>
+        <button type="button" disabled={disabled} title={title} aria-label={def.label} className={className}>
           {inner}
         </button>
       </PopoverTrigger>

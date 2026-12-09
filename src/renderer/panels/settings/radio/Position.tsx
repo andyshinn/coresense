@@ -1,7 +1,8 @@
 import { MapPin } from 'lucide-react';
-import type { GpsConfig } from '../../../../shared/types';
+import { GPS_UNAVAILABLE_REASON, type GpsConfig } from '../../../../shared/types';
 import { NumberInput, Row, Toggle } from '../../../components/settings/Field';
 import { SettingsSection } from '../../../components/settings/SettingsSection';
+import { useRadioSettingsWatch } from '../../../hooks/useRadioSettingsWatch';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
 import { notify } from '../../../lib/notify';
@@ -14,6 +15,11 @@ export function PositionSection() {
   const client = useApiClient();
   const saved = useStore((s) => s.gpsConfig);
   const connected = useStore((s) => s.transportState === 'connected');
+  // Only `false` locks the controls: `undefined` (not asked yet, older
+  // firmware) still lets the user try.
+  const unavailable = useStore((s) => s.deviceCapabilities.gps === false);
+  // While this section is open, follow a toggle made with the radio's button.
+  useRadioSettingsWatch(connected);
   const { draft, setDraft, sectionProps } = useSettingsSection({
     id: 'radio-position',
     saved,
@@ -31,16 +37,18 @@ export function PositionSection() {
       icon={MapPin}
       title="Position"
       description="On-device GPS module configuration."
-      canSave={!!client && connected}
+      canSave={!!client && connected && !unavailable}
     >
       <Row
         label="GPS enabled"
-        description="Power on the GPS receiver. Only relevant if your board has one."
+        description={
+          unavailable ? GPS_UNAVAILABLE_REASON : 'Power on the GPS receiver. Only relevant if your board has one.'
+        }
         changed={draft.enabled !== saved.enabled}
         control={
           <Toggle
             checked={draft.enabled}
-            disabled={!connected}
+            disabled={!connected || unavailable}
             onChange={(enabled) => setDraft((s) => ({ ...s, enabled }))}
           />
         }
@@ -56,7 +64,7 @@ export function PositionSection() {
             max={86399}
             step={60}
             suffix="s"
-            disabled={!connected}
+            disabled={!connected || unavailable}
             onChange={(intervalSec) => setDraft((s) => ({ ...s, intervalSec }))}
           />
         }

@@ -11,11 +11,12 @@ import { PacketDecoderDialog } from './components/packet/PacketDecoderDialog';
 import { Toaster } from './components/ui/sonner';
 import { CommandPalette } from './features/command-palette';
 import { ShortcutsHelpDialog } from './features/help-overlay';
-import { useWebSocket } from './hooks/useWebSocket';
+import { useWebSocket, type WsSend } from './hooks/useWebSocket';
 import { type ApiClient, api, fetchCapabilities } from './lib/api';
 import { ApiClientProvider } from './lib/apiClientContext';
 import { loadApiKey, saveApiKey } from './lib/apiKey';
 import { notify } from './lib/notify';
+import { attachRadioSettingsWatchSender, detachRadioSettingsWatchSender } from './lib/radioSettingsWatch';
 import { dispatchShortcut } from './lib/shortcut-dispatch';
 import { useStore } from './lib/store';
 import { resyncTelemetryAfterReconnect } from './lib/telemetry';
@@ -204,16 +205,21 @@ export function App() {
   // in-flight push keeps the admin buttons disabled), so re-read it on every
   // re-open; the first open is covered by the initial hydrate.
   const wsOpenedRef = useRef(false);
-  const onWsOpen = useCallback(() => {
-    if (!wsOpenedRef.current) {
-      wsOpenedRef.current = true;
-      return;
-    }
-    if (!client) return;
-    resyncTelemetryAfterReconnect(client).catch((err) => notify.failure('Telemetry resync', err));
-  }, [client]);
+  const onWsOpen = useCallback(
+    (send: WsSend) => {
+      // Main ties the radio-settings poll to the socket: re-claim on every open.
+      attachRadioSettingsWatchSender(send);
+      if (!wsOpenedRef.current) {
+        wsOpenedRef.current = true;
+        return;
+      }
+      if (!client) return;
+      resyncTelemetryAfterReconnect(client).catch((err) => notify.failure('Telemetry resync', err));
+    },
+    [client],
+  );
 
-  useWebSocket({ url: wsUrl, onMessage, onOpen: onWsOpen });
+  useWebSocket({ url: wsUrl, onMessage, onOpen: onWsOpen, onClose: detachRadioSettingsWatchSender });
 
   // Scan, connect and disconnect share one shape: busy for the duration of the
   // call, and a toast on failure.

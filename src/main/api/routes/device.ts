@@ -114,7 +114,9 @@ export function registerDeviceRoutes(api: Hono): void {
   // is broadcast via WS — the caller just gets "ok" once the writes succeeded.
   //
   // Custom vars is one request, not one per key: firmware ignores the key and
-  // returns every setting. It is fired, not awaited: the library makes
+  // returns every setting. The connect handshake reads them too (meshcore-ts
+  // 0.12), so this one only matters for a change made on the radio since; it
+  // also refreshes deviceCapabilities.gps. It is fired, not awaited: the library makes
   // requestCustomVars await RESP_CUSTOM_VARS and reject on RESP_ERR (firmware
   // without CMD_GET_CUSTOM_VARS), a timeout or a not-yet-commandable session,
   // and none of those should fail the whole refresh.

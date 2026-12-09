@@ -1,11 +1,17 @@
 import { useEffect, useRef } from 'react';
-import type { WsMessage } from '../../shared/types';
+import type { WsClientMessage, WsMessage } from '../../shared/types';
 import { log } from '../lib/logger';
+
+/** Sends one message to main on the socket that just opened. A no-op once
+ *  that socket is no longer open, so a stale sender can't write to a
+ *  reconnected one. */
+export type WsSend = (msg: WsClientMessage) => void;
 
 interface UseWebSocketArgs {
   url: string | null;
   onMessage: (msg: WsMessage) => void;
-  onOpen?: () => void;
+  /** Each open, with a sender bound to that socket. */
+  onOpen?: (send: WsSend) => void;
   onClose?: () => void;
 }
 
@@ -29,12 +35,15 @@ export function useWebSocket({ url, onMessage, onOpen, onClose }: UseWebSocketAr
 
     const connect = () => {
       if (stopped) return;
-      socket = new WebSocket(url);
-      socket.addEventListener('open', () => {
+      const ws = new WebSocket(url);
+      socket = ws;
+      ws.addEventListener('open', () => {
         backoffMs = 500;
-        onOpenRef.current?.();
+        onOpenRef.current?.((msg) => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+        });
       });
-      socket.addEventListener('message', (ev) => {
+      ws.addEventListener('message', (ev) => {
         let parsed: WsMessage;
         try {
           parsed = JSON.parse(ev.data as string) as WsMessage;
@@ -53,14 +62,14 @@ export function useWebSocket({ url, onMessage, onOpen, onClose }: UseWebSocketAr
           log.error('ws: handler failed', (parsed as { type?: unknown } | null)?.type, err);
         }
       });
-      socket.addEventListener('close', () => {
+      ws.addEventListener('close', () => {
         onCloseRef.current?.();
         if (stopped) return;
         reconnectTimer = window.setTimeout(connect, backoffMs);
         backoffMs = Math.min(backoffMs * 2, 30_000);
       });
-      socket.addEventListener('error', () => {
-        socket?.close();
+      ws.addEventListener('error', () => {
+        ws.close();
       });
     };
 

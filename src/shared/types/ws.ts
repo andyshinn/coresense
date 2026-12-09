@@ -174,3 +174,12 @@ export type WsMessage =
   | { type: 'log'; payload: LogEntry }
   | { type: 'log:snapshot'; payload: LogEntry[] }
   | { type: 'updateState'; payload: UpdateState };
+
+/** Messages a WS client sends to main. The socket is the subscriber, so main
+ *  drops whatever it holds for a client when that socket closes. */
+export type WsClientMessage =
+  // The client shows a GPS control (or stops showing any). While at least one
+  // client says `true`, main polls the radio's settings so a change made on the
+  // device (its GPS button) reaches `gpsConfig`. Absolute, not a count: the
+  // client aggregates its own controls and resends `true` on every reconnect.
+  { type: 'watchRadioSettings'; payload: { watching: boolean } };

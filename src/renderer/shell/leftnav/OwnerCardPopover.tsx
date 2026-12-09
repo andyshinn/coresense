@@ -98,6 +98,7 @@ export function OwnerCardPopover({ onOpenMyNode }: { onOpenMyNode?: () => void }
   const radio = useStore((s) => s.radioSettings);
   const identity = useStore((s) => s.deviceIdentity);
   const gps = useStore((s) => s.gpsConfig);
+  const noGps = useStore((s) => s.deviceCapabilities.gps === false);
   const contactCount = useStore((s) => s.contacts.length);
   const channelCount = useStore((s) => s.channels.length);
 
@@ -168,7 +169,10 @@ export function OwnerCardPopover({ onOpenMyNode }: { onOpenMyNode?: () => void }
           </span>
         </div>
         <div className="mt-1.5 flex gap-1.5">
-          <MiniStat on={gps.enabled} label={gps.enabled ? `GPS ${fmtGpsInterval(gps.intervalSec)}` : 'GPS off'} />
+          <MiniStat
+            on={gps.enabled && !noGps}
+            label={noGps ? 'no GPS module' : gps.enabled ? `GPS ${fmtGpsInterval(gps.intervalSec)}` : 'GPS off'}
+          />
           <MiniStat
             on={identity.sharePositionInAdvert}
             label={identity.sharePositionInAdvert ? 'shared in advert' : 'not shared'}

@@ -4,7 +4,8 @@ import { extname, join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { type WebSocket, WebSocketServer } from 'ws';
+import { type RawData, type WebSocket, WebSocketServer } from 'ws';
+import { wsClientMessageSchema } from '../shared/api/schemas';
 import { errorMessage } from '../shared/errors';
 import { clampRetention } from '../shared/packetLog';
 import type { RawPacket, TransportState, WsMessage } from '../shared/types';
@@ -13,6 +14,7 @@ import { apiKeyAuth, checkWsKey } from './api/middleware/auth';
 import { createRoutes } from './api/routes';
 import type { BridgeHandle } from './bridge';
 import { clearRadioLimits, observeRadioLimits } from './device/radioLimits';
+import { radioSettingsWatch, releaseRadioSettingsWatch, resetRadioSettingsWatch } from './device/radioSettingsWatch';
 import { type BusEventMap, bus } from './events/bus';
 import { listenOnPort } from './http-listen';
 import { resolveHttpPort } from './http-port';
@@ -216,11 +218,34 @@ export async function startServer(
     // Other clients should learn that the population just grew/shrank too.
     broadcastClientCount();
     const drop = () => {
+      // A closed window can't say it stopped showing its GPS controls.
+      releaseRadioSettingsWatch(ws);
       if (clients.delete(ws)) broadcastClientCount();
     };
+    ws.on('message', (data) => onClientMessage(ws, data));
     ws.on('close', drop);
     ws.on('error', drop);
   });
+
+  /** A message from a client (WsClientMessage). Malformed input is logged and
+   *  dropped: it must never take the socket or main down. */
+  const onClientMessage = (ws: WebSocket, data: RawData) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data.toString());
+    } catch {
+      log.warn('ws: dropped a malformed client message');
+      return;
+    }
+    const msg = wsClientMessageSchema.safeParse(parsed);
+    if (!msg.success) {
+      log.warn('ws: dropped an unknown client message');
+      return;
+    }
+    // Ignore a message racing the socket's close: `drop` already released it.
+    if (!clients.has(ws)) return;
+    radioSettingsWatch().set(ws, msg.data.payload.watching);
+  };
 
   const onPacket = (p: RawPacket) => {
     try {
@@ -278,6 +303,8 @@ export async function startServer(
     // alive during shutdown (before-quit preventDefault), so graceful close
     // would wait forever for the renderer to ack the close frame.
     for (const c of clients) c.terminate();
+    // Let the poll go and take its capability listener off the bus with ours.
+    resetRadioSettingsWatch();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     (httpServer as { closeAllConnections?: () => void }).closeAllConnections?.();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
