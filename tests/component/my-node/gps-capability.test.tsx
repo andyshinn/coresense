@@ -224,6 +224,38 @@ describe('radio-settings poll claim', () => {
     }
   });
 
+  it('the quick-action bar claims only while the GPS button itself is in view', () => {
+    const observed = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private cb: IntersectionObserverCallback) {}
+        observe(el: Element) {
+          observed.set(el, this.cb);
+        }
+        disconnect() {}
+      },
+    );
+    const scroll = (el: Element, isIntersecting: boolean) =>
+      act(() => observed.get(el)?.([{ isIntersecting, target: el } as IntersectionObserverEntry], {} as never));
+    try {
+      seed();
+      const sent = watchMessages();
+      renderWithClient(<QuickActions owner={useStore.getState().owner} idsOverride={['flood', 'gps']} />);
+      const flood = screen.getByRole('button', { name: 'Flood advert' });
+      const gps = screen.getByRole('button', { name: 'Toggle GPS' });
+      scroll(flood, true);
+      const floodOnly = [...sent];
+      scroll(gps, true);
+      scroll(gps, false);
+
+      expect(floodOnly).toEqual([]);
+      expect(sent).toEqual([true, false]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a reconnected socket is told about a standing claim', () => {
     seed();
     const first = watchMessages();
