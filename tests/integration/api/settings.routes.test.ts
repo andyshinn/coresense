@@ -105,6 +105,32 @@ describe('PUT /api/settings/radio', () => {
     expect(stateHolder().getRadioSettings()).toEqual(DEFAULT_RADIO_SETTINGS);
   });
 
+  // meshcore-ts 0.11.0: the modulation is applied (and emitted as
+  // radioSettings) before the TX power frame, so a refused TX power resolves
+  // false with the new modulation already in place.
+  it('says only the TX power was refused when the modulation was applied', async () => {
+    stateHolder().setRadioSettings(DEFAULT_RADIO_SETTINGS);
+    const next = {
+      ...NEXT,
+      txPowerDbm: DEFAULT_RADIO_SETTINGS.txPowerDbm + 3,
+      pathHashMode: DEFAULT_RADIO_SETTINGS.pathHashMode,
+    };
+    radioStub({
+      params: () => {
+        stateHolder().setRadioSettings({ ...next, txPowerDbm: DEFAULT_RADIO_SETTINGS.txPowerDbm });
+        return Promise.resolve(false);
+      },
+    });
+    transportManager.setState('connected');
+
+    const res = await putRadio(next);
+
+    expect(res.status).toBe(503);
+    expect((await res.json()) as ApiErrorBody).toEqual({
+      error: 'radio applied the frequency, bandwidth, SF and CR but refused the TX power',
+    });
+  });
+
   // The device-settings service turns a throw into a rejection: 503, not 500.
   it('answers 503 with the message when a setter throws', async () => {
     stateHolder().setRadioSettings(DEFAULT_RADIO_SETTINGS);

@@ -42,6 +42,25 @@ async function radioWrites(run: () => Promise<void>): Promise<DeviceWriteResult>
   }
 }
 
+/** Why setRadioParams resolved false. The firmware applies the modulation as
+ *  soon as it acks the first frame, before the TX power frame; since
+ *  meshcore-ts 0.11.0 the library then still emits `radioSettings` with the
+ *  applied modulation (committed by adapterEvents before this runs), so a
+ *  holder that now matches the request everywhere but TX power means only the
+ *  TX power was refused. */
+function radioParamsRefusal(next: RadioSettings): string {
+  const now = stateHolder().getRadioSettings();
+  const modulationApplied =
+    now.frequencyHz === next.frequencyHz &&
+    now.bandwidthHz === next.bandwidthHz &&
+    now.spreadingFactor === next.spreadingFactor &&
+    now.codingRate === next.codingRate &&
+    now.repeatMode === next.repeatMode;
+  return modulationApplied && now.txPowerDbm !== next.txPowerDbm
+    ? 'radio applied the frequency, bandwidth, SF and CR but refused the TX power'
+    : 'radio rejected SET_RADIO_PARAMS or timed out';
+}
+
 /** Save radio settings. When a radio is attached and `pushToDevice` is true,
  *  this issues CMD_SET_RADIO_PARAMS (+ TX power) and SET_PATH_HASH_MODE and
  *  leaves local state to the radio's own reply, which adapterEvents commits.
@@ -68,17 +87,15 @@ export async function applyRadioSettings(next: RadioSettings, pushToDevice: bool
     next.repeatMode !== current.repeatMode;
   return radioWrites(async () => {
     if (radioParamsChanged) {
-      await expectOk(
-        session.setRadioParams({
-          frequencyHz: next.frequencyHz,
-          bandwidthHz: next.bandwidthHz,
-          spreadingFactor: next.spreadingFactor,
-          codingRate: next.codingRate,
-          txPowerDbm: next.txPowerDbm,
-          repeatMode: next.repeatMode,
-        }),
-        'radio rejected SET_RADIO_PARAMS or timed out',
-      );
+      const ok = await session.setRadioParams({
+        frequencyHz: next.frequencyHz,
+        bandwidthHz: next.bandwidthHz,
+        spreadingFactor: next.spreadingFactor,
+        codingRate: next.codingRate,
+        txPowerDbm: next.txPowerDbm,
+        repeatMode: next.repeatMode,
+      });
+      if (!ok) throw new Error(radioParamsRefusal(next));
     }
     if (next.pathHashMode !== current.pathHashMode) await session.setPathHashMode(next.pathHashMode);
   });
