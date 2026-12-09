@@ -1,4 +1,10 @@
-import type { Contact } from '../../../shared/types';
+import {
+  DUP_COUNTER_FIELDS,
+  decodeErrEvents,
+  ERR_EVENTS_FIELD,
+  formatDupCounter,
+} from '../../../shared/repeater-admin/status';
+import type { Contact, RepeaterStatusSnapshot } from '../../../shared/types';
 import { RelativeTime } from '../../components/RelativeTime';
 import { useBusyAction } from '../../hooks/useBusyAction';
 import { api } from '../../lib/api';
@@ -23,7 +29,7 @@ export function StatusTab({ contact }: Props) {
   return (
     <div className="flex h-full flex-col gap-3 overflow-auto p-4">
       <TabToolbar
-        title="Repeater status"
+        title={contact.kind === 'room' ? 'Room server status' : 'Repeater status'}
         label="Request status"
         busyLabel="Requesting…"
         busy={busy}
@@ -51,13 +57,16 @@ export function StatusTab({ contact }: Props) {
               {status.fields.map((f) => (
                 <div key={f.name} className="contents">
                   <dt className="text-cs-text-muted">{f.name}</dt>
-                  <dd className="font-mono text-cs-text">
-                    {f.value}
-                    {f.unit ? ` ${f.unit}` : ''}
-                  </dd>
+                  <StatusValue field={f} />
                 </div>
               ))}
             </dl>
+          )}
+          {contact.kind === 'room' && status.fields.some((f) => f.name === 'RX airtime') && (
+            <p className="mt-2 text-[10px] text-cs-text-dim">
+              A room server sends its post and push counts where a repeater sends RX airtime, so the RX airtime shown here is
+              not a real reading.
+            </p>
           )}
           <details className="mt-3">
             <summary className="cursor-pointer text-[10px] text-cs-text-dim">raw payload</summary>
@@ -66,5 +75,47 @@ export function StatusTab({ contact }: Props) {
         </section>
       )}
     </div>
+  );
+}
+
+type StatusField = RepeaterStatusSnapshot['fields'][number];
+
+/** One status value. `Error events` is a bit set, shown as the flags it
+ *  carries; the dup counters are 16-bit and saturate (1.19) or wrap (older). */
+function StatusValue({ field }: { field: StatusField }) {
+  if (field.name === ERR_EVENTS_FIELD && typeof field.value === 'number') {
+    const { flags, unknownBits } = decodeErrEvents(field.value);
+    if (flags.length === 0 && unknownBits === 0) return <dd className="text-cs-text">none</dd>;
+    return (
+      <dd className="text-cs-text">
+        <ul className="space-y-0.5">
+          {flags.map((f) => (
+            <li key={f.key} title={f.detail} className="text-cs-warn">
+              {f.label}
+            </li>
+          ))}
+          {unknownBits !== 0 && (
+            <li className="font-mono text-cs-text-muted">other: 0x{unknownBits.toString(16).padStart(4, '0')}</li>
+          )}
+        </ul>
+        <span className="text-[10px] text-cs-text-dim">
+          Stays set until a reboot or <code className="font-mono">clear stats</code>.
+        </span>
+      </dd>
+    );
+  }
+  if (DUP_COUNTER_FIELDS.has(field.name) && typeof field.value === 'number') {
+    const dup = formatDupCounter(field.value);
+    return (
+      <dd className="font-mono text-cs-text" title={dup.hint}>
+        {dup.text}
+      </dd>
+    );
+  }
+  return (
+    <dd className="font-mono text-cs-text">
+      {field.value}
+      {field.unit ? ` ${field.unit}` : ''}
+    </dd>
   );
 }
