@@ -143,3 +143,33 @@ export function describeAccess(kind: AdminNodeKind, role: RepeaterAclRole): stri
   out.push(role === 'admin' ? 'CLI and ACL: yes' : 'CLI and ACL: admin only');
   return out;
 }
+
+/** What a blank password does on each kind. Every kind first looks the sender
+ *  up in its ACL and, on a hit, logs in with the saved role. On a miss:
+ *  - repeater: compares "" with the guest password, which is blank by default,
+ *    so a first login is a guest login (MyMeshRepeater.cpp:103-121);
+ *  - room server: a blank room password grants read-write; otherwise
+ *    `allow.read.only` grants guest, or there's no reply at all
+ *    (MyMeshRoomServer.cpp:337-356);
+ *  - sensor: no reply — a blank password only checks the ACL
+ *    (SensorMesh.cpp:437-445). */
+export const BLANK_LOGIN: Record<AdminNodeKind, { button: string; placeholder: string; explain: string }> = {
+  repeater: {
+    button: 'Log In as Guest',
+    placeholder: 'Password (blank = guest)',
+    explain:
+      'A blank password logs in with the access this repeater saved for you, or as a guest (base telemetry, status, neighbours) unless the repeater has set a guest password.',
+  },
+  room: {
+    button: 'Log In without Password',
+    placeholder: 'Room or admin password (blank = saved access)',
+    explain:
+      'A blank password logs in with the access this room saved for you. Otherwise it only works if the room has no password (read-write) or allows read-only guests; if not, the room doesn’t answer and the login times out.',
+  },
+  sensor: {
+    button: 'Log In with Saved Access',
+    placeholder: 'Password (blank = saved access only)',
+    explain:
+      'A blank password only works if this sensor already has you in its ACL; otherwise it doesn’t answer and the login times out. Use the admin, read-only or guest password the first time.',
+  },
+};

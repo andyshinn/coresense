@@ -40,10 +40,18 @@ export function RepeaterRowExtras({ entry, timeoutMs, followUps, onRetry, onEdit
   const isTimeout = entry.state === 'timeout' || entry.error?.kind === 'timeout';
   const isSuperseded = entry.error?.kind === 'superseded';
   const isTransport = entry.error?.kind === 'transport';
-  // An older node answering a newer command: name the version it needs.
+  // An older node answering a newer command: name the version it needs (and
+  // the hardware, when a build without it answers the same way).
   const needsFw =
     entry.error?.kind === 'refused' && entry.cmd?.fw && entry.reply != null && unknownCommandReply(entry.reply)
-      ? entry.cmd.fw
+      ? entry.cmd.hardware
+        ? `this node doesn’t have it — needs firmware v${entry.cmd.fw} or newer on ${entry.cmd.hardware}`
+        : `this node’s firmware doesn’t have it — needs v${entry.cmd.fw} or newer`
+      : null;
+  // An older firmware whose prefix matching ran a different command.
+  const older =
+    entry.state === 'ok' && entry.reply != null && entry.cmd?.olderFirmwareReply?.match.test(entry.reply)
+      ? entry.cmd.olderFirmwareReply.note
       : null;
   const truncated = entry.reply != null && byteLength(entry.reply) >= REPLY_TRUNCATE_BYTES;
 
@@ -51,11 +59,9 @@ export function RepeaterRowExtras({ entry, timeoutMs, followUps, onRetry, onEdit
     <>
       {truncated ? <div className="pl-4 pt-0.5 text-[10px] text-cs-text-dim">may be truncated by firmware</div> : null}
 
-      {needsFw ? (
-        <div className="pl-4 pt-0.5 text-[11px] text-cs-text-dim">
-          this node’s firmware doesn’t have it — needs v{needsFw} or newer
-        </div>
-      ) : null}
+      {needsFw ? <div className="pl-4 pt-0.5 text-[11px] text-cs-text-dim">{needsFw}</div> : null}
+
+      {older ? <div className="pl-4 pt-0.5 text-[11px] text-cs-warn">{older}</div> : null}
 
       {isSuperseded ? (
         <div className="pl-4 pt-1 text-[11px] text-cs-danger">

@@ -123,7 +123,7 @@ describe('RepeaterAdmin — Telemetry tab', () => {
       'Repeaters and sensors reply only to logged-in clients',
     );
     fireEvent.click(screen.getByText('Log in'));
-    await waitFor(() => expect(screen.getByText(/Log In as Guest/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Log In with Saved Access/)).toBeTruthy());
   });
 
   it('bumps the session revision on a login, so the rail re-reads its login hint', async () => {

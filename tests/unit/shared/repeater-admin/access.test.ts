@@ -5,6 +5,7 @@ import {
   type AdminFeature,
   type AdminNodeKind,
   adminNodeKind,
+  BLANK_LOGIN,
   describeAccess,
   featureAccess,
   roleAtLeast,
@@ -108,5 +109,15 @@ describe('describeAccess', () => {
       'Telemetry subscriptions: yes (repeaters need firmware 1.19, sensors 1.18)',
       'CLI and ACL: yes',
     ]);
+  });
+});
+
+describe('BLANK_LOGIN', () => {
+  it('only promises a guest login where a blank password can give one', () => {
+    expect(BLANK_LOGIN.repeater.button).toBe('Log In as Guest');
+    expect(BLANK_LOGIN.room.button).not.toMatch(/guest/i);
+    expect(BLANK_LOGIN.sensor.button).not.toMatch(/guest/i);
+    expect(BLANK_LOGIN.sensor.explain).toContain('times out');
+    expect(BLANK_LOGIN.room.explain).toContain('times out');
   });
 });

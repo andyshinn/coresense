@@ -20,6 +20,12 @@ interface Props {
 export function StatusTab({ contact }: Props) {
   const client = useApiClient();
   const status = useStore((s) => s.repeaterStatusByKey[contact.key]);
+  const isRoom = contact.kind === 'room';
+  // A room server sends its post and push counts (two u16) where a repeater
+  // sends RX airtime (MyMeshRoomServer.cpp:40); the library decodes every
+  // status as a repeater's, so that field is wrong for a room. Leave it out
+  // until meshcore-ts decodes the room layout.
+  const fields = status ? (isRoom ? status.fields.filter((f) => !ROOM_MISDECODED.has(f.name)) : status.fields) : [];
   const [onRefresh, busy] = useBusyAction(async () => {
     if (!client) return;
     await api.repeaterStatus(client, contact.key);
@@ -50,11 +56,11 @@ export function StatusTab({ contact }: Props) {
               received <RelativeTime ts={status.receivedAt} />
             </span>
           </header>
-          {status.fields.length === 0 ? (
+          {fields.length === 0 ? (
             <pre className="font-mono text-[10px] text-cs-text-dim">{status.payloadHex || '(empty)'}</pre>
           ) : (
             <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5">
-              {status.fields.map((f) => (
+              {fields.map((f) => (
                 <div key={f.name} className="contents">
                   <dt className="text-cs-text-muted">{f.name}</dt>
                   <StatusValue field={f} />
@@ -62,10 +68,10 @@ export function StatusTab({ contact }: Props) {
               ))}
             </dl>
           )}
-          {contact.kind === 'room' && status.fields.some((f) => f.name === 'RX airtime') && (
+          {isRoom && status.fields.some((f) => ROOM_MISDECODED.has(f.name)) && (
             <p className="mt-2 text-[10px] text-cs-text-dim">
-              A room server sends its post and push counts where a repeater sends RX airtime, so the RX airtime shown here is
-              not a real reading.
+              This room server also sent its post and push counts; CoreSense can’t show them yet (they’re in the raw payload
+              below).
             </p>
           )}
           <details className="mt-3">
@@ -79,6 +85,9 @@ export function StatusTab({ contact }: Props) {
 }
 
 type StatusField = RepeaterStatusSnapshot['fields'][number];
+
+/** Repeater-only status fields that sit where a room server's tail differs. */
+const ROOM_MISDECODED: ReadonlySet<string> = new Set(['RX airtime', 'RX errors']);
 
 /** One status value. `Error events` is a bit set, shown as the flags it
  *  carries; the dup counters are 16-bit and saturate (1.19) or wrap (older). */

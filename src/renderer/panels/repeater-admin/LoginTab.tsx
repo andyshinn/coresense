@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { formatHops } from '../../../shared/contacts/discovered';
-import { adminNodeKind, describeAccess } from '../../../shared/repeater-admin/access';
+import { adminNodeKind, BLANK_LOGIN, describeAccess } from '../../../shared/repeater-admin/access';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
 import { RelativeTime } from '../../components/RelativeTime';
 import { useBusyAction } from '../../hooks/useBusyAction';
@@ -29,11 +29,13 @@ function deriveReach(contact: Contact): string {
   return formatHops(contact.hops, { direct: 'Direct' });
 }
 
-/** Live login-button label. A blank password is a guest login — on a
- *  flood-routed contact that's the bootstrap that installs the out_path and
- *  adds us to the repeater's ACL. */
-function deriveLoginLabel(contact: Contact, isGuest: boolean): string {
-  return `${isGuest ? 'Log In as Guest' : 'Log In'} · ${deriveReach(contact)}`;
+/** Live login-button label. What a blank password does depends on the node
+ *  kind (BLANK_LOGIN); on a repeater it's a guest login — on a flood-routed
+ *  contact that's the bootstrap that installs the out_path and adds us to the
+ *  repeater's ACL. */
+function deriveLoginLabel(contact: Contact, blank: boolean): string {
+  const kind = adminNodeKind(contact.kind) ?? 'repeater';
+  return `${blank ? BLANK_LOGIN[kind].button : 'Log In'} · ${deriveReach(contact)}`;
 }
 
 export function LoginTab({ contact, session, onSession }: Props) {
@@ -122,7 +124,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder={contact.kind === 'room' ? 'Room or admin password (blank = guest)' : 'Password (blank = guest)'}
+          placeholder={BLANK_LOGIN[adminNodeKind(contact.kind) ?? 'repeater'].placeholder}
           className="rounded border border-cs-border bg-cs-bg-2 px-2 py-1 font-mono text-[12px] text-cs-text"
         />
 
@@ -138,10 +140,10 @@ export function LoginTab({ contact, session, onSession }: Props) {
 
       <p className="max-w-prose text-[11px] text-cs-text-dim">
         Login always goes out as CMD_SEND_LOGIN — the radio routes it Direct when this contact has an out_path and Floods it
-        when it doesn't, so a flood-routed repeater's reply installs the multi-hop path and adds us to its ACL. Leave the
-        password blank for a guest login (base telemetry, status, neighbours). A 1.19 repeater or sensor's read-only password
-        gives full telemetry and subscriptions; a room's password lets you post. Only the admin password unlocks the CLI and
-        the ACL.
+        when it doesn't, so a flood-routed repeater's reply installs the multi-hop path and adds us to its ACL.{' '}
+        {BLANK_LOGIN[adminNodeKind(contact.kind) ?? 'repeater'].explain} A 1.19 repeater or sensor's read-only password gives
+        full telemetry and subscriptions; a room's password lets you post. Only the admin password unlocks the CLI and the
+        ACL.
       </p>
     </div>
   );

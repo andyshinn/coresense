@@ -153,6 +153,26 @@ describe('StatusTab counters', () => {
     expect(screen.getByText('12').getAttribute('title')).toContain('wraps');
   });
 
+  it('leaves out the field a room server’s status is misdecoded into', () => {
+    useStore.setState({
+      repeaterStatusByKey: {
+        [room.key]: {
+          contactKey: room.key,
+          receivedAt: Date.now(),
+          payloadHex: '00',
+          fields: [
+            { name: 'Flood dups', value: 3 },
+            { name: 'RX airtime', value: 131075, unit: 's' },
+          ],
+        },
+      },
+    });
+    renderWithClient(<StatusTab contact={room} />);
+    expect(screen.queryByText('RX airtime')).toBeNull();
+    expect(screen.queryByText(/131075/)).toBeNull();
+    expect(screen.getByText(/post and push counts/)).toBeTruthy();
+  });
+
   it('reads a zero bit set as none', () => {
     useStore.setState({
       repeaterStatusByKey: {

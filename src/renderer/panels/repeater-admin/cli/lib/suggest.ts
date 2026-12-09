@@ -210,7 +210,9 @@ export function extractNodeValue(cmd: ConsoleCommand, reply: string): string | n
   if (!cmd.key) return null;
   if (cmd.replyValue) {
     const m = cmd.replyValue.exec(reply);
-    return m ? (m[1] ?? m[0]).trim() || null : null;
+    const value = m ? (m[1] ?? m[0]).trim() || null : null;
+    if (value === null || !cmd.replyValueMap) return value;
+    return Object.hasOwn(cmd.replyValueMap, value) ? cmd.replyValueMap[value] : null;
   }
   const trimmed = reply.trim();
   if (!trimmed || trimmed.includes('\n') || trimmed.includes(':')) return null;

@@ -68,6 +68,10 @@ export interface ConsoleCommand {
   presets?: CliPreset[];
   key?: string; // pairs get/set, drives "on node now"
   replyValue?: RegExp; // extracts the bare value from a get reply (§2.3)
+  /** Maps an extracted value to what the matching `set` takes, when the getter
+   *  reports it differently (`get bridge.source` says `logRx`, the setter wants
+   *  `rx`). An extracted value missing from the map is dropped, not prefilled. */
+  replyValueMap?: Readonly<Record<string, string>>;
   /** Other spellings the target accepts for this same command (`shutdown` for
    *  `poweroff`). The parser resolves them to this entry, so its flags (danger,
    *  noReply) still apply; the palette keeps one row per command. */
@@ -93,6 +97,12 @@ export interface CliCommand extends ConsoleCommand {
   /** Node firmwares that answer this command; every kind when absent. The CLI
    *  tab offers a command only on the kinds listed (commandsForKind). */
   kinds?: readonly CliNodeKind[];
+  /** Hardware the command also needs. A build without it answers "unknown
+   *  config" even on new firmware, so the transcript names both. */
+  hardware?: string;
+  /** A reply that means an older firmware ran a different command — its
+   *  prefix matching reached another handler — and what that did. */
+  olderFirmwareReply?: { match: RegExp; note: string };
 }
 
 /** Firmware `get` replies are uniformly prefixed with "> " (CommonCLI.cpp
@@ -166,16 +176,18 @@ const NEIGHBORS: CliCommand[] = [
     name: 'neighbors',
     group: 'Neighbors',
     desc: 'List nearby neighbors',
+    kinds: ['repeater'],
     note: 'Limited to the 8 most recent adverts; each line is {pubkey-prefix}:{timestamp}:{snr*4}. The reply is one ≤160-byte packet and overflows/truncates (§0).',
   },
   {
     name: 'neighbor.remove',
     group: 'Neighbors',
     desc: 'Remove a neighbor from the list',
+    kinds: ['repeater'],
     danger: true,
     spec: '<pubkey_prefix>',
     args: [{ name: 'pubkey_prefix', hint: 'short prefix or full key' }],
-    note: 'A single space as the prefix removes every neighbor.',
+    note: 'A single space as the prefix removes every neighbor. Repeater only (MyMeshRepeater.cpp:1272): room servers and sensors reply "OK" and remove nothing.',
   },
   {
     name: 'discover.neighbors',
@@ -343,6 +355,7 @@ const RADIO: CliCommand[] = [
     key: 'radio.fem.rxgain',
     replyValue: GET_VALUE,
     fw: '1.17',
+    hardware: 'a board with a front-end LNA',
     note: 'Reads the board, not the saved setting. Only boards with a controllable front-end LNA (Heltec V4/V4.3, T096, Tracker V2 and others) answer; the rest reply "Error: unsupported". On 1.17 the setting is lost on reboot (fixed in 1.18).',
   },
   {
@@ -351,6 +364,7 @@ const RADIO: CliCommand[] = [
     desc: 'Toggle the external FEM receive LNA',
     key: 'radio.fem.rxgain',
     fw: '1.17',
+    hardware: 'a board with a front-end LNA',
     args: onOff,
     note: 'A different piece of hardware from `radio.rxgain`. Replies "OK - LoRa FEM RX gain on|off". Handled by the board since 1.18, so the command only exists on boards that have the LNA.',
   },
@@ -360,7 +374,8 @@ const RADIO: CliCommand[] = [
     desc: 'External FEM transmit gain',
     key: 'radio.fem.txgain',
     replyValue: GET_VALUE,
-    fw: '1.18',
+    fw: '1.17.1',
+    hardware: 'a board with a front-end PA',
     note: 'Station G3 and Wio Tracker L1 1W. Reports the configured state; the G3 applies it at the next transmit.',
   },
   {
@@ -368,7 +383,8 @@ const RADIO: CliCommand[] = [
     group: 'Radio',
     desc: 'Toggle the external FEM transmit gain',
     key: 'radio.fem.txgain',
-    fw: '1.18',
+    fw: '1.17.1',
+    hardware: 'a board with a front-end PA',
     args: onOff,
     note: 'Raises total output above `tx` — mind local RF limits. On Station G3 remove the PA PL1 jumper first. Other boards reply "Unknown command" or "Error: unsupported".',
   },
@@ -408,6 +424,7 @@ const RADIO: CliCommand[] = [
     spec: '<sf>[,<sf>[,<sf>]]',
     args: [{ name: 'sfs', hint: 'comma-separated, e.g. 11,12' }],
     fw: '1.17',
+    hardware: 'an LR2021 radio',
     note: 'LR2021 boards only (Meshnology W12, Seeed MeshTracker X1); elsewhere "unknown config". Up to 3, each above the primary SF and at most primary+4; one only when the primary SF is 10 or more. Comma-separated — `11 12` sets just SF11. Not saved: lost on reboot (through 1.19), and `0` is rejected, so a reboot is the only way to clear it.',
   },
   { name: 'get int.thresh', group: 'Radio', desc: 'Interference threshold', key: 'int.thresh', replyValue: GET_VALUE },
@@ -884,7 +901,13 @@ const GPS: CliCommand[] = [
     spec: '[-s]',
     args: [{ name: 'flag', enum: ['-s'], enumDesc: { '-s': 'also sync the clock' } }],
     fw: '1.19',
-    note: 'Switches the GPS on until it has a fix, then off. Replies "Error, gps hw switch off" when a hardware switch is off.',
+    note: 'Switches the GPS on until it has a fix, then off; replies "OK - <state>". Before 1.19 the node runs `gps on` instead (it matches the first six characters): GPS turns on and stays on, `-s` is ignored, and the reply is a bare `ok`. Replies "Error, gps hw switch off" when a hardware switch is off.',
+    // 1.19's `gps once` replies "OK - …" (CommonGpsPrefs.cpp:167); 1.16–1.18
+    // `gps on` replies lower-case "ok".
+    olderFirmwareReply: {
+      match: /^\s*ok\s*$/,
+      note: 'this node’s firmware is older than 1.19 and ran `gps on` instead — GPS is now on and stays on; run `gps off` to undo',
+    },
   },
   {
     name: 'gps period',
@@ -1061,7 +1084,10 @@ const BRIDGE: CliCommand[] = [
     group: 'Bridge',
     desc: 'Packets the bridge forwards',
     key: 'bridge.source',
+    // Replies `> logRx` / `> logTx` (CommonCLI.cpp:784); the setter takes `rx`
+    // and treats anything else as tx (:624), so prefill the setter's word.
     replyValue: GET_VALUE,
+    replyValueMap: { logRx: 'rx', logTx: 'tx' },
   },
   {
     name: 'set bridge.source',
