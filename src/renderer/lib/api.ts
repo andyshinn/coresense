@@ -33,6 +33,13 @@ import type {
   SendMessageResponse,
   UpdateCheckResponse,
 } from '../../shared/api/contract';
+import type {
+  CompanionSettingPatch,
+  CompanionSettings,
+  CompanionSettingsWriteResponse,
+  LocalCliRequest,
+  LocalCliResponse,
+} from '../../shared/companion';
 import type { MacroManifest, MacroTemplate, RenderResult, ValidateResult } from '../../shared/macros/types';
 import type { TelemetrySubscriptionStatus, TelemetryWatch } from '../../shared/telemetry/subscriptions';
 import type { RequestDetailDto, SavedRequestDto, SelfLiveReadDto } from '../../shared/telemetry/types';
@@ -316,4 +323,14 @@ export const api = {
     put<OkResponse>(c, '/api/device/gps/first-fix-timeout', { seconds }),
   gpsOnce: (c: ApiClient, syncClock = false) => post<GpsOnceResponse>(c, '/api/device/gps/once', { syncClock }),
   gpsSync: (c: ApiClient) => post<OkResponse>(c, '/api/device/gps/sync'),
+  /** One line on the connected radio's own CLI (firmware 1.18+). ApiError 501
+   *  `cli_unsupported` on older firmware, 504 `cli_timeout`, 400 for a line the
+   *  radio can't take. `Unknown command` is a 200 reply. */
+  runDeviceCli: (c: ApiClient, command: string) =>
+    post<LocalCliResponse>(c, '/api/device/cli', { command } satisfies LocalCliRequest),
+  /** Tz offset, BLE name, ADC multiplier and buzzer, read from the radio's CLI. */
+  getCompanionSettings: (c: ApiClient) => get<CompanionSettings>(c, '/api/device/companion-settings'),
+  /** Change exactly one companion setting; answers the re-read settings. */
+  putCompanionSetting: (c: ApiClient, patch: CompanionSettingPatch) =>
+    put<CompanionSettingsWriteResponse>(c, '/api/device/companion-settings', patch),
 };

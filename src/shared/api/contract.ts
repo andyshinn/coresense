@@ -47,8 +47,12 @@ export type ApiErrorCode =
   | 'not_on_radio'
   /** The radio's contact store is full (409). */
   | 'contact_table_full'
-  /** A repeater CLI command got no reply in time (504). */
+  /** A repeater CLI command, or one on the connected radio's own CLI, got no reply in time (504). */
   | 'cli_timeout'
+  /** The connected radio's firmware has no CLI (before 1.18), or not this setting (501). */
+  | 'cli_unsupported'
+  /** The connected radio's CLI answered with an error (422); the message is its reply. */
+  | 'cli_refused'
   /** A newer CLI command to the same repeater replaced this one (503). */
   | 'cli_superseded'
   /** DM or CLI text holds a control character a firmware ≥ v1.19 node drops

@@ -5,6 +5,7 @@ import { registerTileRoutes } from '../tiles';
 import { type RoutesDeps, registerAppRoutes } from './app';
 import { registerBlockRoutes } from './blocks';
 import { registerChannelRoutes } from './channels';
+import { registerCompanionRoutes } from './companion';
 import { registerContactRoutes } from './contacts';
 import { registerDeviceRoutes } from './device';
 import { registerGpsRoutes } from './gps';
@@ -35,6 +36,7 @@ export function createRoutes(deps: RoutesDeps) {
   registerBlockRoutes(api);
   registerDeviceRoutes(api);
   registerGpsRoutes(api);
+  registerCompanionRoutes(api);
   registerMapRoutes(api);
   registerChannelRoutes(api);
   registerContactRoutes(api);

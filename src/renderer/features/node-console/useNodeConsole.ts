@@ -31,6 +31,9 @@ export interface NodeConsoleOptions {
   /** Null until the radio is known; history is then kept for this session only. */
   ownerKey: string | null;
   port: ConsolePort | null;
+  /** The catalog the prompt offers (consoleCommands): app-side commands plus the
+   *  radio's CLI. Lines still run against the radio's state when they run. */
+  commands?: readonly NodeCommand[];
   storage?: Storage;
 }
 
@@ -43,7 +46,7 @@ export interface NodeConsoleOptions {
  * the component by the owner, so another radio gets a fresh hook (and an empty
  * transcript) rather than a swap under a mounted one.
  */
-export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) {
+export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, storage }: NodeConsoleOptions) {
   const [queue, setQueue] = useState<CliQueueState<NodeCommand>>({ entries: [] });
   const [history, setHistory] = useState<CliHistoryEntry[]>(() =>
     ownerKey ? nodeConsoleHistory.load(ownerKey, storage) : [],
@@ -73,7 +76,7 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
         enqueue(q, {
           id,
           text: trimmed,
-          cmd: resolveCommand(trimmed, NODE_COMMANDS),
+          cmd: resolveCommand(trimmed, commands),
           state: 'queued',
           queuedAt: Date.now(),
           startedAt: null,
@@ -83,7 +86,7 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
         }),
       );
     },
-    [updateHistory],
+    [updateHistory, commands],
   );
 
   // Drain: run the next line whenever nothing is running.
@@ -134,7 +137,10 @@ export function useNodeConsole({ ownerKey, port, storage }: NodeConsoleOptions) 
 
   const clear = useCallback(() => setQueue({ entries: [] }), []);
   const cancelEntry = useCallback((id: string) => setQueue((q) => cancel(q, id)), []);
-  const ctx: CliSuggestCtx = useMemo(() => ({ recent: deriveRecent(history, 5, NODE_COMMANDS), nodeValues: {} }), [history]);
+  const ctx: CliSuggestCtx = useMemo(
+    () => ({ recent: deriveRecent(history, 5, commands), nodeValues: {} }),
+    [history, commands],
+  );
 
   return {
     entries: queue.entries,

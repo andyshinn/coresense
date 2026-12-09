@@ -32,6 +32,10 @@ export function apiConsolePort(client: ApiClient, getState: () => ConsoleState =
     },
     getDeviceStats: () => api.getDeviceStats(client),
     getDeviceClockSecs: async () => (await api.getDeviceClock(client)).epochSecs,
+    runCli: async (command) => (await api.runDeviceCli(client, command)).reply,
+    reboot: async () => {
+      await api.rebootDevice(client);
+    },
     now: () => Date.now(),
   };
 }

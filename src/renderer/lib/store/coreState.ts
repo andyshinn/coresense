@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import type { CompanionSlice } from './companion';
 import type { ConnectionSlice } from './connection';
 import type { ContactManagerSlice } from './contactManager';
 import type { ConversationsSlice } from './conversations';
@@ -28,7 +29,8 @@ export type CoreState = ConnectionSlice &
   SearchSlice &
   UiSlice &
   NavSlice &
-  HydrateSlice;
+  HydrateSlice &
+  CompanionSlice;
 
 /** A slice creator. It receives the store's `set`/`get` for the WHOLE state,
  *  so an action may read or write outside its own slice; the ones that do say

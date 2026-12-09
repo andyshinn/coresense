@@ -1,13 +1,15 @@
 // The My Node console's commands. Each maps to the API calls the rest of the
 // app already uses: writes go through the same routes, and the same shared
-// validation, as Radio Settings and Public Info.
+// validation, as Radio Settings and Public Info. On firmware 1.18+ the radio's
+// own CLI joins them (radioCli.ts).
 
 import { parseCoord } from '../../../shared/geo';
 import { validateNodeName, validateTxPower } from '../../../shared/radio';
 import { fmtSnr } from '../../lib/signal';
 import { fmtBandwidth, fmtFirmware, fmtFreqMhz } from '../../shell/leftnav/ownerFormat';
 import { parseConsoleLine } from './parse';
-import { type ConsoleOutput, type ConsolePort, ConsoleUsageError, type NodeCommand } from './types';
+import { cliSupported, needsCliMessage, RAW_RADIO_CLI, RadioCliRefusal, radioCliCommands } from './radioCli';
+import { type ConsoleOutput, type ConsolePort, type ConsoleState, ConsoleUsageError, type NodeCommand } from './types';
 
 const out = (...lines: string[]): ConsoleOutput => ({ lines });
 
@@ -222,7 +224,23 @@ const help: NodeCommand = {
   desc: 'List every command',
   action: 'Help',
   needsRadio: false,
-  run: async () => out(...NODE_COMMANDS.map((c) => `${c.name}${c.spec ? ` ${c.spec}` : ''} — ${c.desc}`)),
+  run: async (port) => {
+    const state = port.getState();
+    const lines = NODE_COMMANDS.map((c) => `${c.name}${c.spec ? ` ${c.spec}` : ''} — ${c.desc}`);
+    // The radio's CLI, one line per group: the palette has the details.
+    const byGroup = new Map<string, string[]>();
+    for (const c of radioCliCommands(NODE_COMMANDS, true)) {
+      if (c.serialOnly) continue;
+      byGroup.set(c.group, [...(byGroup.get(c.group) ?? []), c.name]);
+    }
+    lines.push(
+      cliSupported(state)
+        ? 'Radio CLI — sent to the radio as typed (anything else you type goes there too; · 1.19 marks firmware 1.19 commands):'
+        : `Radio CLI — ${needsCliMessage(state)}:`,
+    );
+    for (const [group, names] of byGroup) lines.push(`  ${group}: ${names.join(', ')}`);
+    return out(...lines);
+  },
 };
 
 /** Every command, in help order. */
@@ -251,20 +269,47 @@ export type ConsoleResult =
    *  arguments, no radio). Otherwise the radio or the app failed the call. */
   | { kind: 'error'; cmd: NodeCommand | null; message: string; refused: boolean };
 
+/** Every command for a radio in `state`: the app-side ones, then the radio's
+ *  CLI (listed as unavailable before firmware 1.18). */
+export function consoleCommands(state: ConsoleState): NodeCommand[] {
+  return [...NODE_COMMANDS, ...radioCliCommands(NODE_COMMANDS, cliSupported(state))];
+}
+
 /** Parse and run one line. Never rejects: every failure is an error result in
- *  the house format "<Action> failed: <reason>". */
-export async function runConsoleLine(line: string, port: ConsolePort): Promise<ConsoleResult> {
-  const parsed = parseConsoleLine(line, NODE_COMMANDS);
+ *  the house format "<Action> failed: <reason>", except the radio's own error
+ *  replies, shown verbatim. A line no command matches goes to the radio's CLI
+ *  when it has one. */
+export async function runConsoleLine(
+  line: string,
+  port: ConsolePort,
+  commands: readonly NodeCommand[] = consoleCommands(port.getState()),
+): Promise<ConsoleResult> {
+  const parsed = parseConsoleLine(line, commands);
   if (parsed.kind === 'empty') return { kind: 'empty' };
-  if (parsed.kind === 'unknown') return { kind: 'error', cmd: null, message: parsed.message, refused: true };
-  const { cmd, args } = parsed;
-  if (cmd.needsRadio && !port.getState().connected) {
+  const state = port.getState();
+  let cmd: NodeCommand;
+  let args: string[] = [];
+  if (parsed.kind === 'unknown') {
+    if (!state.connected || !cliSupported(state)) {
+      const hint = state.connected ? ` (${needsCliMessage(state)})` : '';
+      return { kind: 'error', cmd: null, message: `${parsed.message}${hint}`, refused: true };
+    }
+    cmd = RAW_RADIO_CLI;
+  } else {
+    ({ cmd, args } = parsed);
+  }
+  if (cmd.needsRadio && !state.connected) {
     return { kind: 'error', cmd, message: NO_RADIO_MESSAGE, refused: true };
   }
   try {
-    const result = await cmd.run(port, args);
+    const result = cmd.runLine ? await cmd.runLine(port, line) : await cmd.run(port, args);
     return { kind: 'ok', cmd, lines: result.lines };
   } catch (err) {
+    if (err instanceof RadioCliRefusal) {
+      // The radio didn't know a line we couldn't match either: our suggestion helps more.
+      const message = cmd === RAW_RADIO_CLI && parsed.kind === 'unknown' ? parsed.message : err.message;
+      return { kind: 'error', cmd, message, refused: err.unknownCommand };
+    }
     const reason = err instanceof Error ? err.message : String(err);
     return { kind: 'error', cmd, message: `${cmd.action} failed: ${reason}`, refused: err instanceof ConsoleUsageError };
   }

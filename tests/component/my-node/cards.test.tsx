@@ -10,6 +10,7 @@ const { api } = vi.hoisted(() => ({
     readSelfTelemetryLive: vi.fn(() => new Promise(() => {})),
     getDeviceStats: vi.fn(() => new Promise(() => {})),
     getAdvertLink: vi.fn(() => new Promise(() => {})),
+    getCompanionSettings: vi.fn(() => new Promise(() => {})),
     saveSelfTelemetrySnapshot: vi.fn(async () => ({})),
     sendAdvert: vi.fn(async () => {}),
   },

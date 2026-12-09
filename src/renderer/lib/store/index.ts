@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { setRendererLogSink } from '../logger';
+import { createCompanionSlice } from './companion';
 import { createConnectionSlice } from './connection';
 import { createContactManagerSlice } from './contactManager';
 import { createConversationsSlice } from './conversations';
@@ -60,6 +61,7 @@ export const useStore = create<CoreState>()((...a) => ({
   ...createUiSlice(...a),
   ...createNavSlice(...a),
   ...createHydrateSlice(...a),
+  ...createCompanionSlice(...a),
 }));
 
 // Tee renderer-side tslog output into the store so the Logs panel shows it

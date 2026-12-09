@@ -11,6 +11,8 @@ const { api } = vi.hoisted(() => ({
     putDeviceRadio: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
     getDeviceStats: vi.fn(() => new Promise(() => {})),
     getDeviceClock: vi.fn(async () => ({ epochSecs: 0 })),
+    runDeviceCli: vi.fn(async (..._args: unknown[]) => ({ reply: 'Unknown command' })),
+    rebootDevice: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
   },
 }));
 vi.mock('../../../src/renderer/lib/api', async (orig) => ({
@@ -308,5 +310,41 @@ describe('history', () => {
     run('stat');
     await screen.findByText(/Unknown command: stat/);
     await waitFor(() => expect(nodeConsoleHistory.load(OWN)).toEqual([expect.objectContaining({ status: 'error' })]));
+  });
+});
+
+describe('the radio CLI', () => {
+  const setFirmware = (firmwareVersion: string, firmwareVerCode: number) =>
+    useStore.setState((s) => ({ deviceInfo: { ...s.deviceInfo, firmwareVersion, firmwareVerCode } }));
+
+  it('runs a radio CLI line on 1.18 and prints the reply', async () => {
+    setFirmware('v1.18.0', 14);
+    api.runDeviceCli.mockResolvedValueOnce({ reply: '> -5' });
+    setConsole(true);
+    renderConsole();
+    run('get tz.offset');
+    expect(await screen.findByText('> -5')).toBeTruthy();
+    expect(api.runDeviceCli).toHaveBeenCalledWith(expect.anything(), 'get tz.offset');
+  });
+
+  it('asks before a destructive command', async () => {
+    setFirmware('v1.18.0', 14);
+    setConsole(true);
+    renderConsole();
+    run('poweroff');
+    // The shared confirm bar holds the line; nothing is sent yet.
+    expect(await screen.findByRole('button', { name: 'Hold to send' })).toBeTruthy();
+    expect(screen.getByText(/goes dark without replying/)).toBeTruthy();
+    expect(api.runDeviceCli).not.toHaveBeenCalled();
+  });
+
+  it('says the CLI needs 1.18 on an older radio', async () => {
+    setFirmware('v1.17.1', 13);
+    setConsole(true);
+    renderConsole();
+    expect(screen.getByText(/needs companion firmware 1\.18 or later \(this radio runs v1\.17\.1\)/)).toBeTruthy();
+    run('get tz.offset');
+    expect(await screen.findByText(/Radio CLI failed: The radio's own CLI needs companion firmware 1\.18/)).toBeTruthy();
+    expect(api.runDeviceCli).not.toHaveBeenCalled();
   });
 });
