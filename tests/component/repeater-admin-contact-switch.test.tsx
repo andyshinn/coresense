@@ -91,11 +91,11 @@ describe('RepeaterAdmin — the radio link ending ends the shown session (#72)',
     }));
     act(() => useStore.setState({ transportState: 'connected' }));
     renderWithClient(<RepeaterAdmin contact={repeaterA} />);
-    await screen.findByText(/admin \(remote\)/);
+    await screen.findByText(/Admin \(remote\)/);
 
     session.mockImplementation(async () => ({ session: null }));
     act(() => useStore.setState({ transportState: 'idle' }));
 
-    await waitFor(() => expect(screen.queryByText(/admin \(remote\)/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Admin \(remote\)/)).toBeNull());
   });
 });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatHops } from '../../../shared/contacts/discovered';
+import { adminNodeKind, describeAccess } from '../../../shared/repeater-admin/access';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
 import { RelativeTime } from '../../components/RelativeTime';
 import { useBusyAction } from '../../hooks/useBusyAction';
@@ -50,9 +51,13 @@ export function LoginTab({ contact, session, onSession }: Props) {
         : result.login.effective === 'path'
           ? `${Math.max(1, Math.floor((contact.outPathHex ?? '').length / 2 / (contact.outPathHashSize ?? 2)))} hop`
           : 'flood';
-    notify.success(`Logged in as ${result.session?.role ?? 'guest'} · ${via}`);
+    const role = result.session?.role ?? result.login.role;
+    notify.success(`Logged in as ${ACL_ROLE_LABEL[role]} · ${via}`);
     setPassword('');
   }, 'Login');
+
+  const kind = adminNodeKind(contact.kind);
+  const access = session && kind ? describeAccess(kind, session.role) : [];
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,7 +73,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
           </header>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5">
             <dt className="text-cs-text-muted">Role</dt>
-            <dd className="font-mono text-cs-text">{session.role}</dd>
+            <dd className="text-cs-text">{ACL_ROLE_LABEL[session.role]}</dd>
             <dt className="text-cs-text-muted">Mode</dt>
             <dd className="font-mono text-cs-text">{session.mode}</dd>
             <dt className="text-cs-text-muted">Permissions</dt>
@@ -98,6 +103,13 @@ export function LoginTab({ contact, session, onSession }: Props) {
               <RelativeTime ts={session.loggedInAt} />
             </dd>
           </dl>
+          {access.length > 0 && (
+            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-cs-text-muted">
+              {access.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
@@ -110,7 +122,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password (blank = guest)"
+          placeholder={contact.kind === 'room' ? 'Room or admin password (blank = guest)' : 'Password (blank = guest)'}
           className="rounded border border-cs-border bg-cs-bg-2 px-2 py-1 font-mono text-[12px] text-cs-text"
         />
 
@@ -127,8 +139,9 @@ export function LoginTab({ contact, session, onSession }: Props) {
       <p className="max-w-prose text-[11px] text-cs-text-dim">
         Login always goes out as CMD_SEND_LOGIN — the radio routes it Direct when this contact has an out_path and Floods it
         when it doesn't, so a flood-routed repeater's reply installs the multi-hop path and adds us to its ACL. Leave the
-        password blank for a guest login: guest grants status/telemetry/neighbours; an admin password additionally grants ACL
-        editing + setperm.
+        password blank for a guest login (base telemetry, status, neighbours). A 1.19 repeater or sensor's read-only password
+        gives full telemetry and subscriptions; a room's password lets you post. Only the admin password unlocks the CLI and
+        the ACL.
       </p>
     </div>
   );

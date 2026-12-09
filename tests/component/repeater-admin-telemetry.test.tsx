@@ -134,7 +134,7 @@ describe('RepeaterAdmin — Telemetry tab', () => {
     await waitFor(() => expect(useStore.getState().repeaterAdminSessionRev).toBeGreaterThan(before));
   });
 
-  it('sits between Status and ACL, and only for repeaters and sensors', () => {
+  it('sits between Status and ACL, and shows for room servers too (they answer telemetry)', () => {
     const { unmount } = renderWithClient(<RepeaterAdmin contact={repeater} />);
     const labels = screen.getAllByRole('button').map((b) => b.getAttribute('title'));
     const at = labels.indexOf('Telemetry');
@@ -143,7 +143,7 @@ describe('RepeaterAdmin — Telemetry tab', () => {
     unmount();
 
     renderWithClient(<RepeaterAdmin contact={room} />);
-    expect(screen.queryByTitle('Telemetry')).toBeNull();
+    expect(screen.queryByTitle('Telemetry')).not.toBeNull();
   });
 });
 

@@ -13,7 +13,7 @@ interface Props {
 }
 
 /**
- * Telemetry tab of the repeater/sensor admin panel: the shared
+ * Telemetry tab of the repeater/room/sensor admin panel: the shared
  * TelemetryPanel for this node. Both kinds request as `source: 'repeater'`
  * (main infers a sensor's grants). Both drop requests from clients outside
  * their ACL (simple_repeater and simple_sensor searchPeersByHash match ACL
@@ -22,7 +22,6 @@ interface Props {
  */
 export function TelemetryTab({ contact, client, session }: Props) {
   const setRepeaterAdminTab = useStore((s) => s.setRepeaterAdminTab);
-  const isRepeater = contact.kind === 'repeater';
   const fix = hasValidFix(contact);
   const lat = fix ? contact.gpsLat : null;
   const lon = fix ? contact.gpsLon : null;
@@ -32,15 +31,18 @@ export function TelemetryTab({ contact, client, session }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Push telemetry (repeater 1.19+, sensor 1.18+); its samples land in the panel below. */}
-      <LiveUpdates contact={contact} client={client} session={session} onLogIn={onLogIn} />
+      {/* Push telemetry (repeater 1.19+, sensor 1.18+); its samples land in the panel below.
+          Room servers have no SUBSCRIBE handler (MyMeshRoomServer.cpp handleRequest). */}
+      {contact.kind !== 'room' && <LiveUpdates contact={contact} client={client} session={session} onLogIn={onLogIn} />}
       <div className="min-h-0 flex-1">
         <TelemetryPanel
           source="repeater"
           nodeKey={contact.key}
           client={client}
           nodeName={contact.name}
-          target={isRepeater ? 'this repeater' : 'this sensor'}
+          target={
+            contact.kind === 'repeater' ? 'this repeater' : contact.kind === 'room' ? 'this room server' : 'this sensor'
+          }
           needsLogin={!session}
           onLogIn={onLogIn}
           advertPosition={advertPosition}

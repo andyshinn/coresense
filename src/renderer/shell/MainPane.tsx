@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { isChannelKey, isContactKey } from '../../shared/conversationKey';
 import { NODE_TELEMETRY_KEY } from '../../shared/keys';
@@ -47,6 +47,14 @@ function MainPaneInner({ onScan, onConnect, onDisconnect, renderPacketLog }: Mai
   const activeKey = useStore((s) => s.ui.activeKey);
   const channels = useStore((s) => s.channels);
   const contacts = useStore((s) => s.contacts);
+  const roomAdminKey = useStore((s) => s.roomAdminKey);
+  const setRoomAdminKey = useStore((s) => s.setRoomAdminKey);
+
+  // The room admin panel is a detour from that room's posts: leaving the room
+  // drops it, so coming back opens the conversation again.
+  useEffect(() => {
+    if (roomAdminKey !== null && roomAdminKey !== activeKey) setRoomAdminKey(null);
+  }, [roomAdminKey, activeKey, setRoomAdminKey]);
 
   if (activeKey === 'tool:node') {
     return <MyNodePage onScan={onScan} onConnect={onConnect} onDisconnect={onDisconnect} />;
@@ -106,7 +114,11 @@ function MainPaneInner({ onScan, onConnect, onDisconnect, renderPacketLog }: Mai
         />
       );
     }
-    if (contact.kind === 'repeater' || contact.kind === 'sensor') {
+    if (
+      contact.kind === 'repeater' ||
+      contact.kind === 'sensor' ||
+      (contact.kind === 'room' && roomAdminKey === contact.key)
+    ) {
       return <RepeaterAdmin contact={contact} />;
     }
     return <DMView contact={contact} />;

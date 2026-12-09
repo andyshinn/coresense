@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CLI_REPLY_TIMEOUT_MS } from '../../../shared/api/contract';
-import { CLI_SETTER_BY_KEY, isGetter, isSetter } from '../../../shared/repeater-cli/catalog';
+import { adminNodeKind } from '../../../shared/repeater-admin/access';
+import { CLI_SETTER_BY_KEY, commandsForKind, isGetter, isSetter } from '../../../shared/repeater-cli/catalog';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { useApiClient } from '../../lib/apiClientContext';
@@ -49,7 +50,14 @@ export function CliTab({ contact, session, sessionChecked, pending, onPending }:
   const abortRef = useRef<AbortController | null>(null);
 
   const guest: CliGuest = !sessionChecked ? 'checking' : session?.role === 'admin' ? 'admin' : 'guest';
-  const ctx: CliSuggestCtx = useMemo(() => ({ recent: deriveRecent(history), nodeValues }), [history, nodeValues]);
+  // Only what this kind of node answers: `room.post` on a room server, `io` on
+  // a sensor, `discover.neighbors` on a repeater, and so on.
+  const nodeKind = adminNodeKind(contact.kind) ?? 'repeater';
+  const commands = commandsForKind(nodeKind);
+  const ctx: CliSuggestCtx = useMemo(
+    () => ({ recent: deriveRecent(history, 5, commands), nodeValues }),
+    [history, nodeValues, commands],
+  );
   const queuedCount = queue.entries.filter((e) => e.state === 'queued').length;
 
   // Patch by the submit's stable id — shared with the queue entry — so a
@@ -73,7 +81,7 @@ export function CliTab({ contact, session, sessionChecked, pending, onPending }:
       if (guest !== 'admin') return; // §8: only an admin session may send (covers RebootStrip + retry, not just the prompt)
       const trimmed = text.trim();
       if (trimmed === '') return;
-      const cmd = resolveCommand(trimmed);
+      const cmd = resolveCommand(trimmed, commands);
       const id = newId();
       // History is pushed on submit (so ↑ recalls immediately); status patched
       // at settle by this same id, which the queue entry below also carries.
@@ -95,7 +103,7 @@ export function CliTab({ contact, session, sessionChecked, pending, onPending }:
       };
       setQueue((q) => enqueue(q, entry));
     },
-    [contact.publicKeyHex, guest],
+    [contact.publicKeyHex, guest, commands],
   );
 
   // Drain: start the next entry whenever nothing is sending and the radio is free.
@@ -205,6 +213,9 @@ export function CliTab({ contact, session, sessionChecked, pending, onPending }:
         radioSettings={radioSettings}
         hops={hops}
         guest={guest}
+        commands={commands}
+        nodeKind={nodeKind}
+        role={session?.role ?? null}
         blockedHint={radioBusy ? RADIO_BUSY_HINT : null}
         queuedCount={queuedCount}
         onSubmit={submit}

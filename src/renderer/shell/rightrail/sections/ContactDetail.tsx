@@ -60,6 +60,7 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
   const timeFormat = useStore((s) => s.appSettings.timeFormat);
   const setActiveKey = useStore((s) => s.setActiveKey);
   const setRepeaterAdminTab = useStore((s) => s.setRepeaterAdminTab);
+  const setRoomAdminKey = useStore((s) => s.setRoomAdminKey);
   const [blockOpen, setBlockOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   // Lazily measures the inbound hop count once the rail settles on this contact,
@@ -72,7 +73,7 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
   if (!rc) return <Placeholder label="unknown contact" />;
 
   const canMessage = rc.onRadio && (rc.kind === 'chat' || rc.kind === 'room');
-  const canAdminister = rc.onRadio && (rc.kind === 'repeater' || rc.kind === 'sensor');
+  const canAdminister = rc.onRadio && (rc.kind === 'repeater' || rc.kind === 'sensor' || rc.kind === 'room');
 
   // Run an API mutation that needs a live client; no-op when disconnected.
   async function act(fn: (c: ApiClient) => Promise<unknown>, ok: string) {
@@ -88,6 +89,8 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
   const rcKey = rc.key;
   function openRepeaterTab(tab: RepeaterAdminTab) {
     setRepeaterAdminTab(tab);
+    // A room opens as its posts; ask the main pane for its admin panel instead.
+    if (rc?.kind === 'room') setRoomAdminKey(rcKey);
     setActiveKey(rcKey);
   }
 
@@ -158,7 +161,7 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
         {canAdminister && (
           <>
             <CardActionButton icon={ThermometerSun} label="Telemetry" onClick={() => openRepeaterTab('telemetry')} />
-            {rc.kind === 'repeater' && (
+            {rc.kind !== 'sensor' && (
               <CardActionButton icon={ShieldCheck} label="Permissions" onClick={() => openRepeaterTab('acl')} />
             )}
             <CardActionButton icon={TerminalSquare} label="Remote mgmt" onClick={() => openRepeaterTab('cli')} />

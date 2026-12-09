@@ -29,6 +29,13 @@ export interface RepeaterAdminSlice {
   repeaterAdminTab: RepeaterAdminTab | null;
   setRepeaterAdminTab: (tab: RepeaterAdminTab | null) => void;
 
+  // A room server opens as its conversation; this names the room whose admin
+  // panel is showing instead (set by the contact card's Remote mgmt, cleared
+  // by the panel's Posts button or by navigating to anything else). Not
+  // persisted.
+  roomAdminKey: string | null;
+  setRoomAdminKey: (key: string | null) => void;
+
   // The repeater detail panel's currently-open tab, published so the right rail
   // can show the Neighbours list section when that tab is active. Persistent
   // (unlike the transient deep-link `repeaterAdminTab` above); cleared when the
@@ -59,11 +66,13 @@ export interface RepeaterAdminSlice {
 export const createRepeaterAdminSlice: SliceCreator<RepeaterAdminSlice> = (set) => ({
   repeaterStatusByKey: {},
   repeaterAdminTab: null,
+  roomAdminKey: null,
   repeaterAdminActiveTab: null,
   repeaterAdminSessionRev: 0,
   neighbours: NB_DEFAULTS,
 
   setRepeaterAdminTab: (tab) => set(() => ({ repeaterAdminTab: tab })),
+  setRoomAdminKey: (key) => set(() => ({ roomAdminKey: key })),
   bumpRepeaterAdminSessionRev: () => set((s) => ({ repeaterAdminSessionRev: s.repeaterAdminSessionRev + 1 })),
   setRepeaterAdminActiveTab: (tab) =>
     set((s) => ({
