@@ -481,8 +481,9 @@ async function subscribeNow(e: Entry): Promise<void> {
     const message = errorMessage(err);
     log.warn(`telemetry subscription to ${e.nodeKey.slice(0, 12)} failed: ${message}`);
     if (isTimeoutError(err)) {
-      // Only the reply may have been lost: the node may hold the lease.
-      e.unconfirmedUntil = Math.max(e.unconfirmedUntil ?? 0, now + SUBSCRIBE_MAX_SECS * 1000);
+      // Only the reply may have been lost: the node may hold the lease,
+      // started any time up to now (as the library counts it).
+      e.unconfirmedUntil = Math.max(e.unconfirmedUntil ?? 0, Date.now() + SUBSCRIBE_MAX_SECS * 1000);
     }
     if (err instanceof Errors.TelemetrySubscribeRefusedError) {
       stop(e, 'refused', COPY.refused);

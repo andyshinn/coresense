@@ -414,6 +414,8 @@ describe('stopping after an unanswered subscribe', () => {
     logIn();
     setTelemetrySubscription(PK, BATTERY);
     await flush();
+    // The node may apply it any time before the timeout is seen.
+    await vi.advanceTimersByTimeAsync(20_000);
     fake.subscribes[0].reply.reject(new Error('binary request timed out after 20000ms'));
     await flush();
     expect(telemetrySubscriptionStatus(PK)).toMatchObject({ phase: 'stopped', lastError: { code: 'noReply' } });
@@ -444,6 +446,16 @@ describe('stopping after an unanswered subscribe', () => {
 
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(telemetrySubscriptionStatus(PK)).toBeNull();
+  });
+
+  it('counts the unanswered lease from the timeout, not the send', async () => {
+    const fake = await unanswered();
+    // An hour after the send, but inside an hour of the timeout.
+    await vi.advanceTimersByTimeAsync(HOUR - 10_000);
+
+    clearTelemetrySubscription(PK);
+    await flush();
+    expect(fake.session.unsubscribeTelemetry).toHaveBeenCalledWith(KEY);
   });
 
   it('sends nothing once the unanswered lease would have ended', async () => {
