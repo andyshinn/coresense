@@ -96,6 +96,21 @@ describe('watch rows', () => {
     ]);
   });
 
+  it('keeps a chosen watch the newest reply lacks, so saving an edit doesn’t drop it', () => {
+    // A guest poll: base telemetry only, no temperature.
+    const readings = [{ ch: 1, typeId: 116, offset: 0, len: 4, value: 4.1 }];
+    const chosen = [
+      { channel: 1, type: 116, delta: 0.05 },
+      { channel: 2, type: 103, delta: 1 },
+    ];
+    const rows = watchRows(readings, false, chosen);
+    expect(rows.map((r) => [r.candidate.channel, r.candidate.type, r.checked, r.delta, r.latest])).toEqual([
+      [1, 116, true, '0.05', '4.10 V'],
+      [2, 103, true, '1', 'not in the latest reply'],
+    ]);
+    expect(watchesFromRows(rows)).toEqual(chosen);
+  });
+
   it('an empty threshold is not a number', () => {
     const rows = watchRows(null, false, null).map((r) => ({ ...r, delta: ' ' }));
     expect(Number.isNaN(watchesFromRows(rows)[0].delta)).toBe(true);

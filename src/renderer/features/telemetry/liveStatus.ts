@@ -116,7 +116,8 @@ export function watchRows(
   const source: Reading[] =
     readings && readings.length > 0 ? [...readings] : [{ ch: 1, typeId: 116, offset: 0, len: 4, value: Number.NaN }];
   const picked = chosen ?? defaultWatches();
-  return watchCandidates(source, isSensor).map((candidate) => {
+  const candidates = watchCandidates(source, isSensor);
+  const rows = candidates.map((candidate): WatchRow => {
     const reading = source.find((r) => r.ch === candidate.channel && r.typeId === candidate.type) as Reading;
     const described = describeReading(reading, source);
     const hit = candidate.unavailable
@@ -131,6 +132,22 @@ export function watchRows(
       delta: String(hit?.delta ?? candidate.defaultDelta),
     };
   });
+  // A watch the subscription holds but the newest reply lacks (a guest poll
+  // sees base telemetry only, say) stays in the form, ticked, so saving an
+  // edit elsewhere doesn't silently drop it.
+  for (const w of chosen ?? []) {
+    if (candidates.some((c) => c.channel === w.channel && c.type === w.type)) continue;
+    const reading: Reading = { ch: w.channel, typeId: w.type, offset: 0, len: 0, value: Number.NaN };
+    rows.push({
+      candidate: { channel: w.channel, type: w.type, value: null, unavailable: null, defaultDelta: w.delta },
+      label: `${describeReading(reading, [reading]).label} · ch ${w.channel}`,
+      latest: 'not in the latest reply',
+      unit: WATCH_TYPES[w.type]?.unit ?? '',
+      checked: true,
+      delta: String(w.delta),
+    });
+  }
+  return rows;
 }
 
 /** The thresholds a form state asks for, in the node's order. NaN for a

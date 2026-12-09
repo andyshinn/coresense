@@ -407,6 +407,55 @@ describe('stopping', () => {
   });
 });
 
+describe('stopping after an unanswered subscribe', () => {
+  /** A node that may have applied the SUBSCRIBE and lost only its reply. */
+  async function unanswered() {
+    const fake = fakeSession();
+    logIn();
+    setTelemetrySubscription(PK, BATTERY);
+    await flush();
+    fake.subscribes[0].reply.reject(new Error('binary request timed out after 20000ms'));
+    await flush();
+    expect(telemetrySubscriptionStatus(PK)).toMatchObject({ phase: 'stopped', lastError: { code: 'noReply' } });
+    return fake;
+  }
+
+  it('still sends UNSUBSCRIBE, then forgets the node', async () => {
+    const fake = await unanswered();
+
+    clearTelemetrySubscription(PK);
+    await flush();
+    expect(fake.session.unsubscribeTelemetry).toHaveBeenCalledWith(KEY);
+    expect(telemetrySubscriptionStatus(PK)).toMatchObject({ wanted: false, phase: 'unsubscribing' });
+
+    fake.unsubscribes[0].resolve();
+    await flush();
+    expect(telemetrySubscriptionStatus(PK)).toBeNull();
+  });
+
+  it('reports a failed UNSUBSCRIBE until the unanswered lease would have ended', async () => {
+    const fake = await unanswered();
+    clearTelemetrySubscription(PK);
+    await flush();
+
+    fake.unsubscribes[0].reject(new Error('binary request timed out after 20000ms'));
+    await flush();
+    expect(telemetrySubscriptionStatus(PK)).toMatchObject({ wanted: false, lastError: { code: 'unsubscribeFailed' } });
+
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(telemetrySubscriptionStatus(PK)).toBeNull();
+  });
+
+  it('sends nothing once the unanswered lease would have ended', async () => {
+    const fake = await unanswered();
+    await vi.advanceTimersByTimeAsync(HOUR);
+
+    expect(clearTelemetrySubscription(PK)).toBeNull();
+    await flush();
+    expect(fake.session.unsubscribeTelemetry).not.toHaveBeenCalled();
+  });
+});
+
 describe('disconnects and restarts', () => {
   it('drops the lease on a link drop and waits for the next login, not the reconnect', async () => {
     const fake = fakeSession();

@@ -102,6 +102,17 @@ describe('LiveUpdates', () => {
     expect(screen.getByTestId('live-updates-status').textContent).toMatch(/Needs companion firmware v1\.18/);
   });
 
+  it('still lets a saved subscription be turned off on an older companion', async () => {
+    radio(13);
+    useStore.setState({ telemetrySubscriptions: { [PK]: sub({ phase: 'stopped', lease: null }) } });
+    render(<LiveUpdates contact={node} client={client} session={null} />);
+
+    expect((liveSwitch() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(liveSwitch());
+
+    await waitFor(() => expect(clearTelemetrySubscription).toHaveBeenCalledWith(client, node.key));
+  });
+
   it('offers a login while the node waits for one', () => {
     const onLogIn = vi.fn();
     useStore.setState({ telemetrySubscriptions: { [PK]: sub({ phase: 'waitingLogin', lease: null }) } });

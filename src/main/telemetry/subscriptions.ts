@@ -136,6 +136,10 @@ interface Entry {
   grantedThisLink: boolean;
   /** An UNSUBSCRIBE should go out. */
   unsubscribe: boolean;
+  /** A SUBSCRIBE went unanswered: the node may have applied it and lost
+   *  only the reply, so it may push until then (ms) without a lease we can
+   *  see. Turning live updates off unsubscribes while this lasts. */
+  unconfirmedUntil: number | null;
   /** The last try found no login: nothing is due until one arrives. */
   needsLogin: boolean;
   /** The request in progress (waiting for the lock or the reply). */
@@ -181,6 +185,7 @@ function newEntry(nodeKey: string): Entry {
     stopped: false,
     grantedThisLink: false,
     unsubscribe: false,
+    unconfirmedUntil: null,
     needsLogin: false,
     busy: null,
     running: false,
@@ -263,8 +268,14 @@ function publish(): void {
 }
 
 /** Drop an entry nothing wants and nothing is running out on. */
+/** An unwanted node whose UNSUBSCRIBE failed while an unanswered SUBSCRIBE
+ *  may still be live: kept, so the failure stays visible until then. */
+function holdsFailedStop(e: Entry, now = Date.now()): boolean {
+  return !e.wanted && e.lastError?.code === 'unsubscribeFailed' && e.unconfirmedUntil !== null && e.unconfirmedUntil > now;
+}
+
 function gc(e: Entry): void {
-  if (e.wanted || e.lease || e.unsubscribe || e.busy || e.running) return;
+  if (e.wanted || e.lease || e.unsubscribe || e.busy || e.running || holdsFailedStop(e)) return;
   if (e.timer) clearTimeout(e.timer);
   entries.delete(e.nodeKey);
 }
@@ -357,6 +368,20 @@ function schedule(e: Entry): void {
 function arm(e: Entry): void {
   if (e.timer) clearTimeout(e.timer);
   e.timer = null;
+  if (isConnected() && holdsFailedStop(e)) {
+    // Forget the node once the unanswered SUBSCRIBE can no longer be live.
+    e.timer = setTimeout(
+      () => {
+        e.timer = null;
+        e.unconfirmedUntil = null;
+        gc(e);
+        publish();
+      },
+      Math.max(0, (e.unconfirmedUntil as number) - Date.now()),
+    );
+    e.timer.unref?.();
+    return;
+  }
   if (!isConnected() || !e.wanted || e.stopped || e.needsLogin) return;
   const at = e.nextAttemptAt ?? (e.lease ? renewAt(e.lease) : null);
   if (at === null) return;
@@ -441,6 +466,8 @@ async function subscribeNow(e: Entry): Promise<void> {
     e.lastError = null;
     e.lapses = 0;
     e.grantedThisLink = true;
+    // The grant replaces whatever an unanswered SUBSCRIBE set up.
+    e.unconfirmedUntil = null;
     log.info(
       `telemetry subscription to ${e.nodeKey.slice(0, 12)}: ${sub.grantedSecs} s under "${sub.scopeName}" (${minDeltas.length} watched)`,
     );
@@ -453,6 +480,10 @@ async function subscribeNow(e: Entry): Promise<void> {
     }
     const message = errorMessage(err);
     log.warn(`telemetry subscription to ${e.nodeKey.slice(0, 12)} failed: ${message}`);
+    if (isTimeoutError(err)) {
+      // Only the reply may have been lost: the node may hold the lease.
+      e.unconfirmedUntil = Math.max(e.unconfirmedUntil ?? 0, now + SUBSCRIBE_MAX_SECS * 1000);
+    }
     if (err instanceof Errors.TelemetrySubscribeRefusedError) {
       stop(e, 'refused', COPY.refused);
     } else if (err instanceof Errors.UnknownContactError || /unknown contact/i.test(message)) {
@@ -477,6 +508,7 @@ async function unsubscribeNow(e: Entry): Promise<void> {
     // The library's `telemetrySubscriptionEnded` ('unsubscribed') clears the
     // lease when it tracked one; a node it didn't track has none here either.
     e.lease = null;
+    e.unconfirmedUntil = null;
     e.lastError = null;
   } catch (err) {
     if (!isConnected() || isDisconnectError(err)) return;
@@ -556,7 +588,8 @@ export function clearTelemetrySubscription(nodeKey: string): TelemetrySubscripti
   e.nextAttemptAt = null;
   e.lastError = null;
   const tracked = isConnected() && getSession?.().getTelemetrySubscription(`c:${nodeKey}`) != null;
-  e.unsubscribe = isConnected() && (e.lease !== null || e.busy !== null || tracked);
+  const unconfirmed = e.unconfirmedUntil !== null && e.unconfirmedUntil > Date.now();
+  e.unsubscribe = isConnected() && (e.lease !== null || e.busy !== null || tracked || unconfirmed);
   if (e.unsubscribe || e.running) schedule(e);
   else gc(e);
   publish();
@@ -641,6 +674,7 @@ export function onTelemetryLinkDown(): void {
     e.lease = null;
     e.grantedThisLink = false;
     e.unsubscribe = false;
+    e.unconfirmedUntil = null;
     e.nextAttemptAt = null;
     e.lapses = 0;
     if (!e.running) gc(e);

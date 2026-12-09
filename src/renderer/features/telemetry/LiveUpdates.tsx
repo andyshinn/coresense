@@ -122,7 +122,9 @@ export function LiveUpdates({ contact, client, session, onLogIn }: Props) {
           id="live-updates-switch"
           size="sm"
           checked={wanted || editing}
-          disabled={!!disabledReason || saving}
+          // Turning a saved subscription off stays possible on a radio too
+          // old to start one, so the preference can always be removed.
+          disabled={!client || saving || (!!disabledReason && !wanted)}
           onCheckedChange={onToggle}
           title={disabledReason ?? undefined}
         />
