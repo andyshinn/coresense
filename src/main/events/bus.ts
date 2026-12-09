@@ -84,6 +84,7 @@ export type BusEventMap = {
   messageState: [id: string, state: MessageState];
   messagePathHeard: [payload: { id: string; path: MessagePath; state: MessageState }];
   messagesDeleted: [payload: { key: string; ids: string[] }];
+  conversationRekeyed: [payload: { from: string; to: string; ids: string[] }];
   owner: [owner: Owner | null];
   appSettings: [settings: AppSettings];
   radioSettings: [settings: RadioSettings];
@@ -160,6 +161,7 @@ export const emit = {
   messageState: emitter('messageState'),
   messagePathHeard: emitter('messagePathHeard'),
   messagesDeleted: emitter('messagesDeleted'),
+  conversationRekeyed: emitter('conversationRekeyed'),
   owner: emitter('owner'),
   appSettings: emitter('appSettings'),
   radioSettings: emitter('radioSettings'),

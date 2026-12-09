@@ -67,6 +67,7 @@ const WS_FORWARDS: WsForwards = {
   messageState: (id, state) => ({ type: 'messageState', payload: { id, state } }),
   messagePathHeard: (payload) => ({ type: 'messagePathHeard', payload }),
   messagesDeleted: (payload) => ({ type: 'messagesDeleted', payload }),
+  conversationRekeyed: (payload) => ({ type: 'conversationRekeyed', payload }),
   owner: (owner) => ({ type: 'owner', payload: owner }),
   appSettings: (settings) => ({ type: 'appSettings', payload: settings }),
   radioSettings: (settings) => ({ type: 'radioSettings', payload: settings }),

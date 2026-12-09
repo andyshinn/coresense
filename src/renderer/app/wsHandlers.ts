@@ -1,3 +1,4 @@
+import { isActiveKey } from '../../shared/keys';
 import type { MenuAction, WsMessage } from '../../shared/types';
 import { notify } from '../lib/notify';
 import { useStore } from '../lib/store';
@@ -76,6 +77,23 @@ export function createWsMessageHandler(deps: WsMessageHandlerDeps): (msg: WsMess
       case 'messagesDeleted':
         s.removeMessages(msg.payload.key, msg.payload.ids);
         break;
+      case 'conversationRekeyed': {
+        // A placeholder sender became a known contact: its rows now live under
+        // the real key (a `messages` push for it follows). Drop them from the
+        // placeholder, carry its read marker and draft over, and follow the
+        // open conversation so it doesn't empty out under the user.
+        const { from, to, ids } = msg.payload;
+        s.removeMessages(from, ids);
+        const read = s.ui.lastReadByKey[from];
+        if (read) s.markRead(to, read);
+        const draft = s.drafts[from];
+        if (draft && !s.drafts[to]) {
+          s.setDraft(to, draft);
+          s.setDraft(from, '');
+        }
+        if (s.ui.activeKey === from && isActiveKey(to)) s.setActiveKey(to, { skipHistory: true });
+        break;
+      }
       case 'owner':
         s.applyOwner(msg.payload);
         break;

@@ -185,10 +185,16 @@ export interface MessagePath {
 }
 
 export interface MessageMeta {
-  /** @deprecated meshcore-ts never sets it; only older stored rows carry it.
-   *  Derive the hop count from `paths` (shared/messagePath.ts `relayHopCount` /
-   *  `firstPathStats`), which keeps this only as a legacy fallback. */
+  /** Relay count from the firmware's path_len byte, set by meshcore-ts on an
+   *  inbound DM or (since 0.11.0) channel message that arrived by flood; 0 =
+   *  heard straight from the sender. Its presence does NOT mean "DM": check
+   *  the message's `key`. Prefer `paths` where present (shared/messagePath.ts
+   *  `firstPathStats`), which falls back to this. */
   hops?: number;
+  /** Set by meshcore-ts when an inbound DM or channel message arrived
+   *  direct-routed (path_len 0xFF): the hop count is not recoverable, so
+   *  `hops` is absent. Not "zero hops". */
+  direct?: boolean;
   /** @deprecated Nothing writes it: the V3 message frames carry no RSSI (their
    *  bytes 2-3 are firmware-reserved), so every read is undefined. Populating it
    *  means correlating the 0x88 RX-log push (#33). Prefer `snr`. */

@@ -30,8 +30,9 @@ export function relayHopCount(path: MessagePath): number {
 /**
  * Stats from the first path seen (`meta.paths[0]`). Falls back to the bare
  * `meta.hops` count (with an unknown hash mode) for messages that arrived
- * without a correlated mesh observation — no current ingest path populates
- * that field, but stored messages from older builds may carry it.
+ * without a correlated mesh observation; meshcore-ts sets it from path_len on
+ * flood arrivals (DMs, and channel messages since 0.11.0). A direct-routed
+ * arrival (`meta.direct`) has no count, so it reads as unknown.
  */
 export function firstPathStats(message: Message): PathStats {
   const path = message.meta?.paths?.[0];

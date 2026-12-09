@@ -201,9 +201,15 @@ function wireMessages(session: MeshCoreSession): void {
     // Deleted by the user (only a pre-0.12 channel tombstone gets this far;
     // other deleted ids are suppressed inside the library). Drop it from the
     // library's store too and suppress the id, so it stays gone.
+    // Read before the write: a row whose key changes is a placeholder-sender
+    // DM the library just re-keyed to the real contact (meshcore-ts 0.11.0).
+    const previousKey = messagesStore.findById(m.id)?.key;
     if (!holder.recordLibMessage(m)) {
       session.state.removeMessage(m.id);
       return;
+    }
+    if (previousKey !== undefined && previousKey !== m.key) {
+      emit.conversationRekeyed({ from: previousKey, to: m.key, ids: [m.id] });
     }
     // An inbound DM is a reception from its sender. `noteHeard` filters the
     // cases that aren't: a channel post carries `name:<n>` rather than a pubkey,
