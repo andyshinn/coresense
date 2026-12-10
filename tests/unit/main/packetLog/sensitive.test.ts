@@ -57,7 +57,9 @@ function channelDataRecv(idx: number): Buffer {
   return Buffer.from([27, 0x28, 0, 0, idx, 0, 0x01, 0x00, 2, 0xde, 0xad]);
 }
 
-const kind = (p: RawPacket, channels = CHANNELS) => sensitivePacketKind(p, channels);
+/** Classify `p`; by default every channel in `channels` is confirmed on the radio. */
+const kind = (p: RawPacket, channels = CHANNELS, onRadio = new Set(channels.map((c) => c.key))) =>
+  sensitivePacketKind(p, { channels, onRadio });
 
 describe('sensitivePacketKind', () => {
   it('flags the private-key reply', () => {
@@ -86,6 +88,28 @@ describe('sensitivePacketKind', () => {
   it('treats a channel message on a slot the app does not know as private', () => {
     expect(kind(packet(channelMsgV3(7, 1, 'Bob: ?')))).toBe('privateChannel');
     expect(kind(packet(channelMsgV3(0, 1, 'Bob: ?')), [])).toBe('privateChannel');
+  });
+
+  it('trusts only the slots the connected radio has confirmed', () => {
+    // #test was on slot 2 of the last radio; this one has Team there, and has
+    // not reported the slot yet.
+    const stale: Channel[] = [
+      { key: 'ch:Public', name: 'Public', kind: 'public', secretHex: GROUP_TEXT_SECRET_HEX, idx: 0 },
+      { key: 'ch:#test', name: '#test', kind: 'hashtag', secretHex: HASHTAG_SECRET, idx: 2 },
+    ];
+    expect(kind(packet(channelMsgV3(2, 1, 'Bob: secret')), stale, new Set(['ch:Public']))).toBe('privateChannel');
+    // Once enumeration confirms Team in slot 2, #test's leftover idx can't make it look public.
+    const confirmed: Channel[] = [...stale, { ...CHANNELS[2], idx: 2 }];
+    expect(kind(packet(channelMsgV3(2, 1, 'Bob: secret')), confirmed, new Set(['ch:Public', 'ch:Team']))).toBe(
+      'privateChannel',
+    );
+    // Confirmed public slots still show; nothing confirmed at all hides channel traffic.
+    expect(kind(packet(channelMsgV3(0, 1, 'Bob: hi')), stale, new Set(['ch:Public']))).toBeNull();
+    expect(kind(packet(channelMsgV3(0, 1, 'Bob: hi')), stale, new Set())).toBe('privateChannel');
+  });
+
+  it('matches on-air packets against every private secret, confirmed on the radio or not', () => {
+    expect(kind(groupPacket(PRIVATE_SECRET), CHANNELS, new Set())).toBe('privateChannel');
   });
 
   it('flags the CHANNEL_INFO that carries a private channel’s secret, by the name the radio reports', () => {

@@ -21,6 +21,7 @@ import { resolveHttpPort } from './http-port';
 import { child, getLogBuffer } from './log';
 import { noteTransportState } from './node/nodeCache';
 import { sensitivePacketKind } from './packetLog/sensitive';
+import { existingProtocolSession } from './protocol';
 import { startContactAutoRefresh, stopContactAutoRefresh } from './state/contactRefresh';
 import { endContactWalk } from './state/contactWalk';
 import { stateHolder } from './state/holder';
@@ -261,7 +262,13 @@ export async function startServer(
     // traffic never reach the log: not the packets table, not any live window.
     // No placeholder row either. The bridge has its own bus subscriber and
     // still relays every frame to its clients.
-    if (!packetLog.hideSensitive || !sensitivePacketKind(p, holder.getChannels())) {
+    const hide =
+      packetLog.hideSensitive &&
+      sensitivePacketKind(p, {
+        channels: holder.getChannels(),
+        onRadio: new Set(existingProtocolSession()?.getDevicePresence()),
+      }) !== null;
+    if (!hide) {
       try {
         packetStore.record(p, packetLog.storedHistorySize);
       } catch (err) {

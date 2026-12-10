@@ -12,8 +12,12 @@
 //    RESP_CHANNEL_INFO that carries the channel's secret, and a GRP_TXT /
 //    GRP_DATA heard on air that is sealed with a private channel's secret.
 //
-// A channel message on a slot the app does not know yet counts as private
-// (fail closed). A group packet heard on air counts as private only when it
+// A channel message counts as private unless its slot is held by a channel the
+// CONNECTED radio has confirmed (session device presence, cleared on every
+// disconnect) and that channel is not private. Stored channels keep the slot
+// idx of whichever radio last had them, so two can claim one slot, or a slot can
+// point at another radio's channel: only presence says what the slot holds now.
+// A slot nothing confirmed yet fails closed. A group packet heard on air counts as private only when it
 // verifies against a private channel's secret: its 1-byte channel hash alone
 // collides with Public's once in 256 private channels, and matching on the hash
 // would then hide every Public post. A group packet on a channel the app does
@@ -53,7 +57,16 @@ function channelHashOf(secretHex: string): number | null {
   return secret.length ? createHash('sha256').update(secret).digest()[0] : null;
 }
 
-function companionKind(code: number, payload: readonly number[], channels: readonly Channel[]): SensitivePacketKind | null {
+/** What the classifier needs to know about channels. */
+export interface ChannelView {
+  /** The app's channel list (stateHolder().getChannels()). */
+  channels: readonly Channel[];
+  /** Keys of the channels the connected radio has confirmed holding
+   *  (SessionAdapter.getDevicePresence()). */
+  onRadio: ReadonlySet<string>;
+}
+
+function companionKind(code: number, payload: readonly number[], view: ChannelView): SensitivePacketKind | null {
   if (code === RESP.PRIVATE_KEY) return 'privateKey';
   if (code === RESP.CONTACT_MSG_RECV || code === RESP.CONTACT_MSG_RECV_V3) return 'directMessage';
   if (code === RESP.CHANNEL_INFO) {
@@ -68,8 +81,8 @@ function companionKind(code: number, payload: readonly number[], channels: reado
   const offset = CHANNEL_IDX_OFFSET[code];
   if (offset === undefined) return null;
   const idx = payload[offset];
-  const channel = idx === undefined ? undefined : channels.find((c) => c.idx === idx);
-  return !channel || channel.kind === 'private' ? 'privateChannel' : null;
+  const inSlot = view.channels.filter((c) => c.idx === idx && view.onRadio.has(c.key));
+  return inSlot.length === 0 || inSlot.some((c) => c.kind === 'private') ? 'privateChannel' : null;
 }
 
 function meshKind(payload: readonly number[], channels: readonly Channel[]): SensitivePacketKind | null {
@@ -92,9 +105,10 @@ function meshKind(payload: readonly number[], channels: readonly Channel[]): Sen
   return isPrivate ? 'privateChannel' : null;
 }
 
-/** The sensitive kind `p` is, or null for a packet the log may always show.
- *  `channels` is the app's channel list (stateHolder().getChannels()). */
-export function sensitivePacketKind(p: RawPacket, channels: readonly Channel[]): SensitivePacketKind | null {
-  if (p.kind === 'companion') return p.code === undefined ? null : companionKind(p.code, p.payloadBytes, channels);
-  return meshKind(p.payloadBytes, channels);
+/** The sensitive kind `p` is, or null for a packet the log may always show. */
+export function sensitivePacketKind(p: RawPacket, view: ChannelView): SensitivePacketKind | null {
+  if (p.kind === 'companion') return p.code === undefined ? null : companionKind(p.code, p.payloadBytes, view);
+  // Every known private secret, on the radio or not: a packet heard on air is
+  // matched by its MAC, which no stale slot can confuse.
+  return meshKind(p.payloadBytes, view.channels);
 }

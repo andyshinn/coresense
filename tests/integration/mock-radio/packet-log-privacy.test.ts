@@ -214,6 +214,33 @@ describe.each([false, true])('the Packet Log with Hide sensitive packets %s', (h
   });
 });
 
+describe('Hide sensitive packets with a stale slot in storage', () => {
+  test('a stored hashtag channel left on Team’s slot by another radio does not unhide Team', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    const alice = world.companion({ name: 'Alice', channels: ['Public', TEAM] });
+    world.link(radio, alice, DEFAULT_LINK);
+    const { app, live, stored } = await connectWithPacketLog(transport, true);
+    // What storage holds after using another radio that had #old in slot 1:
+    // the channel keeps that idx, though this radio never reported it.
+    const holder = stateHolder();
+    holder.setChannels([
+      { key: 'ch:#old', name: '#old', kind: 'hashtag', idx: TEAM_IDX, secretHex: 'ab'.repeat(16) },
+      ...holder.getChannels(),
+    ]);
+
+    await world.play((s) => s.channelPost({ from: alice, channel: 'Team', text: 'team only' }).wait('3s'));
+
+    expect(app.channelMessages('Team').map((m) => m.body)).toEqual(['team only']);
+    for (const rows of [await live(), stored()]) {
+      expect(channelMsgs(rows, TEAM_IDX)).toEqual([]);
+      expect(rows.some((p) => Buffer.from(p.hex, 'hex').includes('team only'))).toBe(false);
+    }
+  });
+});
+
 describe('Hide sensitive packets, switched while connected', () => {
   test('takes effect on the next packet, both ways', async ({ world, radio, transport }) => {
     const alice = world.companion({ name: 'Alice' });

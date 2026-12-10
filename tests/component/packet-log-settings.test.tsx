@@ -1,8 +1,24 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LivePacket, useStore } from '@/lib/store';
 import { PacketLogSection } from '@/panels/settings/PacketLogSection';
 import { DEFAULT_UI_STATE, PACKET_LOG_BOUNDS } from '../../src/shared/types';
+
+// Save waits for the ui-state write to land; the persistence hook isn't mounted
+// here, so stand in for it. `flushes` records the packetLog each flush carries.
+const persistence = vi.hoisted(() => ({
+  flushes: [] as unknown[],
+  gate: null as Promise<void> | null,
+}));
+vi.mock('@/app/useUiStatePersistence', async () => {
+  const { useStore } = await import('@/lib/store');
+  return {
+    flushUiState: () => {
+      persistence.flushes.push(useStore.getState().ui.packetLog);
+      return persistence.gate ?? Promise.resolve();
+    },
+  };
+});
 
 const packet = (i: number): LivePacket => ({
   id: `pkt-${i}`,
@@ -17,6 +33,8 @@ const packet = (i: number): LivePacket => ({
 
 beforeEach(() => {
   useStore.setState({ ui: structuredClone(DEFAULT_UI_STATE), packets: [] });
+  persistence.flushes = [];
+  persistence.gate = null;
 });
 
 // NumberInput doesn't forward an aria-label and Row's label isn't
@@ -126,6 +144,63 @@ describe('PacketLogSection', () => {
         });
       });
       expect(toggle().checked).toBe(true);
+    });
+
+    const remote = (packetLog: Partial<typeof DEFAULT_UI_STATE.packetLog>) =>
+      act(() => {
+        useStore.getState().applyUiState({
+          ...DEFAULT_UI_STATE,
+          packetLog: { ...useStore.getState().ui.packetLog, ...packetLog },
+        });
+      });
+
+    it('is not turned back off by saving a retention edit made before another window turned it on', () => {
+      render(<PacketLogSection />);
+      fireEvent.change(liveInput(), { target: { value: '500' } });
+      remote({ hideSensitive: true });
+
+      // The pending edit stays; the remote change shows.
+      expect((liveInput() as HTMLInputElement).value).toBe('500');
+      expect(toggle().checked).toBe(true);
+
+      fireEvent.click(saveButton());
+      expect(useStore.getState().ui.packetLog).toEqual({
+        ...DEFAULT_UI_STATE.packetLog,
+        liveBufferSize: 500,
+        hideSensitive: true,
+      });
+    });
+
+    it('keeps a pending toggle while another window changes retention', () => {
+      render(<PacketLogSection />);
+      fireEvent.click(toggle());
+      remote({ storedHistorySize: 9_000 });
+
+      expect(toggle().checked).toBe(true);
+      expect((storedInput() as HTMLInputElement).value).toBe('9000');
+
+      fireEvent.click(saveButton());
+      expect(useStore.getState().ui.packetLog).toEqual({
+        ...DEFAULT_UI_STATE.packetLog,
+        storedHistorySize: 9_000,
+        hideSensitive: true,
+      });
+    });
+
+    it('finishes saving only once the write to main has landed', async () => {
+      let land = () => {};
+      persistence.gate = new Promise<void>((resolve) => {
+        land = resolve;
+      });
+      render(<PacketLogSection />);
+      fireEvent.click(toggle());
+      fireEvent.click(saveButton());
+
+      // The flush carries the new setting, and Save stays busy until it lands.
+      expect(persistence.flushes).toEqual([{ ...DEFAULT_UI_STATE.packetLog, hideSensitive: true }]);
+      expect(await screen.findByText('Saving…')).toBeTruthy();
+      await act(async () => land());
+      expect(await screen.findByText('Save')).toBeTruthy();
     });
   });
 });

@@ -1,6 +1,8 @@
 import { ScrollText } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { normalizePacketLog } from '../../../shared/packetLog';
 import { PACKET_LOG_BOUNDS, type UiState } from '../../../shared/types';
+import { flushUiState } from '../../app/useUiStatePersistence';
 import { NumberInput, Row, Toggle } from '../../components/settings/Field';
 import { SettingsSection } from '../../components/settings/SettingsSection';
 import { useStore } from '../../lib/store';
@@ -22,22 +24,50 @@ const eqPacketLog = (a: PacketLogSettings, b: PacketLogSettings) =>
 export function PacketLogSection() {
   const saved = useStore((s) => s.ui.packetLog);
   const setPacketLogSettings = useStore((s) => s.setPacketLogSettings);
-  const { draft, setDraft, sectionProps } = useSettingsSection({
+  // The fields the user has edited since the draft was last clean. Only those
+  // are taken from the draft: every other field follows `saved`, so another
+  // window's change (say, turning Hide sensitive packets on) is neither shown
+  // stale here nor reverted by saving an unrelated retention edit.
+  const touched = useRef(new Set<keyof PacketLogSettings>());
+  const { draft, setDraft, dirty, sectionProps } = useSettingsSection({
     id: 'extra-packetlog',
     saved,
     eq: eqPacketLog,
     onSave: async (d) => {
+      const edits = Object.fromEntries([...touched.current].map((k) => [k, d[k]]));
       // The same normalisation main applies where UiState enters (floor, then
       // clamp into PACKET_LOG_BOUNDS), so what the draft shows is what main keeps.
-      const next = normalizePacketLog(d);
+      const next = normalizePacketLog({ ...useStore.getState().ui.packetLog, ...edits });
+      touched.current.clear();
       setPacketLogSettings(next);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
       // holding the out-of-range number — stuck "Unsaved" against a value it
       // never had. Runs on click, long after setDraft is initialised.
       setDraft(next);
+      // Save finishes once main has the setting, not on the next coalesced
+      // write: until then main still logs what the user just chose to hide.
+      await flushUiState();
     },
   });
+
+  // useSectionDraft keeps a dirty draft whole; rebase its untouched fields
+  // onto every new saved value.
+  useEffect(() => {
+    setDraft((d) => {
+      const edits = Object.fromEntries([...touched.current].map((k) => [k, d[k]]));
+      const rebased = { ...saved, ...edits };
+      return eqPacketLog(rebased, d) ? d : rebased;
+    });
+  }, [saved, setDraft]);
+  useEffect(() => {
+    if (!dirty) touched.current.clear();
+  }, [dirty]);
+
+  const edit = <K extends keyof PacketLogSettings>(key: K, value: PacketLogSettings[K]) => {
+    touched.current.add(key);
+    setDraft((s) => ({ ...s, [key]: value }));
+  };
 
   return (
     <SettingsSection
@@ -56,7 +86,7 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.liveBufferSize.min}
             max={PACKET_LOG_BOUNDS.liveBufferSize.max}
             step={100}
-            onChange={(v) => setDraft((s) => ({ ...s, liveBufferSize: v }))}
+            onChange={(v) => edit('liveBufferSize', v)}
           />
         }
       />
@@ -70,7 +100,7 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.storedHistorySize.min}
             max={PACKET_LOG_BOUNDS.storedHistorySize.max}
             step={1000}
-            onChange={(v) => setDraft((s) => ({ ...s, storedHistorySize: v }))}
+            onChange={(v) => edit('storedHistorySize', v)}
           />
         }
       />
@@ -78,7 +108,7 @@ export function PacketLogSection() {
         label="Hide sensitive packets"
         description="Leave the radio's private key, direct messages and private-channel traffic out of the log, on screen and on disk. Applies to packets received from now on; clear the log to remove earlier ones."
         changed={draft.hideSensitive !== saved.hideSensitive}
-        control={<Toggle checked={draft.hideSensitive} onChange={(v) => setDraft((s) => ({ ...s, hideSensitive: v }))} />}
+        control={<Toggle checked={draft.hideSensitive} onChange={(v) => edit('hideSensitive', v)} />}
       />
     </SettingsSection>
   );
