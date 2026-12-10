@@ -492,16 +492,7 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       expect(app.dms(senders[0])).toHaveLength(1);
     });
 
-    // PINNED BUG. Decided by the user: once a later drain tips the backlog past
-    // five conversations, the combined "CoreSense" summary REPLACES the
-    // per-conversation summaries already on screen — they are removed, not left
-    // beside it. Today the router only posts summary:__all__ and the earlier
-    // summary:<key> notifications stay up, so the backlog shows twice.
-    //
-    // A plain test rather than test.fails, so that a setup or teardown error
-    // still fails it: only the last assertion is inverted. When the router is
-    // fixed it fails there; change `.not.toEqual` to `.toEqual` then.
-    test('a later drain that tips the backlog past five conversations posts one combined summary (replacing the others: pinned bug)', async ({
+    test('a later drain that tips the backlog past five conversations posts one combined summary', async ({
       world,
       radio,
     }) => {
@@ -515,8 +506,21 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       });
       expect(os.onScreen).toContain('summary:__all__');
       expect(os.badge).toBe(6);
-      // Intended: toEqual(['summary:__all__']).
-      expect(os.onScreen).not.toEqual(['summary:__all__']);
+    });
+
+    // Decided by the user: once a later drain tips the backlog past five
+    // conversations, the combined "CoreSense" summary REPLACES the
+    // per-conversation summaries already on screen — they are removed, not left
+    // beside it. Today the router only posts summary:__all__; the earlier
+    // summary:<key> notifications stay up, so the backlog shows twice. The
+    // setup is checked by the test above; this one asserts only the outcome.
+    test.fails('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
+      world,
+      radio,
+    }) => {
+      const { os } = await tipBacklogPastFive({ world, radio });
+
+      expect(os.onScreen).toEqual(['summary:__all__']);
     });
 
     test('clicking a backlog summary opens the conversation at its first unread', async ({ world, radio }) => {
