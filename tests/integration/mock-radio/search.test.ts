@@ -3,7 +3,7 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
 import { channelKey } from '../../../src/shared/conversationKey';
-import type { SearchOptions, SearchResults } from '../../../src/shared/types';
+import type { DiscoveredContact, Message, SearchOptions, SearchResults } from '../../../src/shared/types';
 import {
   connectApp,
   DEFAULT_LINK,
@@ -404,6 +404,52 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       const { alice, byName } = await removeAliceFromRadio({ world, radio, transport });
 
       expect(messageHits(byName)).toEqual([[keyOf(alice), 'keep this thread']]);
+    });
+
+    // What the renderer does with that hit: open the conversation (read-only
+    // while no contact holds its key, named from the discovered pool), add the
+    // node back, and message it. The view swaps back to the normal DM view on
+    // an exact key match, so the returning contact must carry the hit's key.
+    test('a removed contact’s DMs open from search, and messaging works again once it is added back', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, alice, byName } = await removeAliceFromRadio({ world, radio, transport });
+      const [hit] = byName.messages;
+      const contactKeys = () =>
+        stateHolder()
+          .getContacts()
+          .map((c) => c.key);
+      const discoveredAlice = async () => {
+        const res = await app.get('/api/discovered-contacts');
+        return (res.body as DiscoveredContact[]).find((d) => d.key === hit.key);
+      };
+
+      expect(hit.key).toBe(keyOf(alice));
+      expect(contactKeys()).not.toContain(hit.key);
+      // Open: the history loads with no contact behind it, and the pool still names her.
+      const opened = await app.get(`/api/messages/${encodeURIComponent(hit.key)}`);
+      expect(opened.status).toBe(200);
+      expect((opened.body as Message[]).map((m) => m.body)).toEqual(['keep this thread']);
+      expect(await discoveredAlice()).toMatchObject({ name: 'Alice', onRadio: false, blocked: false });
+
+      // Add back, the way the view's button does.
+      const added = await app.settle(app.post(`/api/contacts/${pathKey(alice)}/add-to-radio`));
+      expect(added.status).toBe(200);
+      expect(radio.state.findContact(alice.publicKey)?.name).toBe('Alice');
+      expect(contactKeys()).toContain(hit.key);
+      expect(await discoveredAlice()).toMatchObject({ onRadio: true });
+
+      // The conversation works again: a send reaches her and is acked, in the same history.
+      const sent = await app.send(hit.key, 'back on the radio');
+      await app.advance(5_000);
+      expect(sent.status).toBe(200);
+      expect(alice.messages.map((m) => m.text)).toEqual(['back on the radio']);
+      expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([
+        ['keep this thread', 'received'],
+        ['back on the radio', 'ack'],
+      ]);
     });
 
     test('a contact another client removed from the radio leaves the app’s contacts after the next sync', async ({

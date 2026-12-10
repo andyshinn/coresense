@@ -1,11 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
 import { Activity, DoorOpen, MessageCircle, Radio } from 'lucide-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import type { Contact } from '../../shared/types';
 import { Composer, type ComposerHandle } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
 import { RssiChip } from '../components/RssiChip';
-import { useJumpBackfill } from '../hooks/useJumpBackfill';
+import { useConversationHistory } from '../hooks/useConversationHistory';
 import { api } from '../lib/api';
 import { useApiClient } from '../lib/apiClientContext';
 import { notify } from '../lib/notify';
@@ -37,32 +37,13 @@ export function DMView({ contact }: Props) {
   const setPendingJump = useStore((s) => s.setPendingJump);
   const appSettings = useStore((s) => s.appSettings);
   const radioSettings = useStore((s) => s.radioSettings);
-  const applyMessages = useStore((s) => s.applyMessages);
   const toggleRightRail = useStore((s) => s.toggleRightRail);
   const rightOpen = useStore((s) => s.ui.rightOpen);
   const lastReadMs = useStore((s) => s.ui.lastReadByKey[contact.key] ?? 0);
   const markRead = useStore((s) => s.markRead);
   const composerRef = useRef<ComposerHandle>(null);
 
-  useEffect(() => {
-    if (!client) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const msgs = await api.getMessages(client, contact.key);
-        if (!cancelled) applyMessages(contact.key, msgs);
-      } catch {
-        // non-fatal; WS push will catch us up
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [client, contact.key, applyMessages]);
-
-  // A search hit older than the trailing window above has no row to scroll to
-  // until this pulls the history around it.
-  useJumpBackfill(contact.key, pendingJumpMid);
+  useConversationHistory(contact.key);
 
   const onSend = useCallback(
     async (body: string) => {

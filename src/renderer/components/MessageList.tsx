@@ -44,6 +44,14 @@ interface Props {
    *  brief highlight, then call onJumpConsumed so the parent clears state. */
   jumpToId?: string | null;
   onJumpConsumed?: () => void;
+  /** What an empty conversation says. Defaults to an invitation to send, which
+   *  is wrong where sending isn't possible. */
+  emptyText?: string;
+  /** False where the history is read-only: no Delete in the right-click menu
+   *  and no delete confirmation on rows. (The quick bar's overflow menu also
+   *  offers Delete, but it only mounts with `onReact`, which such a view omits.)
+   *  Defaults to true. */
+  allowDelete?: boolean;
 }
 
 interface RowContext {
@@ -66,6 +74,8 @@ interface RowContext {
   onContextMenu: (m: Message, e: React.MouseEvent) => void;
   /** True while the right-click menu is open, so rows drop their hover bar. */
   contextMenuOpen: boolean;
+  emptyText: string;
+  allowDelete: boolean;
 }
 
 interface MessageMenuState {
@@ -128,15 +138,18 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
       contextMenuOpen={context.contextMenuOpen}
       onMacro={stale ? undefined : context.onMacro}
       onResend={stale ? undefined : context.onResend}
+      canDelete={context.allowDelete}
     />
   );
 };
 
-const EmptyState = () => (
+const EmptyText = ({ text }: { text: string }) => (
   <div className="flex h-full items-center justify-center px-6 text-center text-xs text-cs-text-dim">
-    <p>No messages yet. Send one to start the conversation.</p>
+    <p>{text}</p>
   </div>
 );
+// Virtuoso hands its EmptyPlaceholder only the row context.
+const EmptyState = ({ context }: { context: RowContext }) => <EmptyText text={context.emptyText} />;
 
 export function MessageList({
   conversationKey,
@@ -153,6 +166,8 @@ export function MessageList({
   onMacro,
   jumpToId,
   onJumpConsumed,
+  emptyText = 'No messages yet. Send one to start the conversation.',
+  allowDelete = true,
 }: Props) {
   const setActiveKey = useStore((s) => s.setActiveKey);
   const windowFocused = useStore((s) => s.windowFocused);
@@ -476,10 +491,12 @@ export function MessageList({
     onResend,
     onContextMenu: handleContextMenu,
     contextMenuOpen: menu != null,
+    emptyText,
+    allowDelete,
   };
 
   if (visibleMessages.length === 0 && !initialItemsRef.current?.length) {
-    return <EmptyState />;
+    return <EmptyText text={emptyText} />;
   }
 
   return (
@@ -520,10 +537,12 @@ export function MessageList({
                 onResend,
                 onViewContact: (key) => setActiveKey(key),
                 onBlock: setBlockPrefill,
-                onDelete: (m) => {
-                  setMenu(null);
-                  useStore.getState().setPendingDeleteMessageId(m.id);
-                },
+                onDelete: allowDelete
+                  ? (m) => {
+                      setMenu(null);
+                      useStore.getState().setPendingDeleteMessageId(m.id);
+                    }
+                  : undefined,
                 senderName,
               })}
               onClose={() => setMenu(null)}
