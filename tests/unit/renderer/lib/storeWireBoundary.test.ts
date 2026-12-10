@@ -67,6 +67,27 @@ function minimalSnapshot(): HydrateSnapshot {
   };
 }
 
+describe('hydrate: the owner and its link', () => {
+  it('keeps the link the owner came from, not the one connected now', () => {
+    useStore.getState().hydrate({
+      ...minimalSnapshot(),
+      transport: { state: 'connected', deviceId: 'tcp:10.0.0.7:5000' },
+      owner: { name: 'Pocket', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abababababab' },
+      ownerDeviceId: 'a4c138f0e1d2',
+    });
+    expect(useStore.getState().ownerDeviceId).toBe('a4c138f0e1d2');
+  });
+
+  it('pairs the owner with no link when main predates the field', () => {
+    useStore.getState().hydrate({
+      ...minimalSnapshot(),
+      transport: { state: 'connected', deviceId: 'tcp:10.0.0.7:5000' },
+      owner: { name: 'Pocket', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abababababab' },
+    });
+    expect(useStore.getState().ownerDeviceId).toBeUndefined();
+  });
+});
+
 describe('hydrate from an older main', () => {
   it('falls back to defaults for every field such a main may predate', () => {
     useStore.getState().hydrate(minimalSnapshot());

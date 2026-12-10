@@ -30,6 +30,7 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
       bridge: bridgeStatus(),
       transport: { state: t.state, deviceId: t.deviceId },
       owner: holder.getOwner(),
+      ownerDeviceId: holder.getOwnerDeviceId(),
       channels: holder.getChannels(),
       channelPresence: protocolSession().getDevicePresence(),
       syncProgress: protocolSession().getSyncProgress(),

@@ -10,6 +10,17 @@ export interface BleDevice {
   rssi: number;
 }
 
+/** A WiFi companion radio found on the LAN by mDNS (`_meshcore._tcp`). */
+export interface WifiRadio {
+  /** The transport device id: `tcp:<host>:<port>`. */
+  id: string;
+  /** The radio's node name (TXT `node-name`), else the mDNS instance name. */
+  name: string;
+  host: string;
+  port: number;
+  firmwareVersion: string | null;
+}
+
 // Default TCP ports for the bridge listener. Dev and prod use different ports
 // so a developer can run an installed build alongside `pnpm start` without
 // fighting over the same port. The values are also the seed for

@@ -21,6 +21,8 @@ import started from 'electron-squirrel-startup';
 import { errorMessage } from '../shared/errors';
 import { IPC, type IpcSyncReplies } from '../shared/ipc';
 import { planBridgeBinding } from '../shared/ports';
+import { formatTcpDeviceId, parseHostPort } from '../shared/tcpTarget';
+import type { BridgeStatus } from '../shared/types';
 import { applyAboutPanel } from './about';
 import { getApiKey } from './api/middleware/auth';
 import { blockingStore } from './blocking/store';
@@ -45,6 +47,7 @@ import { closeDb } from './storage/db';
 import { optimizeFts } from './storage/search';
 import { flushSettings } from './storage/settings';
 import { transportManager } from './transport/manager';
+import { ownBridgeRefusal } from './transport/ownBridge';
 import { installStartupTransport } from './transport/select';
 import { startUpdates } from './updates/wiring';
 import { withTimeout } from './util/async';
@@ -206,11 +209,34 @@ async function bootstrap() {
       .getTransport()
       ?.connect('replay')
       .catch((err) => log.warn(`replay transport connect failed: ${errorMessage(err)}`));
+  } else if (process.env.CORESENSE_TCP_RADIO) {
+    // Connect to a WiFi radio (`host` or `host:port`) at launch. The e2e suite
+    // uses it to attach the app to a mock radio's TCP server; it works for any
+    // WiFi companion radio. Same timing constraint as the replay above.
+    connectTcpRadioFromEnv(process.env.CORESENSE_TCP_RADIO, bridgeHandle.getStatus());
   }
   startNotifications();
   startUpdates();
 
   createWindow();
+}
+
+function connectTcpRadioFromEnv(value: string, bridge: BridgeStatus) {
+  const target = parseHostPort(value);
+  if (!target) {
+    log.warn(`CORESENSE_TCP_RADIO is not a host or host:port: ${JSON.stringify(value)}`);
+    return;
+  }
+  const deviceId = formatTcpDeviceId(target);
+  const refusal = ownBridgeRefusal(deviceId, bridge);
+  if (refusal) {
+    log.warn(`CORESENSE_TCP_RADIO not connected: ${refusal}`);
+    return;
+  }
+  transportManager
+    .getTransport()
+    ?.connect(deviceId)
+    .catch((err) => log.warn(`WiFi radio connect failed: ${errorMessage(err)}`));
 }
 
 function hardenSession() {
@@ -480,9 +506,10 @@ app.on('ready', () => {
  */
 function reportFatalStartupError(err: unknown): void {
   log.fatal(`failed to start: ${err instanceof Error ? (err.stack ?? err.message) : errorMessage(err)}`);
-  // Automated runs (the Playwright harness sets CORESENSE_FAKE_TRANSPORT) must
-  // never block on a modal nobody can dismiss.
-  if (process.env.CORESENSE_FAKE_TRANSPORT) return;
+  // Automated runs must never block on a modal nobody can dismiss. The
+  // Playwright harness sets CORESENSE_E2E on every launch — replay, a
+  // mock radio over TCP, or no radio at all.
+  if (process.env.CORESENSE_E2E || process.env.CORESENSE_FAKE_TRANSPORT) return;
   try {
     dialog.showErrorBox('CoreSense could not start', errorMessage(err) || String(err));
   } catch {

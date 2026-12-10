@@ -34,7 +34,7 @@ export function ContactSubItem({
         className={ACTIVE_BUTTON_CLASS}
         asChild
       >
-        <button type="button">
+        <button type="button" data-testid="contact-nav-item" data-contact-key={contact.key}>
           <Icon />
           <span className="flex-1 truncate">{contact.name}</span>
           <NavRowTrailing unread={unread} showUnread={showUnread} muted={contact.muted} pinned={pinned} />

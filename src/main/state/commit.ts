@@ -14,6 +14,7 @@ import type {
 } from '../../shared/types';
 import { emit } from '../events/bus';
 import { noteIdentity, noteOwner, noteRadioSlice } from '../node/nodeCache';
+import { transportManager } from '../transport/manager';
 import { stateHolder } from './holder';
 
 /** Write a state slice and broadcast it, the pairing every writer of these
@@ -24,7 +25,7 @@ import { stateHolder } from './holder';
  *  their callers. */
 export const commit = {
   owner(next: Owner | null): void {
-    stateHolder().setOwner(next);
+    stateHolder().setOwner(next, transportManager.getState().deviceId);
     emit.owner(next);
     noteOwner(next);
   },

@@ -2,12 +2,17 @@
 // (BleConnect.tsx) so My Node can compose them into its connection card.
 // Scanning, connecting and disconnecting still go through App.tsx's handlers.
 
-import { Bluetooth, LoaderCircle, Radio, Wifi } from 'lucide-react';
-import { useEffect } from 'react';
-import type { BleDevice, TransportState } from '../../../shared/types';
+import { Bluetooth, LoaderCircle, Radio, Search, Wifi } from 'lucide-react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
+import { formatHostPort, formatTcpDeviceId, MESHCORE_TCP_DEFAULT_PORT, parseHostPort } from '../../../shared/tcpTarget';
+import type { BleDevice, Owner, TransportState, WifiRadio } from '../../../shared/types';
 import { RssiChip } from '../../components/RssiChip';
 import { Button } from '../../components/ui/button';
-import { saveLastDevice } from '../../lib/lastDevice';
+import { Input } from '../../components/ui/input';
+import { api } from '../../lib/api';
+import { useApiClient } from '../../lib/apiClientContext';
+import { loadLastDevice, loadLastTcpTarget, saveLastDevice } from '../../lib/lastDevice';
+import { notify } from '../../lib/notify';
 import { cn } from '../../lib/utils';
 
 export type TransportKind = 'ble' | 'serial' | 'tcp';
@@ -15,11 +20,11 @@ export type TransportKind = 'ble' | 'serial' | 'tcp';
 const TRANSPORTS: { id: TransportKind; label: string; icon: typeof Bluetooth; disabled?: boolean }[] = [
   { id: 'ble', label: 'BLE', icon: Bluetooth },
   { id: 'serial', label: 'Serial', icon: Radio, disabled: true },
-  { id: 'tcp', label: 'WiFi·TCP', icon: Wifi, disabled: true },
+  { id: 'tcp', label: 'WiFi·TCP', icon: Wifi },
 ];
 
 /** BLE / Serial / WiFi·TCP picker in the rail recipe: a bg-3 track with the
- *  selected segment on bg and accent. Serial and TCP aren't built yet. */
+ *  selected segment on bg and accent. Serial isn't built yet. */
 export function TransportTabs({ value, onChange }: { value: TransportKind; onChange: (v: TransportKind) => void }) {
   return (
     <div role="tablist" aria-label="Connection type" className="flex gap-0.5 rounded-md bg-cs-bg-3 p-0.5">
@@ -134,11 +139,143 @@ export function useRememberLastDevice(
   state: TransportState,
   connectedDeviceId: string | undefined,
   devices: BleDevice[],
-  knownName: string | null,
+  owner: Owner | null,
+  ownerDeviceId: string | undefined,
 ): void {
   useEffect(() => {
     if (state !== 'connected' || !connectedDeviceId) return;
+    // A WiFi radio never shows in the BLE scan list, so its name is the node
+    // name it reported — only if that owner arrived on this link (the store
+    // keeps the last radio's owner until the new one reports). Until then,
+    // keep what was remembered for the same radio, never another radio's name.
     const match = devices.find((d) => d.id === connectedDeviceId);
-    saveLastDevice({ id: connectedDeviceId, name: match?.name ?? knownName });
-  }, [state, connectedDeviceId, devices, knownName]);
+    const ownerName = ownerDeviceId === connectedDeviceId ? (owner?.name ?? null) : null;
+    const last = loadLastDevice();
+    const kept = last?.id === connectedDeviceId ? last.name : null;
+    saveLastDevice({ id: connectedDeviceId, name: match?.name ?? ownerName ?? kept });
+  }, [state, connectedDeviceId, devices, owner, ownerDeviceId]);
+}
+
+/** The WiFi·TCP tab: dial a WiFi companion radio by address, or pick one that
+ *  answered an mDNS browse. Connects through the same onConnect as a BLE
+ *  radio, with a `tcp:host:port` device id. */
+export function WifiConnectForm({
+  state,
+  busy,
+  onConnect,
+}: {
+  state: TransportState;
+  busy: boolean;
+  onConnect: (deviceId: string) => void;
+}) {
+  const client = useApiClient();
+  const inputId = useId();
+  const errorId = useId();
+  const [address, setAddress] = useState(() => {
+    const last = loadLastTcpTarget();
+    return last ? formatHostPort(last) : '';
+  });
+  const [invalid, setInvalid] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [found, setFound] = useState<WifiRadio[] | null>(null);
+  const blocked = busy || state === 'connecting';
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const target = parseHostPort(address);
+    if (!target) {
+      setInvalid(true);
+      return;
+    }
+    onConnect(formatTcpDeviceId(target));
+  };
+
+  const search = async () => {
+    if (!client) return;
+    setSearching(true);
+    try {
+      setFound((await api.discoverWifiRadios(client)).radios);
+    } catch (err) {
+      notify.failure('Find WiFi radios', err);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <form onSubmit={submit} className="flex flex-col gap-1">
+        <label htmlFor={inputId} className="label-caps text-cs-text-muted">
+          Radio address
+        </label>
+        <div className="flex gap-2">
+          <Input
+            id={inputId}
+            value={address}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              setInvalid(false);
+            }}
+            placeholder={`192.168.1.50:${MESHCORE_TCP_DEFAULT_PORT}`}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? errorId : undefined}
+            className="h-8 font-mono text-[12px]"
+          />
+          <Button type="submit" size="sm" disabled={blocked || address.trim() === ''}>
+            Connect
+          </Button>
+        </div>
+        {invalid ? (
+          <span id={errorId} role="alert" className="text-[11px] text-cs-danger">
+            Enter a host or IP, optionally with :port
+          </span>
+        ) : (
+          <span className="text-[11px] text-cs-text-muted">Port {MESHCORE_TCP_DEFAULT_PORT} unless you add one.</span>
+        )}
+      </form>
+      <Button variant="outline" size="sm" className="w-full" onClick={search} disabled={!client || searching || blocked}>
+        {searching ? (
+          <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+        ) : (
+          <Search aria-hidden="true" />
+        )}
+        {searching ? 'Searching…' : 'Find on network'}
+      </Button>
+      {found !== null && found.length === 0 && (
+        <p className="text-[12px] text-cs-text-muted">
+          No WiFi radios answered. Not every firmware build announces itself; enter its address instead.
+        </p>
+      )}
+      {found !== null && found.length > 0 && (
+        <ul
+          aria-label="WiFi radios found"
+          className="divide-y divide-cs-border overflow-y-auto rounded-md border border-cs-border"
+        >
+          {found.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-[13px] text-cs-text">{r.name}</span>
+                <span className="truncate font-mono text-[10px] text-cs-text-muted">
+                  {formatHostPort(r)}
+                  {r.firmwareVersion ? ` · ${r.firmwareVersion}` : ''}
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => onConnect(r.id)}
+                disabled={blocked}
+                aria-label={`Connect to ${r.name}`}
+              >
+                Connect
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }

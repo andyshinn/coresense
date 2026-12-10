@@ -244,6 +244,9 @@ function StateChip({ message }: { message: Message }) {
   const label = STATE_LABEL[state];
   return (
     <span
+      data-testid="message-state"
+      data-state={state}
+      data-heard={showHeardCounter ? heardCount : undefined}
       className={cn(
         'inline-flex items-center gap-1',
         state === 'failed' && 'text-cs-danger',

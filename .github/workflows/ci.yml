@@ -65,6 +65,11 @@ jobs:
       - name: Install Electron/Chromium shared libraries
         run: pnpm exec playwright install-deps
       - run: pnpm package
+        env:
+          # Without the key the packaged app's message lists show Virtuoso's
+          # "license key is missing" notice instead of rows, so no e2e that
+          # looks for a message can pass. See the Make step below.
+          VITE_VIRTUOSO_LICENSE_KEY: ${{ secrets.VITE_VIRTUOSO_LICENSE_KEY }}
       - run: xvfb-run --auto-servernum pnpm test:e2e
       - uses: actions/upload-artifact@v7
         if: failure()

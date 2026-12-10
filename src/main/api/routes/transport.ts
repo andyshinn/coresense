@@ -1,12 +1,18 @@
 import type { Hono } from 'hono';
+import type { WifiDiscoverResponse } from '../../../shared/api/contract';
 import { advertBodySchema, connectBodySchema } from '../../../shared/api/schemas';
 import { recordSelfAdvert } from '../../node/nodeCache';
 import { protocolSession } from '../../protocol';
 import { transportManager } from '../../transport/manager';
+import { isOwnBridgeRadio, ownBridgeRefusal } from '../../transport/ownBridge';
+import { discoverWifiRadios } from '../../transport/tcpDiscovery';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
+import type { RoutesDeps } from './app';
 
-export function registerTransportRoutes(api: Hono): void {
+export function registerTransportRoutes(api: Hono, deps: Pick<RoutesDeps, 'bridgeStatus'>): void {
+  const { bridgeStatus } = deps;
+
   api.get('/api/transport/state', (c) => c.json(transportManager.getState()));
 
   api.post('/api/transport/advert', async (c) => {
@@ -30,8 +36,23 @@ export function registerTransportRoutes(api: Hono): void {
     }
   });
 
+  // Listens for a couple of seconds, then answers. A browse failure (no
+  // usable network interface, multicast blocked) is a 503 like a failed scan.
+  api.get('/api/transport/wifi/discover', async (c) => {
+    try {
+      const found = await discoverWifiRadios();
+      const status = bridgeStatus();
+      const radios = found.filter((r) => !isOwnBridgeRadio(r, status));
+      return c.json({ radios } satisfies WifiDiscoverResponse);
+    } catch (err) {
+      return fail503(c, err);
+    }
+  });
+
   api.post('/api/transport/connect', async (c) => {
     const { deviceId } = await readJson(c, connectBodySchema, { optional: true });
+    const refusal = deviceId ? ownBridgeRefusal(deviceId, bridgeStatus()) : null;
+    if (refusal) return c.json({ error: refusal }, 400);
     const transport = transportManager.getTransport();
     if (!transport) return c.json({ error: 'No active transport' }, 400);
     try {

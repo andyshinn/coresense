@@ -5,6 +5,7 @@ import { LOG_LEVELS } from '../logLevels';
 import type { MacroTemplate } from '../macros/types';
 import { QUICK_ACTION_IDS } from '../quickActions';
 import { validateNodeName } from '../radio';
+import { isTcpDeviceId, parseTcpDeviceId } from '../tcpTarget';
 import type { TelemetrySubscriptionBody } from '../telemetry/subscriptions';
 import {
   type AppSettings,
@@ -426,7 +427,16 @@ export const repeaterTraceBodySchema = z.object({
 export const advertBodySchema = z.object({ flood: z.boolean().optional() });
 
 /** POST /api/transport/connect. */
-export const connectBodySchema = z.object({ deviceId: z.string().min(1) });
+export const connectBodySchema = z.object({
+  deviceId: z
+    .string()
+    .min(1)
+    // A `tcp:` id names a WiFi radio; reject a malformed one here rather than
+    // as a 503 from the dial.
+    .refine((id) => !isTcpDeviceId(id) || parseTcpDeviceId(id) !== null, {
+      message: 'a WiFi radio is tcp:<host>:<port>',
+    }),
+});
 
 /** POST /api/macros/validate. */
 export const validateMacroBodySchema = z.object({ template: z.string() });

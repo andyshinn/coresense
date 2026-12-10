@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { commit } from '../../../src/main/state/commit';
 import { stateHolder } from '../../../src/main/state/holder';
 import { packetStore } from '../../../src/main/storage/packets';
+import { transportManager } from '../../../src/main/transport/manager';
 import type { OkResponse } from '../../../src/shared/api/contract';
-import { json, testRoutes } from '../../support/api';
+import type { StateSnapshot } from '../../../src/shared/types';
+import { installSessionStub, json, testRoutes } from '../../support/api';
 import { captureBusEvents } from '../../support/bus';
 
 const putDraft = (body: unknown) => testRoutes().request('/api/drafts', json('PUT', body));
@@ -51,5 +54,31 @@ describe('POST /api/packets/clear', () => {
     expect(res.status).toBe(200);
     expect((await res.json()) as OkResponse).toEqual({ ok: true });
     expect(packetStore.recent(10)).toEqual([]);
+  });
+});
+
+describe('GET /api/state/snapshot: the owner and its link', () => {
+  it('names the radio the owner was reported on, which a switch leaves behind', async () => {
+    installSessionStub({
+      exportContact: vi.fn(async () => null),
+      getDevicePresence: () => [],
+      getSyncProgress: () => ({ phase: 'idle', channels: { done: 0, total: 0 }, contacts: { done: 0, total: 0 } }),
+    });
+    transportManager.setState('connected', 'a4c138f0e1d2');
+    commit.owner({ name: 'Pocket', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abababababab' });
+    // Switched to a WiFi radio that has not identified itself yet.
+    transportManager.setState('connected', 'tcp:10.0.0.7:5000');
+
+    const snap = (await (await testRoutes().request('/api/state/snapshot')).json()) as StateSnapshot;
+
+    expect(snap.transport.deviceId).toBe('tcp:10.0.0.7:5000');
+    expect(snap.owner?.name).toBe('Pocket');
+    expect(snap.ownerDeviceId).toBe('a4c138f0e1d2');
+  });
+
+  it('pairs no link with a cleared owner', () => {
+    transportManager.setState('connected', 'a4c138f0e1d2');
+    commit.owner(null);
+    expect(stateHolder().getOwnerDeviceId()).toBeUndefined();
   });
 });

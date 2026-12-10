@@ -7,11 +7,13 @@ interface TransportSink {
 /**
  * Choose and install the startup transport from the environment. When
  * CORESENSE_FAKE_TRANSPORT names a replay fixture, install the env-gated
- * FileReplayTransport; otherwise install the real BleTransport. The transport
- * is installed but NOT connected here — the caller triggers connect() after the
- * bus subscribers are wired, so the replayed transportState/packets have
- * listeners. Both modules load via dynamic import so the unused path's native
- * deps (noble for BLE) never load.
+ * FileReplayTransport; otherwise install the SwitchingTransport, which routes
+ * each connect to BLE or to a WiFi radio over TCP by its device id. The
+ * transport is installed but NOT connected here — the caller triggers
+ * connect() after the bus subscribers are wired, so the replayed
+ * transportState/packets have listeners. Modules load via dynamic import so
+ * an unused path's native deps (noble for BLE) never load: BLE is built on
+ * its first scan or connect.
  */
 export async function installStartupTransport(env: NodeJS.ProcessEnv, manager: TransportSink): Promise<ITransport> {
   const fixture = env.CORESENSE_FAKE_TRANSPORT;
@@ -21,8 +23,11 @@ export async function installStartupTransport(env: NodeJS.ProcessEnv, manager: T
     manager.setTransport(transport);
     return transport;
   }
-  const { BleTransport } = await import('./ble');
-  const transport = new BleTransport();
+  const [{ SwitchingTransport }, { TcpTransport }] = await Promise.all([import('./switching'), import('./tcp')]);
+  const transport = new SwitchingTransport({
+    ble: async () => new (await import('./ble')).BleTransport(),
+    tcp: () => new TcpTransport(),
+  });
   manager.setTransport(transport);
   return transport;
 }

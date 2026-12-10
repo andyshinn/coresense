@@ -1,12 +1,12 @@
 import { Buffer } from 'node:buffer';
-import { type Models, type Ports, Protocol, Transports } from '@andyshinn/meshcore-ts';
+import { type Models, type Ports, Transports } from '@andyshinn/meshcore-ts';
 import noble, { type Characteristic, type Peripheral } from '@stoprocent/noble';
 import { errorMessage } from '../../shared/errors';
 import type { BleDevice } from '../../shared/types';
 import { emit } from '../events/bus';
 import { child } from '../log';
 import { withTimeout } from '../util/async';
-import { toRawPacket } from './rawPacket';
+import { announceTransportState, tapInboundFrame } from './packetTap';
 import type { ITransport } from './types';
 
 const logger = child('transport:ble');
@@ -49,19 +49,40 @@ const GATT_CONNECT_TIMEOUT_MS = 15_000;
 const GATT_DISCOVER_TIMEOUT_MS = 15_000;
 const GATT_SUBSCRIBE_TIMEOUT_MS = 10_000;
 
-function waitForPoweredOn(): Promise<void> {
+/** A connect that disconnect() (or a newer connect) overtook. */
+export class ConnectCancelledError extends Error {
+  constructor(deviceId: string) {
+    super(`Connect to ${deviceId} was cancelled`);
+    this.name = 'ConnectCancelledError';
+  }
+}
+
+/** Resolves once the adapter is powered on. Aborting `signal` stops the
+ *  wait (rejecting) and drops its listener, so a scan or connect the app has
+ *  moved on from doesn't spring back to life when Bluetooth is switched on. */
+function waitForPoweredOn(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error('BLE wait aborted'));
   if ((noble as unknown as { state: string }).state === 'poweredOn') return Promise.resolve();
   return new Promise((resolve, reject) => {
+    const done = () => {
+      noble.removeListener('stateChange', onState);
+      signal?.removeEventListener('abort', onAbort);
+    };
     const onState = (state: string) => {
       if (state === 'poweredOn') {
-        noble.removeListener('stateChange', onState);
+        done();
         resolve();
       } else if (state === 'unsupported' || state === 'unauthorized') {
-        noble.removeListener('stateChange', onState);
+        done();
         reject(new Error(`BLE adapter state: ${state}`));
       }
     };
+    const onAbort = () => {
+      done();
+      reject(new Error('BLE wait aborted'));
+    };
     noble.on('stateChange', onState);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -91,6 +112,14 @@ export class BleTransport implements ITransport {
   // first stalls, both end up timing out and we force-disconnect a healthy link.
   private writeChain: Promise<void> = Promise.resolve();
   private reconnectAttempts = 0;
+  /** Bumped by every connect() and disconnect(); see connect(). */
+  private connectGen = 0;
+  /** Aborted by disconnect() or a newer connect: ends the attempt's power-on
+   *  wait and scan window at once, rather than when they next fire. */
+  private connectAbort: AbortController | null = null;
+  /** The pending scan() — aborted by stopScan(), so a scan still waiting for
+   *  the adapter to power on is dropped, not started later. */
+  private scanAbort: AbortController | null = null;
   // Gate so onPeripheralDisconnect can run idempotently even if both noble's
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
@@ -141,7 +170,17 @@ export class BleTransport implements ITransport {
     if (this.peripheral) {
       throw new Error(`Already connected to ${this.peripheral.id} — disconnect before scanning`);
     }
-    await waitForPoweredOn();
+    this.scanAbort?.abort();
+    const ac = new AbortController();
+    this.scanAbort = ac;
+    try {
+      await waitForPoweredOn(ac.signal);
+    } catch (err) {
+      // stopScan() (or a newer scan, or a switch to a WiFi radio) superseded
+      // this one while Bluetooth was off: it never started, so says nothing.
+      if (ac.signal.aborted) return;
+      throw err;
+    }
     this.discovered.clear();
     emit.scanResults([]);
     emit.transportState('scanning');
@@ -151,6 +190,12 @@ export class BleTransport implements ITransport {
     await new Promise<void>((resolve, reject) => {
       noble.startScanning([normalizeUuid(MESHCORE_SERVICE_UUID)], false, (err) => (err ? reject(err) : resolve()));
     });
+    // Stopped while the start was in flight: stopScan() has already put the
+    // state back, so only the radio needs stopping — and no timer armed.
+    if (ac.signal.aborted) {
+      noble.stopScanning();
+      return;
+    }
     if (this.scanTimer) clearTimeout(this.scanTimer);
     this.scanTimer = setTimeout(() => void this.stopScan(), SCAN_TIMEOUT_MS);
   }
@@ -160,6 +205,8 @@ export class BleTransport implements ITransport {
     // actually running" — which is what decides whether this call owes the app
     // a state to replace the 'scanning' with.
     const wasScanning = this.scanTimer !== null;
+    this.scanAbort?.abort();
+    this.scanAbort = null;
     if (this.scanTimer) {
       clearTimeout(this.scanTimer);
       this.scanTimer = null;
@@ -179,26 +226,43 @@ export class BleTransport implements ITransport {
   async connect(deviceId: string): Promise<void> {
     this.userDisconnected = false;
     this.disconnectHandled = false;
+    // This attempt's ticket. disconnect() (or a newer connect) bumps the
+    // generation, and this attempt then stops at its next step: it opens no
+    // link and announces nothing, because the bus state is no longer its to
+    // set — e.g. the app switched to a WiFi radio while noble was still
+    // scanning for this one.
+    const gen = ++this.connectGen;
+    const live = () => {
+      if (gen !== this.connectGen) throw new ConnectCancelledError(deviceId);
+    };
+    this.connectAbort?.abort();
+    const ac = new AbortController();
+    this.connectAbort = ac;
     await this.stopScan();
+    live();
     logger.info(`connecting to ${deviceId}`);
     emit.transportState('connecting', deviceId);
 
+    let peripheral: Peripheral | null = null;
     try {
-      const peripheral = await this.findPeripheral(deviceId);
-      this.peripheral = peripheral;
+      peripheral = await this.findPeripheral(deviceId, ac.signal);
+      live();
+      const p = peripheral;
+      this.peripheral = p;
 
       await withTimeout(
         new Promise<void>((resolve, reject) => {
-          peripheral.connect((err) => (err ? reject(err) : resolve()));
+          p.connect((err) => (err ? reject(err) : resolve()));
         }),
         GATT_CONNECT_TIMEOUT_MS,
         'peripheral.connect',
       );
+      live();
       logger.debug(`gatt connected to ${deviceId}; discovering services`);
 
       const { characteristics } = await withTimeout(
         new Promise<{ characteristics: Characteristic[] }>((resolve, reject) => {
-          peripheral.discoverSomeServicesAndCharacteristics(
+          p.discoverSomeServicesAndCharacteristics(
             [normalizeUuid(MESHCORE_SERVICE_UUID)],
             [normalizeUuid(MESHCORE_RX_CHAR_UUID), normalizeUuid(MESHCORE_TX_CHAR_UUID)],
             (err, _services, chars) => (err ? reject(err) : resolve({ characteristics: chars })),
@@ -207,6 +271,7 @@ export class BleTransport implements ITransport {
         GATT_DISCOVER_TIMEOUT_MS,
         'discoverSomeServicesAndCharacteristics',
       );
+      live();
 
       // The device's TX characteristic is what we subscribe to for incoming data.
       const tx = characteristics.find((c) => c.uuid === normalizeUuid(MESHCORE_TX_CHAR_UUID));
@@ -219,13 +284,28 @@ export class BleTransport implements ITransport {
         GATT_SUBSCRIBE_TIMEOUT_MS,
         'characteristic.subscribe',
       );
+      live();
 
-      peripheral.once('disconnect', () => this.onPeripheralDisconnect(deviceId));
+      p.once('disconnect', () => this.onPeripheralDisconnect(deviceId));
       this.reconnectAttempts = 0;
       logger.info(`connected ${deviceId}; notifications subscribed`);
-      emit.transportState('connected', deviceId);
-      this.libStateCb?.('connected');
+      announceTransportState('connected', deviceId, this.libStateCb);
     } catch (err) {
+      if (gen !== this.connectGen) {
+        // Cancelled. Release what this attempt opened — only it: the fields
+        // may already belong to a newer attempt — and leave the bus alone.
+        logger.info(`connect to ${deviceId} cancelled`);
+        if (this.txChar && this.peripheral === peripheral) {
+          this.txChar.removeListener('data', this.onData);
+          this.txChar = null;
+        }
+        if (peripheral) {
+          if (this.peripheral === peripheral) this.peripheral = null;
+          const p = peripheral;
+          await new Promise<void>((resolve) => p.disconnect(() => resolve())).catch(noop);
+        }
+        throw err instanceof ConnectCancelledError ? err : new ConnectCancelledError(deviceId);
+      }
       // Connect failed mid-way: tear down any partial state and release the
       // 'connecting' UI state so the user can pick a device and try again.
       if (this.txChar) {
@@ -247,6 +327,10 @@ export class BleTransport implements ITransport {
   }
 
   async disconnect(): Promise<void> {
+    // Cancels a connect still in progress (see connect()).
+    this.connectGen++;
+    this.connectAbort?.abort();
+    this.connectAbort = null;
     this.userDisconnected = true;
     this.disconnectHandled = true;
     this.reconnectAttempts = 0;
@@ -264,8 +348,7 @@ export class BleTransport implements ITransport {
       this.peripheral = null;
       await new Promise<void>((resolve) => p.disconnect(() => resolve()));
     }
-    emit.transportState('idle');
-    this.libStateCb?.('idle');
+    announceTransportState('idle', undefined, this.libStateCb);
   }
 
   // Releases noble's native CBCentralManager so the Electron process can exit
@@ -324,7 +407,7 @@ export class BleTransport implements ITransport {
     });
   }
 
-  private findPeripheral(deviceId: string): Promise<Peripheral> {
+  private findPeripheral(deviceId: string, signal: AbortSignal): Promise<Peripheral> {
     // If we already saw this device in the most recent scan, use it directly.
     const existing = this.discovered.get(deviceId);
     if (existing) {
@@ -346,10 +429,19 @@ export class BleTransport implements ITransport {
         if (timer) clearTimeout(timer);
         timer = null;
         noble.removeListener('discover', onDiscover);
+        signal.removeEventListener('abort', onAbort);
         noble.stopScanning();
       };
-      void waitForPoweredOn()
+      // The connect was cancelled mid-window: stop scanning now, not when the
+      // window would have timed out.
+      const onAbort = () => {
+        endScanWindow();
+        reject(new ConnectCancelledError(deviceId));
+      };
+      void waitForPoweredOn(signal)
         .then(() => {
+          if (signal.aborted) return reject(new ConnectCancelledError(deviceId));
+          signal.addEventListener('abort', onAbort, { once: true });
           noble.on('discover', onDiscover);
           noble.startScanning([normalizeUuid(MESHCORE_SERVICE_UUID)], false, (err) => err && reject(err));
           // Stop scanning before rejecting. Nothing on connect()'s failure path
@@ -384,7 +476,7 @@ export class BleTransport implements ITransport {
   };
 
   private onData = (data: Buffer, _isNotification: boolean) => {
-    const parsed = Protocol.parseCompanionFrame(data);
+    const parsed = tapInboundFrame(data, 'ble');
     const fullHex = data.toString('hex');
     if (!parsed) {
       logger.trace(`BLE_RX ${data.length}B (unparsed) hex=${fullHex}`);
@@ -399,7 +491,6 @@ export class BleTransport implements ITransport {
         `BLE_RX ${data.length}B mesh snr=${parsed.snr} rssi=${parsed.rssi} bytes=${parsed.meshBytes.length} hex=${fullHex}`,
       );
     }
-    emit.packet(toRawPacket(data, parsed, { timestamp: Date.now(), transportType: 'ble' }));
     this.libDataCb?.(Uint8Array.from(data));
   };
 
@@ -416,8 +507,7 @@ export class BleTransport implements ITransport {
       this.txChar = null;
     }
     this.peripheral = null;
-    emit.transportState('idle', deviceId);
-    this.libStateCb?.('idle');
+    announceTransportState('idle', deviceId, this.libStateCb);
     if (this.userDisconnected) return;
     this.scheduleReconnect(deviceId);
   };
@@ -437,6 +527,9 @@ export class BleTransport implements ITransport {
       this.reconnectTimer = null;
       if (this.userDisconnected) return;
       this.connect(deviceId).catch((err) => {
+        // Overtaken by a disconnect or another connect: that call owns the
+        // link (and its fields) now.
+        if (err instanceof ConnectCancelledError) return;
         logger.warn(`reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         emit.error(`Reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         // connect() may have left peripheral set if it failed mid-way; clean
