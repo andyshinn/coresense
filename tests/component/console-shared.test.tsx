@@ -87,28 +87,28 @@ describe('ConsolePrompt over another catalog', () => {
   });
 });
 
-describe('ConsolePrompt ids and catalog', () => {
-  function Two() {
-    return (
-      <>
-        {['A', 'B'].map((n) => (
-          <ConsolePrompt
-            key={n}
-            history={[]}
-            ctx={ctx}
-            commands={NODE_COMMANDS}
-            placeholder="node command"
-            ariaLabel={`Console ${n}`}
-            groupLabels={{ recent: 'Recent', serialOnly: 'Unavailable' }}
-            emptyText="none"
-            onSubmit={() => {}}
-            onClearTranscript={() => {}}
-          />
-        ))}
-      </>
-    );
-  }
+function Two() {
+  return (
+    <>
+      {['A', 'B'].map((n) => (
+        <ConsolePrompt
+          key={n}
+          history={[]}
+          ctx={ctx}
+          commands={NODE_COMMANDS}
+          placeholder="node command"
+          ariaLabel={`Console ${n}`}
+          groupLabels={{ recent: 'Recent', serialOnly: 'Unavailable' }}
+          emptyText="none"
+          onSubmit={() => {}}
+          onClearTranscript={() => {}}
+        />
+      ))}
+    </>
+  );
+}
 
+describe('ConsolePrompt ids and catalog', () => {
   it('gives each mounted prompt its own listbox id', () => {
     render(<Two />);
     const a = screen.getByRole('combobox', { name: 'Console A' }).getAttribute('aria-controls');

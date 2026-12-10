@@ -46,7 +46,7 @@ export class FrameDecoder {
         case 'WANT_PAYLOAD': {
           const remaining = chunk.length - i;
           const need = this.payloadLen - this.payloadFilled;
-          const take = remaining < need ? remaining : need;
+          const take = Math.min(remaining, need);
           chunk.copy(this.payload, this.payloadFilled, i, i + take);
           this.payloadFilled += take;
           i += take - 1; // -1 because the for-loop will i++

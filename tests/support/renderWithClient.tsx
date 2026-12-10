@@ -12,6 +12,7 @@ import { TEST_CLIENT } from './apiClient';
 
 /** A render/renderHook `wrapper` providing `client` to useApiClient(). */
 export function clientWrapper(client: ApiClient | null = TEST_CLIENT) {
+  // biome-ignore lint/correctness/noComponentHookFactories: RTL's `wrapper` only receives children, so the client has to be closed over; callers build one wrapper per render, never per React render.
   return function ClientWrapper({ children }: { children: ReactNode }) {
     return <ApiClientProvider client={client}>{children}</ApiClientProvider>;
   };

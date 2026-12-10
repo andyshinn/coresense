@@ -19,6 +19,21 @@ const option = (id: string) => document.querySelector(`[data-request-id="${id}"]
 beforeEach(() => use24h());
 afterEach(() => vi.useRealTimers());
 
+function KeyboardHarness({ onSelect }: { onSelect: (id: string) => void }) {
+  const [selected, setSelected] = useState('r1');
+  return (
+    <TelemetryRequestList
+      requests={requests}
+      selectedId={selected}
+      onSelect={(id) => {
+        onSelect(id);
+        setSelected(id);
+      }}
+      now={NOW}
+    />
+  );
+}
+
 describe('TelemetryRequestList — select mode', () => {
   it('groups rows by day: Today, Yesterday, then the date', () => {
     render(<TelemetryRequestList requests={requests} selectedId="r1" onSelect={() => {}} now={NOW} />);
@@ -61,21 +76,7 @@ describe('TelemetryRequestList — select mode', () => {
 
   it('moves and selects with the arrow keys, Home and End', () => {
     const onSelect = vi.fn();
-    function Harness() {
-      const [selected, setSelected] = useState('r1');
-      return (
-        <TelemetryRequestList
-          requests={requests}
-          selectedId={selected}
-          onSelect={(id) => {
-            onSelect(id);
-            setSelected(id);
-          }}
-          now={NOW}
-        />
-      );
-    }
-    render(<Harness />);
+    render(<KeyboardHarness onSelect={onSelect} />);
     option('r1').focus();
     const list = screen.getByRole('listbox');
     fireEvent.keyDown(list, { key: 'ArrowDown' });
