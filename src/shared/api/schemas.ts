@@ -297,16 +297,18 @@ export const searchOptionsSchema = exactly<SearchOptions>()(
 
 // ---- Request bodies ---------------------------------------------------------
 
-/** PUT /api/ui-state. `packetLog` may be absent (a client that predates it) or
- *  null (normalised to defaults), and a client that predates `hideSensitive`
- *  omits that; the route normalises whatever arrives. */
+/** PUT /api/ui-state. `packetLog` is accepted (clients send their whole
+ *  UiState) but ignored: main owns it, and only PUT /api/settings/packet-log
+ *  changes it. */
 export const uiStateBodySchema = uiStateSchema.extend({
-  packetLog: z
-    .object({ liveBufferSize: z.number(), storedHistorySize: z.number(), hideSensitive: z.boolean() })
-    .partial()
-    .nullable()
-    .optional(),
+  packetLog: z.unknown().optional(),
 });
+
+/** PUT /api/settings/packet-log: the fields to change. Anything omitted keeps
+ *  its current value; the route normalises the result. */
+export const packetLogPatchSchema = z
+  .object({ liveBufferSize: z.number(), storedHistorySize: z.number(), hideSensitive: z.boolean() })
+  .partial();
 
 /** PUT /api/drafts. Empty text deletes the entry. */
 export const draftBodySchema = z.object({ key: z.string(), text: z.string() });

@@ -5,7 +5,7 @@ import { describe, vi } from 'vitest';
 import { emit } from '../../../src/main/events/bus';
 import { stateHolder } from '../../../src/main/state/holder';
 import { packetStore } from '../../../src/main/storage/packets';
-import { DEFAULT_PACKET_LOG_SETTINGS, DEFAULT_UI_STATE, PACKET_LOG_BOUNDS, type RawPacket } from '../../../src/shared/types';
+import { PACKET_LOG_BOUNDS, type RawPacket } from '../../../src/shared/types';
 import { json, testRoutes } from '../../support/api';
 import { connectApp, DEFAULT_LINK } from '../../support/mock-radio';
 import { openPacketLogWindow } from '../../support/packet-log-window';
@@ -47,10 +47,7 @@ const test = createMockRadioTest({
 const storedRows = () => packetStore.recent(PACKET_LOG_BOUNDS.storedHistorySize.max);
 
 async function setHideSensitive(hideSensitive: boolean) {
-  const res = await testRoutes().request(
-    '/api/ui-state',
-    json('PUT', { ...DEFAULT_UI_STATE, packetLog: { ...DEFAULT_PACKET_LOG_SETTINGS, hideSensitive } }),
-  );
+  const res = await testRoutes().request('/api/settings/packet-log', json('PUT', { hideSensitive }));
   expect(res.status).toBe(200);
 }
 

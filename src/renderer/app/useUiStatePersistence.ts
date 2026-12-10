@@ -7,19 +7,11 @@ import { useStore } from '../lib/store';
 /** Longest a `ui` change can sit unwritten while something is bursting. */
 const UI_STATE_COALESCE_MS = 250;
 
-interface FlushOptions {
-  /** Reject when the write carrying the current `ui` fails, instead of only
-   *  logging it. For a caller that must know main has the value, e.g. a
-   *  privacy setting's Save. */
-  strict?: boolean;
-}
+let flushImpl: (() => Promise<void>) | null = null;
 
-let flushImpl: ((opts: FlushOptions) => Promise<void>) | null = null;
-
-/** Write any coalesced `ui` change now. Resolves once it has landed; with
- *  `strict`, rejects if that write failed. */
-export function flushUiState(opts: FlushOptions = {}): Promise<void> {
-  return flushImpl?.(opts) ?? Promise.resolve();
+/** Write any coalesced `ui` change now. Resolves once it has landed. */
+export function flushUiState(): Promise<void> {
+  return flushImpl?.() ?? Promise.resolve();
 }
 
 /**
@@ -53,32 +45,29 @@ export function useUiStatePersistence(client: ApiClient | null, hydrated: boolea
     let lastWriteAt = 0;
     let trailing: ReturnType<typeof setTimeout> | undefined;
     let chain: Promise<void> = Promise.resolve();
-    // The write that carries `sent`, failures included. `chain` swallows them
-    // so one failed write never blocks the next; a strict flush reads this.
-    let lastAttempt: Promise<void> = Promise.resolve();
 
     const write = (): Promise<void> => {
       const ui = useStore.getState().ui;
       if (ui === sent) return chain;
       sent = ui;
       lastWriteAt = Date.now();
-      lastAttempt = chain.then(async () => {
-        await api.putUiState(client, ui);
-      });
-      chain = lastAttempt.catch((err) => {
-        // Non-fatal; renderer state is the source of truth for this session.
-        log.warn('ui-state: write failed', err);
+      chain = chain.then(async () => {
+        try {
+          await api.putUiState(client, ui);
+        } catch (err) {
+          // Non-fatal; renderer state is the source of truth for this session.
+          log.warn('ui-state: write failed', err);
+        }
       });
       return chain;
     };
 
-    const flush = ({ strict = false }: FlushOptions): Promise<void> => {
+    const flush = (): Promise<void> => {
       if (trailing) {
         clearTimeout(trailing);
         trailing = undefined;
       }
-      const written = write();
-      return strict ? lastAttempt : written;
+      return write();
     };
     flushImpl = flush;
 

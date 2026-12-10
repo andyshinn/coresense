@@ -16,7 +16,7 @@ import { summarizePacket } from '../../../src/renderer/lib/decodePacket';
 import { inspectPacket, meshTypeName } from '../../../src/renderer/lib/packetInspect';
 import { originHop, packetHeardVia } from '../../../src/renderer/lib/packetPath';
 import type { LivePacket } from '../../../src/renderer/lib/store/types';
-import { DEFAULT_UI_STATE, PACKET_LOG_BOUNDS, type RawPacket, type StateSnapshot } from '../../../src/shared/types';
+import { PACKET_LOG_BOUNDS, type RawPacket, type StateSnapshot } from '../../../src/shared/types';
 import { captureBus } from '../../support/bus';
 import {
   connectApp,
@@ -95,7 +95,7 @@ async function connectWithPacketLog(transport: MockRadioFixtures['transport']) {
 }
 
 async function setRetention(app: MockApp, packetLog: { liveBufferSize: number; storedHistorySize: number }) {
-  const res = await app.put('/api/ui-state', { ...DEFAULT_UI_STATE, packetLog });
+  const res = await app.put('/api/settings/packet-log', packetLog);
   expect(res.status).toBe(200);
 }
 
