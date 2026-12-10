@@ -262,5 +262,38 @@ describe('PacketLogSection', () => {
       expect(held().hideSensitive).toBe(true);
       expect(toggle().checked).toBe(true);
     });
+
+    it('keeps an edit made while a save is in flight', async () => {
+      render();
+      fireEvent.change(liveInput(), { target: { value: '500' } });
+      const answer = await startHeldSave();
+
+      fireEvent.click(toggle());
+      await answer.release();
+      await screen.findByText('Save');
+
+      expect(held()).toEqual({ ...DEFAULT_UI_STATE.packetLog, liveBufferSize: 500 });
+      expect(toggle().checked).toBe(true);
+      expect(screen.getByText('Unsaved')).toBeTruthy();
+
+      await save();
+      expect(main.patches).toEqual([{ liveBufferSize: 500 }, { hideSensitive: true }]);
+      expect(held()).toEqual({ ...DEFAULT_UI_STATE.packetLog, liveBufferSize: 500, hideSensitive: true });
+    });
+
+    it('keeps a field changed again while its save was in flight', async () => {
+      render();
+      fireEvent.change(liveInput(), { target: { value: '500' } });
+      const answer = await startHeldSave();
+
+      fireEvent.change(liveInput(), { target: { value: '700' } });
+      await answer.release();
+      await screen.findByText('Save');
+
+      expect(held().liveBufferSize).toBe(500);
+      expect(liveInput().value).toBe('700');
+      await save();
+      expect(main.patches.at(-1)).toEqual({ liveBufferSize: 700 });
+    });
   });
 });

@@ -45,14 +45,21 @@ export function PacketLogSection() {
       // Main normalises (floors, then clamps into PACKET_LOG_BOUNDS) and
       // answers with what it applied. A failure throws before anything changes:
       // the edit stays pending in the draft, and the caller toasts the error.
-      const { packetLog } = await api.putPacketLogSettings(client, edits.current);
-      edits.current = {};
+      const sent = edits.current;
+      const { packetLog } = await api.putPacketLogSettings(client, sent);
+      // Drop what this request carried, but not an edit made while it was in
+      // flight (a different field, or the same one changed again).
+      const later: Partial<PacketLogSettings> = {};
+      for (const [k, v] of Object.entries(edits.current) as [keyof PacketLogSettings, unknown][]) {
+        if (!(k in sent) || sent[k] !== v) Object.assign(later, { [k]: v });
+      }
+      edits.current = later;
       setPacketLogSettings(packetLog);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
       // holding the out-of-range number — stuck "Unsaved" against a value it
       // never had.
-      setDraft(packetLog);
+      setDraft({ ...packetLog, ...later });
     },
   });
 
