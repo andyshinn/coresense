@@ -110,7 +110,9 @@ describe('repeater administration', () => {
     // The renderer can't import meshcore-ts, so if main doesn't decode this
     // nobody can: read-write is a role neither isAdmin nor isGuest expresses.
     expect(session?.aclRole).toBe('readWrite');
-    expect(session?.role).toBe('guest'); // byte 1 is the plain isAdmin boolean
+    // The granted role comes from the ACL byte too (meshcore-ts 0.12), so a
+    // read-write login is no longer recorded as a guest.
+    expect(session?.role).toBe('readWrite');
   });
 
   it('round-trips owner-info via the public anon OWNER request (RESP_SENT → BINARY_RESPONSE)', async () => {

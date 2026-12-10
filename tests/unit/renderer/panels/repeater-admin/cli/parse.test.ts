@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCliLine, resolveCommand } from '@/panels/repeater-admin/cli/lib/parse';
+import type { ConsoleCommand } from '../../../../../../src/shared/repeater-cli/catalog';
 
 describe('parseCliLine', () => {
   it('is command mode for an empty line', () => {
@@ -103,5 +104,35 @@ describe('resolveCommand', () => {
 
   it('returns null for an unknown line', () => {
     expect(resolveCommand('frobnicate the widget')).toBeNull();
+  });
+});
+
+describe('aliases', () => {
+  const cmds: ConsoleCommand[] = [
+    { name: 'poweroff', group: 'g', desc: 'off', aliases: ['shutdown'], danger: true },
+    { name: 'shut', group: 'g', desc: 'a shorter name' },
+  ];
+
+  it('resolves an alias to its command', () => {
+    expect(resolveCommand('shutdown', cmds)?.name).toBe('poweroff');
+    expect(resolveCommand('  shutdown now ', cmds)?.name).toBe('poweroff');
+  });
+
+  it('resolves the repeater catalog’s shutdown to poweroff, so the confirmation applies', () => {
+    const cmd = resolveCommand('shutdown');
+    expect(cmd?.name).toBe('poweroff');
+    expect(cmd?.danger).toBe(true);
+  });
+
+  it('measures longest-match by the spelling that matched', () => {
+    // `shut` is a prefix of the line only via "shut " — "shutdown x" doesn't start with it.
+    expect(resolveCommand('shut x', cmds)?.name).toBe('shut');
+    expect(resolveCommand('shutdown x', cmds)?.name).toBe('poweroff');
+  });
+
+  it('enters arg mode after an alias, splitting at the alias’s length', () => {
+    const p = parseCliLine('shutdown ab', 11, cmds);
+    expect(p).toMatchObject({ mode: 'arg', argIndex: 0, token: 'ab', start: 9 });
+    if (p.mode === 'arg') expect(p.cmd.name).toBe('poweroff');
   });
 });

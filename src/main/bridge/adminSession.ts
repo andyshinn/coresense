@@ -13,7 +13,8 @@
 import type { RepeaterAclRole } from '../../shared/types';
 
 export type AdminMode = 'local' | 'remote';
-export type AdminRole = 'admin' | 'guest';
+/** The ACL role the login was granted (meshcore-ts LoginSuccess.role). */
+export type AdminRole = RepeaterAclRole;
 
 export interface AdminSessionState {
   contactKey: string;

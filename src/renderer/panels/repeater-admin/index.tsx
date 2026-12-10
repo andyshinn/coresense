@@ -3,6 +3,7 @@ import {
   ListTree,
   LogIn,
   LogOut,
+  MessageSquare,
   Radio,
   ShieldCheck,
   Spline,
@@ -11,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { type AdminFeature, adminNodeKind, featureAccess } from '../../../shared/repeater-admin/access';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
 import { RssiChip } from '../../components/RssiChip';
 import { api } from '../../lib/api';
@@ -18,6 +20,7 @@ import { useApiClient } from '../../lib/apiClientContext';
 import { notify } from '../../lib/notify';
 import { type RepeaterAdminTab, selectIsConnected, useStore } from '../../lib/store';
 import { AclTab } from './AclTab';
+import { ACL_ROLE_LABEL } from './aclRole';
 import { CliTab } from './CliTab';
 import { loadPendingReboot, savePendingReboot } from './cli/lib/persistence';
 import { clearIfHeard, EMPTY_REBOOT, RebootHeaderChip, type RebootPendingState, RebootTabDot } from './cli/RebootPending';
@@ -38,18 +41,22 @@ const TABS: Array<{
   id: TabId;
   label: string;
   icon: typeof Radio;
-  adminOnly?: boolean;
-  /** Only for these contact kinds; every kind when absent. */
-  kinds?: ReadonlyArray<Contact['kind']>;
+  /** The request family behind the tab. The tab is hidden on a node kind whose
+   *  firmware never answers it, and disabled when the session's role can't use
+   *  it (shared/repeater-admin/access.ts). Absent: always available. */
+  feature?: AdminFeature;
+  /** Show the role gate as a disabled tab. The CLI tab stays open instead: its
+   *  prompt explains the gate and links to the login. */
+  disableWhenDenied?: boolean;
 }> = [
   { id: 'login', label: 'Login', icon: LogIn },
   { id: 'path', label: 'Path', icon: Spline },
-  { id: 'status', label: 'Status', icon: Activity },
-  { id: 'telemetry', label: 'Telemetry', icon: ThermometerSun, kinds: ['repeater', 'sensor'] },
-  { id: 'acl', label: 'ACL', icon: ShieldCheck, adminOnly: true },
-  { id: 'neighbours', label: 'Neighbours', icon: Users },
-  { id: 'owner', label: 'Owner', icon: ListTree },
-  { id: 'cli', label: 'CLI', icon: TerminalSquare },
+  { id: 'status', label: 'Status', icon: Activity, feature: 'status' },
+  { id: 'telemetry', label: 'Telemetry', icon: ThermometerSun, feature: 'telemetry' },
+  { id: 'acl', label: 'ACL', icon: ShieldCheck, feature: 'acl', disableWhenDenied: true },
+  { id: 'neighbours', label: 'Neighbours', icon: Users, feature: 'neighbours' },
+  { id: 'owner', label: 'Owner', icon: ListTree, feature: 'owner' },
+  { id: 'cli', label: 'CLI', icon: TerminalSquare, feature: 'cli' },
 ];
 
 export function RepeaterAdmin({ contact }: Props) {
@@ -148,6 +155,24 @@ export function RepeaterAdmin({ contact }: Props) {
   }, [client, contact.key, setSession, connected]);
 
   const isAdmin = session?.role === 'admin';
+  const nodeKind = adminNodeKind(contact.kind) ?? 'repeater';
+  const tabs = TABS.map((t) => {
+    const access = t.feature ? featureAccess(nodeKind, session?.role ?? null, t.feature) : null;
+    return {
+      ...t,
+      hidden: access ? !access.answered : false,
+      disabled: !!(access && t.disableWhenDenied && !access.allowed),
+      reason: access?.reason ?? null,
+    };
+  }).filter((t) => !t.hidden);
+  const setRoomAdminKey = useStore((s) => s.setRoomAdminKey);
+
+  // A deep link (or a tab kept across a contact switch) can name a tab this
+  // kind of node doesn't have — e.g. Neighbours on a sensor. Fall back to Login.
+  const tabShown = tabs.some((t) => t.id === tab);
+  useEffect(() => {
+    if (!tabShown) setTab('login');
+  }, [tabShown]);
 
   const onLogout = async () => {
     if (!client) return;
@@ -168,7 +193,7 @@ export function RepeaterAdmin({ contact }: Props) {
           <h2 className="font-medium leading-tight text-cs-text">{contact.name}</h2>
           <span className="font-mono text-[10px] text-cs-text-dim">
             {contact.kind}
-            {session ? ` · ${session.role} (${session.mode})` : ''}
+            {session ? ` · ${ACL_ROLE_LABEL[session.role]} (${session.mode})` : ''}
           </span>
         </div>
         {contact.rssi != null && <RssiChip rssi={contact.rssi} hops={contact.hops} className="ml-3" />}
@@ -181,11 +206,24 @@ export function RepeaterAdmin({ contact }: Props) {
             }}
           />
         ) : null}
+        {contact.kind === 'room' && (
+          // A room is a chat surface first; this panel is opened from the
+          // contact card's Remote mgmt and closes back to the conversation.
+          <button
+            type="button"
+            onClick={() => setRoomAdminKey(null)}
+            className="ml-auto flex items-center gap-1 rounded border border-cs-border bg-cs-bg-3 px-2 py-0.5 text-[11px] text-cs-text-muted transition-colors hover:bg-cs-accent-soft/30 hover:text-cs-text"
+            title="Back to the room's posts"
+          >
+            <MessageSquare size={11} aria-hidden="true" />
+            <span className="hidden md:inline">Posts</span>
+          </button>
+        )}
         {session && (
           <button
             type="button"
             onClick={onLogout}
-            className="ml-auto flex items-center gap-1 rounded border border-cs-border bg-cs-bg-3 px-2 py-0.5 text-[11px] text-cs-text-muted transition-colors hover:bg-cs-accent-soft/30 hover:text-cs-text"
+            className={`${contact.kind === 'room' ? '' : 'ml-auto '}flex items-center gap-1 rounded border border-cs-border bg-cs-bg-3 px-2 py-0.5 text-[11px] text-cs-text-muted transition-colors hover:bg-cs-accent-soft/30 hover:text-cs-text`}
             title="Logout"
           >
             <LogOut size={11} aria-hidden="true" />
@@ -195,9 +233,9 @@ export function RepeaterAdmin({ contact }: Props) {
       </header>
 
       <nav className="flex shrink-0 gap-0.5 border-b border-cs-border bg-cs-bg-2 px-2">
-        {TABS.filter((t) => !t.kinds || t.kinds.includes(contact.kind)).map((t) => {
+        {tabs.map((t) => {
           const Icon = t.icon;
-          const disabled = t.adminOnly && !isAdmin;
+          const disabled = t.disabled;
           const active = tab === t.id;
           return (
             <button
@@ -205,7 +243,7 @@ export function RepeaterAdmin({ contact }: Props) {
               key={t.id}
               disabled={disabled}
               onClick={() => setTab(t.id)}
-              title={disabled ? `${t.label} (admin login required)` : t.label}
+              title={disabled && t.reason ? `${t.label} — ${t.reason}` : t.label}
               className={`flex items-center gap-1 px-2 py-1.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                 active ? 'border-b border-cs-accent text-cs-text' : 'text-cs-text-muted hover:text-cs-text'
               }`}

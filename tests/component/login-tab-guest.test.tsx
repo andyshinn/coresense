@@ -51,8 +51,8 @@ describe('LoginTab — guest (empty-password) login', () => {
     expect(repeaterLogin).toHaveBeenCalledWith(client, floodRepeater.key, '');
   });
 
-  it('labels the button as a guest login while the password is blank', () => {
+  it('labels the button as a password-less login while the password is blank (a saved ACL role wins over guest)', () => {
     renderWithClient(<LoginTab contact={floodRepeater} session={null} onSession={() => {}} />);
-    expect(screen.getByRole('button', { name: /Guest/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Log In without Password/ })).toBeTruthy();
   });
 });

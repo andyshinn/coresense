@@ -12,6 +12,7 @@ import {
 
 const EXPECTED_GROUPS: CliGroup[] = [
   'Operational',
+  'Posts',
   'Neighbors',
   'Statistics',
   'Logging',
@@ -22,6 +23,9 @@ const EXPECTED_GROUPS: CliGroup[] = [
   'ACL',
   'Region',
   'GPS',
+  'Power',
+  'Sensor',
+  'Bridge',
 ];
 
 describe('CLI catalog invariants', () => {

@@ -153,18 +153,19 @@ const isSelfTemp = (r: Reading | undefined): r is Reading => r?.ch === SELF_CHAN
  * The ch 1 MCU temperature of a payload, if any (the returned object is one
  * of `readings`, which must be the WHOLE payload in order). Firmware adds it
  * only on boards whose getMCUTemperature() isn't NaN — ESP32, nRF52, nRF54;
- * not STM32 (Wio-E5, RAK3x72), RP2040 or simple_sensor builds — so it is
- * located by position, never as "whichever ch 1 temperature":
- *  - a remote reply appends it after querySensors (simple_repeater/companion
- *    MyMesh.cpp), so it exists only as the payload's final record. A Wio-E5
- *    reply ending in its BME280's pressure has none;
+ * not STM32 (Wio-E5, RAK3x72) or RP2040; and simple_sensor only from 1.18 —
+ * so it is located by position, never as "whichever ch 1 temperature":
+ *  - a remote reply appends it after querySensors (simple_repeater,
+ *    simple_room_server, companion MyMesh.cpp, and SensorMesh.cpp since 1.18),
+ *    so it exists only as the payload's final record. A Wio-E5 reply ending in
+ *    its BME280's pressure has none;
  *  - a companion self read adds it straight after the battery (companion
  *    MyMesh.cpp self branch), so only record 1 can be it. An on-board sensor
  *    on Self lands there too when the board has no MCU temperature (Wio-E5:
  *    temperature, humidity, pressure), so record 1 counts only when ch 1
  *    holds a second temperature, or no humidity/pressure says a sensor
  *    reports on Self.
- * Residual: a simple_sensor build whose querySensors ends in a ch 1
+ * Residual: a pre-1.18 simple_sensor build whose querySensors ends in a ch 1
  * temperature (T1000-E) still reads as having one; the payload can't tell.
  */
 export function mcuTemperature(readings: readonly Reading[], source: TelemetrySource = 'repeater'): Reading | undefined {

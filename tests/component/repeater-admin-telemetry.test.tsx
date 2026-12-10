@@ -109,7 +109,7 @@ describe('RepeaterAdmin — Telemetry tab', () => {
       'Repeaters and sensors reply only to logged-in clients',
     );
     fireEvent.click(screen.getByText('Log in'));
-    await waitFor(() => expect(screen.getByText(/Log In as Guest/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Log In without Password/)).toBeTruthy());
   });
 
   it('hints at the login a sensor needs too (it drops non-ACL clients), and "Log in" goes to its Login tab', async () => {
@@ -123,18 +123,18 @@ describe('RepeaterAdmin — Telemetry tab', () => {
       'Repeaters and sensors reply only to logged-in clients',
     );
     fireEvent.click(screen.getByText('Log in'));
-    await waitFor(() => expect(screen.getByText(/Log In as Guest/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Log In with Saved Access/)).toBeTruthy());
   });
 
   it('bumps the session revision on a login, so the rail re-reads its login hint', async () => {
     renderWithClient(<RepeaterAdmin contact={repeater} />);
-    const button = await screen.findByText(/Log In as Guest/);
+    const button = await screen.findByText(/Log In without Password/);
     const before = useStore.getState().repeaterAdminSessionRev;
     fireEvent.click(button.closest('button') as HTMLButtonElement);
     await waitFor(() => expect(useStore.getState().repeaterAdminSessionRev).toBeGreaterThan(before));
   });
 
-  it('sits between Status and ACL, and only for repeaters and sensors', () => {
+  it('sits between Status and ACL, and shows for room servers too (they answer telemetry)', () => {
     const { unmount } = renderWithClient(<RepeaterAdmin contact={repeater} />);
     const labels = screen.getAllByRole('button').map((b) => b.getAttribute('title'));
     const at = labels.indexOf('Telemetry');
@@ -143,7 +143,7 @@ describe('RepeaterAdmin — Telemetry tab', () => {
     unmount();
 
     renderWithClient(<RepeaterAdmin contact={room} />);
-    expect(screen.queryByTitle('Telemetry')).toBeNull();
+    expect(screen.queryByTitle('Telemetry')).not.toBeNull();
   });
 });
 
@@ -170,7 +170,7 @@ describe('admin requests while a mesh telemetry request holds the radio', () => 
   it('disables the Login button too', () => {
     act(() => useStore.getState().applyTelemetryInFlight([flight('repeater')]));
     renderWithClient(<RepeaterAdmin contact={repeater} />);
-    const login = screen.getByText(/Log In as Guest/).closest('button') as HTMLButtonElement;
+    const login = screen.getByText(/Log In without Password/).closest('button') as HTMLButtonElement;
     expect(login.disabled).toBe(true);
     expect(login.title).toBe(RADIO_BUSY_HINT);
   });

@@ -493,7 +493,9 @@ export class SessionAdapter {
       contactKey: key,
       publicKeyHex: pubkeyFromKey(key),
       mode: result.mode,
-      role: result.isAdmin ? 'admin' : 'guest',
+      // The lib reads the granted role from the login reply's ACL byte, so a
+      // read-only or read-write login is no longer recorded as a guest.
+      role: result.role,
       permissionsBits: result.permissions,
       aclPermissionsBits: result.aclPermissions,
       // The renderer can't import meshcore-ts (Node-only), so the role decode

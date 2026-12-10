@@ -16,7 +16,12 @@ export interface RepeaterStatusSnapshot {
 // require a fresh login.
 export type RepeaterAdminMode = 'local' | 'remote';
 
-export type RepeaterAdminRole = 'admin' | 'guest';
+/** The role a login was granted — the same four values as RepeaterAclRole.
+ *  A v1.19 repeater or sensor grants `readOnly` to its read-only password
+ *  (`set ro.password`); a room server grants `readWrite` to its room password
+ *  and `guest` to anyone else when `allow.read.only` is on. Before meshcore-ts
+ *  0.12 every non-admin login was recorded as `guest`. */
+export type RepeaterAdminRole = RepeaterAclRole;
 
 /** ACL role, decoded from the low 2 bits of a repeater permissions byte
  *  (helpers/ClientACL.h PERM_ACL_GUEST=0/READ_ONLY=1/READ_WRITE=2/ADMIN=3).
@@ -46,6 +51,7 @@ export interface RepeaterLoginResult {
   aclPermissions: number | null;
   firmwareVerLevel: number | null;
   isAdmin: boolean;
+  role: RepeaterAclRole;
 }
 
 export interface RepeaterAclEntry {

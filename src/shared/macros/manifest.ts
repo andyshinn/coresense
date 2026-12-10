@@ -49,9 +49,9 @@ export const MACRO_VARIABLES: MacroVariable[] = [
     // Dead, and not fixable here. The contact record the radio sends carries no
     // link metrics at all: writeContactRespFrame emits pubkey, type, flags,
     // out_path, name, last_advert, gps and lastmod, then stops
-    // (docs/firmware/MyMesh.cpp:165-186). PUSH_NEW_ADVERT (0x8A) reuses that
+    // (docs/firmware/MyMesh.cpp:171-192). PUSH_NEW_ADVERT (0x8A) reuses that
     // exact frame; PUSH_ADVERT (0x80) carries strictly less — a bare
-    // [code][pubkey 32B] 33-byte frame (MyMesh.cpp:349-357). So nothing ever
+    // [code][pubkey 32B] 33-byte frame (MyMesh.cpp:359-367). So nothing ever
     // assigns Contact.rssi or Contact.snr: not meshcore-ts's contact builder,
     // not applyLibContacts, which only merges pinned/muted over the lib's list.
     // Both fields have sat unwritten on the type since before the lib swap.

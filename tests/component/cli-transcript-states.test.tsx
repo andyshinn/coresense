@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CliRow } from '@/panels/repeater-admin/cli/CliRow';
 import { CliTranscript } from '@/panels/repeater-admin/cli/CliTranscript';
 import type { CliEntry } from '@/panels/repeater-admin/cli/lib/queue';
+import { CLI_BY_NAME } from '../../src/shared/repeater-cli/catalog';
 
 const base: CliEntry = {
   id: 'e1',
@@ -112,5 +113,35 @@ describe('CliTranscript', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /cancel queued/i })).toBeTruthy();
+  });
+});
+
+describe('CliRow firmware hints', () => {
+  const refused = (reply: string) => ({
+    state: 'error' as const,
+    reply,
+    error: { kind: 'refused' as const, message: reply },
+  });
+
+  it('names the firmware a command needs when an older node answers unknown', () => {
+    render(
+      row({ text: 'set ro.password x', cmd: CLI_BY_NAME['set ro.password'], ...refused('unknown config: ro.password x') }),
+    );
+    expect(screen.getByText('this node’s firmware doesn’t have it — needs v1.19 or newer')).toBeTruthy();
+  });
+
+  it('names the hardware too for a command a build may lack on any firmware', () => {
+    render(row({ text: 'set extra.sf 11', cmd: CLI_BY_NAME['set extra.sf'], ...refused('unknown config: extra.sf 11') }));
+    expect(screen.getByText('this node doesn’t have it — needs firmware v1.17 or newer on an LR2021 radio')).toBeTruthy();
+  });
+
+  it('says so when an older node ran gps on for gps once', () => {
+    render(row({ text: 'gps once', cmd: CLI_BY_NAME['gps once'], reply: 'ok' }));
+    expect(screen.getByText(/older than 1\.19 and ran `gps on` instead/)).toBeTruthy();
+  });
+
+  it('stays quiet on a 1.19 gps once reply', () => {
+    render(row({ text: 'gps once', cmd: CLI_BY_NAME['gps once'], reply: 'OK - turning on and acquiring' }));
+    expect(screen.queryByText(/older than 1\.19/)).toBeNull();
   });
 });

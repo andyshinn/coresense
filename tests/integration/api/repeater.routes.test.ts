@@ -107,7 +107,7 @@ describe('POST /api/repeater/:key/login', () => {
 
   it('accepts an empty password (a guest login)', async () => {
     const lib = realAdapter();
-    const login = vi.spyOn(lib, 'repeaterLogin').mockResolvedValue({ ...LOGIN, isAdmin: false });
+    const login = vi.spyOn(lib, 'repeaterLogin').mockResolvedValue({ ...LOGIN, isAdmin: false, role: 'guest' });
 
     const res = await post(`${BASE}/login`, json('POST', { password: '' }));
 

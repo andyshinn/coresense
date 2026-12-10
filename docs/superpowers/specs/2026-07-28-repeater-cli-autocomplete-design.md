@@ -102,25 +102,30 @@ timeout window — and it rejects the **older** command. §5.4 gives it a treatm
 Verified by opening the vendored firmware and the shipped transport. These facts are
 why the design departs from the mockup, and they belong in code comments.
 
+> Firmware line numbers below were re-pointed to the v1.19.0 vendored copies
+> (`a2921870`, see `docs/firmware/PROVENANCE.md`) on 2026-12-09. The facts they
+> support still hold at 1.19 except where marked.
+
 **All mesh CLI is admin-only, in firmware.**
-`docs/firmware/MyMeshRepeater.cpp:685` dispatches CLI only when `client->isAdmin()`.
+`docs/firmware/MyMeshRepeater.cpp:830` dispatches CLI only when `client->isAdmin()`.
 A guest-authenticated client gets **silence**, not a refusal, which today surfaces as
 a 30-second timeout with no explanation. Admin is therefore a **tab-level** condition,
 not the per-command chip the mockup models.
 
 **Replies are a single packet, ≤160 bytes.**
-`MyMeshRepeater.cpp:716-718` — `uint8_t temp[166]` with a five-byte header. There is
+`MyMeshRepeater.cpp:866-867` — `uint8_t temp[169]`: a five-byte header, a three-byte
+reflected CLI prefix, a 160-byte reply and the NUL (it was `temp[166]` before 1.19). There is
 no multi-frame reply, so the mockup's streaming reveal and per-command `rx: 3` frame
 counts are fiction. `neighbors` in particular overflows and is truncated.
 
 **An empty reply means no packet is sent.**
-`MyMeshRepeater.cpp:725` — `if (text_len > 0)`. In the vendored repeater file exactly
+`MyMeshRepeater.cpp:876` — `if (text_len > 0)`. In the vendored repeater file exactly
 one path is reachable over the air: a retry carrying an identical `sender_timestamp`
-(`:693`, `:719-720`). Two other empty-reply branches are **not** mesh-reachable as
+(`:843`, `:870-871`). Two other empty-reply branches are **not** mesh-reachable as
 written — the `get acl` branch is guarded by `sender_timestamp == 0` and prints to
-`Serial` (`:1234-1244`), and the `region_load_active` branch (`:1198`) is only entered
+`Serial` (`:1400-1410`), and the `region_load_active` branch (`:1335`) is only entered
 from an un-vendored region-load command. Over the air, `get acl` falls through to
-`_cli.handleCommand()` (`:1255`) in the un-vendored `CommonCLI.cpp`, so its
+`_cli.handleCommand()` (`:1421`) in the then un-vendored `CommonCLI.cpp`, so its
 behaviour is **unknown** until that file is reconciled (§1.2). Do not describe it as
 guaranteed silence.
 
@@ -146,8 +151,8 @@ honest presentation.
 **No command catalog exists anywhere.** Not in `src/`, not in `@andyshinn/meshcore-ts`
 (its `CMD` export is binary companion-frame opcodes for the locally attached node — a
 disjoint vocabulary; overlaps like `REBOOT` are coincidental). The vendored
-`MyMeshRepeater.cpp` implements only three repeater-local commands (`setperm` `:1212`,
-`get acl` `:1234`, `discover.neighbors` `:1245`); everything else lives in
+`MyMeshRepeater.cpp` implements only three repeater-local commands (`setperm` `:1378`,
+`get acl` `:1400`, `discover.neighbors` `:1411`); everything else lives in
 `helpers/CommonCLI.cpp`, which is **not vendored**.
 
 ## 1. Command catalog
@@ -211,7 +216,7 @@ dropped: nothing consumes it.
 `cli-data.js` was distilled from `docs.meshcore.io/cli_commands/` — documentation, not
 source. It must be reconciled against the shared dispatcher, **now vendored** at
 `docs/firmware/CommonCLI.cpp` (1124 lines, upstream `meshcore-dev/MeshCore` @
-`03b6ef4`, recorded in `docs/firmware/PROVENANCE.md`). This was a gate on phase 1; it
+`03b6ef4`, recorded in `docs/firmware/PROVENANCE.md`; re-vendored at v1.19.0 since). This was a gate on phase 1; it
 is satisfied, and the fallback below is retired.
 
 Per command, five checks: the name exists; argument count and order match; enum values
@@ -223,11 +228,11 @@ removed and noted.
 `serialOnly` has a mechanical test in this file: a handler guarded by
 `sender_timestamp == 0` is serial-console-only, because a mesh sender's timestamp is
 its RTC clock and the one zero case is caught earlier as a retry. `erase` at
-`CommonCLI.cpp:302` is the worked example. Every catalog entry marked `serialOnly` must
+`CommonCLI.cpp:288` is the worked example. Every catalog entry marked `serialOnly` must
 point at such a guard, and every such guard must produce one.
 
 **`get acl` needs deciding here**, not asserting: its repeater-local branch is
-serial-gated (`MyMeshRepeater.cpp:1234`), but over the air it falls through to
+serial-gated (`MyMeshRepeater.cpp:1400`), but over the air it falls through to
 `CommonCLI.cpp`, so whether it answers at all is a reconciliation output. §0 leaves it
 open deliberately.
 
@@ -327,7 +332,7 @@ caret; presets match on **value prefix or label substring**, so `us` finds
 `910.525,250,11,5` via its `US 915` label.
 
 **`ctx.nodeValues` extraction.** Firmware replies are not guaranteed to be bare values,
-and `MyMeshRepeater.cpp:1205-1209` can reflect a three-character companion-radio prefix
+and `MyMeshRepeater.cpp:1371-1373` can reflect a three-character companion-radio prefix
 verbatim. When a `get` succeeds and its catalog entry has a `key`, apply `replyValue`
 if present, else accept the trimmed reply only if it is a single line with no `:`
 separator. **If extraction fails, record nothing** — a missing suggestion is
