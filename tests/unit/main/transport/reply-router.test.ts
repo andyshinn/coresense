@@ -281,6 +281,54 @@ describe('ReplyRouter', () => {
     expect(router.othersWaiting(APP_OWNER)).toBe(false);
   });
 
+  it('drops a lookup whose reply the stream took, so a later binary request gets its own RESP_SENT and tag', () => {
+    const router = new ReplyRouter();
+    note(router, APP_OWNER, [CMD.GET_CONTACTS]);
+    expect(router.route(packet([RESP.CONTACTS_START, 1, 0, 0, 0]))).toBe(APP_OWNER);
+    // coresense's own lookup mid-stream: its RESP_CONTACT reads as a record.
+    note(router, APP_OWNER, [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY]);
+    expect(router.route(packet([RESP.CONTACT, ...OTHER_KEY]))).toBe(APP_OWNER);
+    expect(router.route(packet([RESP.END_OF_CONTACTS, 0, 0, 0, 0]))).toBe(APP_OWNER);
+
+    note(router, APP_OWNER, [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);
+    expect(router.route(packet([RESP.SENT, 0, 7, 7, 7, 7, 0, 0, 0, 0]))).toBe(APP_OWNER);
+    // The tag was recorded against the binary request, not lost to the lookup.
+    const reply = packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]);
+    expect(router.route(reply)).toBe(APP_OWNER);
+    expect(router.takeWithheld(Uint8Array.from(reply.bytes))).toBe(false);
+    expect(router.othersWaiting('phone')).toBe(false);
+  });
+
+  it('takes a self-telemetry push as its reply behind another owner’s running stream, and the next reply goes to the next command', () => {
+    const router = new ReplyRouter();
+    note(router, APP_OWNER, [CMD.APP_START, 0, 0, 0, 0, 0, 0, 0]);
+    expect(router.route(packet(selfInfo))).toBe(APP_OWNER);
+    note(router, APP_OWNER, [CMD.GET_CONTACTS]);
+    expect(router.route(packet([RESP.CONTACTS_START, 1, 0, 0, 0]))).toBe(APP_OWNER);
+    note(router, 'phone', [CMD.SEND_TELEMETRY_REQ, 0, 0, 0]);
+    const sent: number[][] = [];
+    note(router, 'phone', [CMD.SEND_TXT_MSG, 0, 0, 1, 2, 3, 4, ...OTHER_KEY.slice(0, 6), 0x68, 0x69], (r) =>
+      sent.push([...r]),
+    );
+
+    expect(router.route(packet([PUSH.TELEMETRY_RESPONSE, 0, ...SELF_KEY.slice(0, 6), 1, 2]))).toBe('phone');
+    expect(router.route(packet([RESP.SENT, 0, 9, 9, 9, 9, 0, 0, 0, 0]))).toBe('phone');
+    expect(sent).toEqual([[RESP.SENT, 0, 9, 9, 9, 9, 0, 0, 0, 0]]);
+    expect(router.route(packet([RESP.END_OF_CONTACTS, 0, 0, 0, 0]))).toBe(APP_OWNER);
+    expect(router.othersWaiting(APP_OWNER)).toBe(false);
+  });
+
+  it('drops a command passed over for a later one’s reply, since firmware answers in order', () => {
+    const router = new ReplyRouter();
+    // The phone's lookup reply and self-telemetry push were dropped by the radio.
+    note(router, 'phone', [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY]);
+    note(router, 'phone', [CMD.SEND_TELEMETRY_REQ, 0, 0, 0]);
+    note(router, APP_OWNER, [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);
+    expect(router.route(packet([RESP.SENT, 0, 7, 7, 7, 7, 0, 0, 0, 0]))).toBe(APP_OWNER);
+    expect(router.othersWaiting(APP_OWNER)).toBe(false);
+    expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]))).toBe(APP_OWNER);
+  });
+
   it('gives a binary response to whoever’s RESP_SENT carried its tag, and an unknown tag to everyone', () => {
     const router = new ReplyRouter();
     note(router, APP_OWNER, [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);

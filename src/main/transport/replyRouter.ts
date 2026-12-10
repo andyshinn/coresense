@@ -139,6 +139,18 @@ function shapeOf(frame: Uint8Array): ReplyShape | null {
   return 'single';
 }
 
+/** Whether `code` can be the reply (by position) to `e`'s command. Only
+ *  the commands whose reply types matter here are narrowed; anything else
+ *  takes whatever comes. */
+function canAnswer(e: Expectation, code: number | undefined): boolean {
+  // A contacts request not yet started is answered RESP_CONTACTS_START
+  // (matched on its own) or refused; a self-telemetry request is answered
+  // with a push, or refused by firmware that can't.
+  if (e.shape === 'contacts' || e.shape === 'selfTelemetry') return code === RESP.ERR;
+  if (e.cmd === CMD.GET_CONTACT_BY_KEY) return code === RESP.CONTACT || code === RESP.ERR;
+  return true;
+}
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
@@ -373,7 +385,9 @@ export class ReplyRouter {
       if (code !== PUSH.TELEMETRY_RESPONSE) return null;
       // A self-telemetry reply carries this radio's own prefix; a remote
       // node's telemetry is everyone's, like any push.
-      const head = this.expectations[0];
+      // Written in order like any reply: it answers the oldest command not
+      // mid-stream (another owner's contacts stream may be running).
+      const head = this.expectations.find((e) => !(e.shape === 'contacts' && e.started));
       if (head?.shape !== 'selfTelemetry') return null;
       const prefix = frame.subarray(2, 8);
       if (this.selfPrefix && !sameBytes(prefix, this.selfPrefix)) return null;
@@ -402,10 +416,19 @@ export class ReplyRouter {
     return this.answerHead(frame);
   }
 
-  /** The reply to the oldest command not mid-stream. */
+  /** The reply to the oldest command not mid-stream that can get a reply of
+   *  this type. Firmware answers in order, so a command passed over for it
+   *  already had its reply, somewhere else: a contact lookup whose RESP_CONTACT
+   *  was taken as a streamed record (coresense's own lookups may overlap its
+   *  own stream), or one the radio dropped. It is dropped, so it can't take a
+   *  later command's reply — or keep the turn — in that command's place. */
   private answerHead(frame: Buffer): string | null {
-    const entry = this.expectations.find((e) => !(e.shape === 'contacts' && e.started));
-    if (!entry) return null;
+    const code = frame[0];
+    const waiting = this.expectations.filter((e) => !(e.shape === 'contacts' && e.started));
+    const at = waiting.findIndex((e) => canAnswer(e, code));
+    if (at < 0) return null;
+    const entry = waiting[at];
+    for (const stale of waiting.slice(0, at)) this.remove(stale);
     if (entry.cmd === CMD.APP_START) {
       // Firmware stops a running contacts stream on APP_START, without its
       // END_OF_CONTACTS; any stream written before it is over.
