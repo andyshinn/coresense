@@ -1,13 +1,13 @@
 import { Buffer } from 'node:buffer';
 import type { MockRadioFixtures } from '@andyshinn/meshcore-mock-radio/vitest';
-import { MeshCoreSession, type Models, type Ports, Protocol } from '@andyshinn/meshcore-ts';
+import { MeshCoreSession, type Models, type Ports } from '@andyshinn/meshcore-ts';
 import { vi } from 'vitest';
 import type { BridgeClient } from '../../src/main/bridge/hub';
 import { BridgeHub } from '../../src/main/bridge/hub';
-import { emit } from '../../src/main/events/bus';
 import { transportManager } from '../../src/main/transport/manager';
-import { toRawPacket } from '../../src/main/transport/rawPacket';
 import type { ITransport } from '../../src/main/transport/types';
+import { announceTransportState } from './mock-radio';
+import { tapPacketBus } from './packet-tap';
 import { deferTeardown } from './teardown';
 
 type InProcessTransport = MockRadioFixtures['transport'];
@@ -28,64 +28,31 @@ type InProcessTransport = MockRadioFixtures['transport'];
 
 type Frame = Uint8Array;
 
-/** The radio as production wires it: an ITransport whose received frames are
- *  published on the packet bus (where the bridge hub picks them up for its
- *  clients) and then handed to the app's MeshCoreSession, in that order, as
- *  BleTransport.onData does. Its `sendBytes` (the hub's send path) and the
- *  session's own `send` share one link to the radio.
+/** Wire a mock radio's transport the way production wires a radio for the
+ *  bridge: its frames go on the packet bus before the app's session sees them
+ *  (tapPacketBus — the hub fans them out to its clients from there), its link
+ *  state changes are announced on the bus (announceTransportState — the hub
+ *  resets its inbox replay when the radio comes back), and it is installed as
+ *  transportManager's active transport, whose `sendBytes` is the hub's send
+ *  path. The hub and the app's session then share the one link, as they share
+ *  a BLE link in the app.
  *
- *  Link state edges are published as bus `transportState`, which is what makes
- *  the hub reset its inbox replay when the radio comes back. */
-export class BusTappedRadio implements ITransport, Ports.Transport {
-  readonly type = 'ble' as const;
-  readonly libTransport: Ports.Transport = this;
-  private dataCb?: (chunk: Frame) => void;
-  private stateCb?: (s: Models.TransportState) => void;
-
-  constructor(readonly inner: InProcessTransport) {
-    inner.onData((chunk) => {
-      const frame = Buffer.from(chunk);
-      const parsed = Protocol.parseCompanionFrame(frame);
-      if (parsed) emit.packet(toRawPacket(frame, parsed, { timestamp: Date.now(), transportType: 'ble' }));
-      this.dataCb?.(chunk);
-    });
-    inner.onStateChange((s) => {
-      transportManager.setState(s, 'mock-radio');
-      emit.transportState(s, 'mock-radio');
-      this.stateCb?.(s);
-    });
-  }
-
-  send(bytes: Frame): Promise<void> {
-    return this.inner.send(bytes);
-  }
-  onData(cb: (chunk: Frame) => void): void {
-    this.dataCb = cb;
-  }
-  onStateChange(cb: (s: Models.TransportState) => void): void {
-    this.stateCb = cb;
-  }
-  getState(): Models.TransportState {
-    return this.inner.getState();
-  }
-  async sendBytes(bytes: Buffer): Promise<void> {
-    await this.inner.send(bytes);
-  }
-  async connect(): Promise<void> {
-    /* the mock link is opened by the fixture, and reopened with inner.reconnect() */
-  }
-  async disconnect(): Promise<void> {
-    await this.inner.close();
-  }
-}
-
-/** Install `transport` as coresense's active radio (the hub writes through
- *  transportManager.getTransport()) with its frames tapped onto the bus. Pass
- *  the result to connectApp(). */
-export function tapRadio(transport: InProcessTransport): BusTappedRadio {
-  const radio = new BusTappedRadio(transport);
+ *  Call before connectApp() (both taps wrap the callback the session
+ *  registers) and pass the same transport to it. */
+export function tapRadio(transport: InProcessTransport): InProcessTransport {
+  tapPacketBus(transport);
+  announceTransportState(transport);
+  const radio: ITransport = {
+    type: 'ble',
+    libTransport: transport,
+    sendBytes: (bytes) => transport.send(bytes),
+    connect: async () => {
+      /* the mock link is opened by the fixture, and reopened with reconnect() */
+    },
+    disconnect: () => transport.close(),
+  };
   transportManager.setTransport(radio);
-  return radio;
+  return transport;
 }
 
 /** A bridge hub as startBridge() builds it, minus the listeners. Create it
