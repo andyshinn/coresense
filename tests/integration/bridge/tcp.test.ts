@@ -39,11 +39,12 @@ function fromRadio(bytes: number[]) {
   emit.packet(toRawPacket(frame, parsed, { timestamp: Date.now(), transportType: 'ble' }));
 }
 
-/** 'done' if `p` settles within a second of real time, else 'timed out'. */
-function withDeadline(p: Promise<unknown>): Promise<'done' | 'timed out'> {
+/** 'done' if `p` settles within `ms` of real time (default a second), else
+ *  'timed out'. */
+function withDeadline(p: Promise<unknown>, ms = 1_000): Promise<'done' | 'timed out'> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<'timed out'>((resolve) => {
-    timer = setTimeout(() => resolve('timed out'), 1_000);
+    timer = setTimeout(() => resolve('timed out'), ms);
   });
   return Promise.race([p.then(() => 'done' as const), deadline]).finally(() => clearTimeout(timer));
 }
@@ -156,17 +157,14 @@ describe('bridge TCP listener', () => {
     expect(client.socket.readyState).toBe('open');
   });
 
-  // coresense bug: BridgeHandle.close() (bridge/index.ts) awaits tcp.close()
-  // — net.Server#close, whose callback waits for every open connection to
-  // end — BEFORE hub.close(), which is what ends the client sockets. With a
-  // client connected it never resolves, and shutdown() in src/main/index.ts
-  // awaits it with no timeout, so quitting with a bridge client attached
-  // skips the holder / settings flushes and closeDb() that follow. Right
-  // behaviour: close the hub's clients (or destroy the sockets) first, then
-  // wait for the server; the client is told why and hung up on. Setup is
-  // checked by the sibling test above; this one fails only on its final
-  // assertion.
-  it.fails('closing the bridge with a client connected completes, telling the client why', async () => {
+  // BridgeHandle.close() (bridge/index.ts) used to await tcp.close() —
+  // net.Server#close, whose callback waits for every open connection to end —
+  // BEFORE hub.close(), which is what ends the client sockets. With a client
+  // connected it never resolved, and quitting with a bridge client attached
+  // skipped the holder / settings flushes and closeDb() that follow. It now
+  // closes the hub's clients first, then waits for the server; the client is
+  // told why and hung up on.
+  it('closing the bridge with a client connected completes, telling the client why', async () => {
     const { handle, client } = await bridgeWithClient();
     const ended = new Promise<void>((resolve) => client.socket.once('end', resolve));
 
@@ -178,6 +176,27 @@ describe('bridge TCP listener', () => {
       hungUp: 'done',
       said: '# bridge shutting down\n',
     });
+  });
+
+  it('closing the bridge completes even when a client never finishes its side of the connection', async () => {
+    const { handle } = await bridge();
+    // allowHalfOpen: the client keeps its side open after the bridge's FIN,
+    // so the connection only ends if the bridge destroys it.
+    const socket = connect({ port: handle.tcpPort ?? 0, host: '127.0.0.1', allowHalfOpen: true });
+    deferTeardown(() => {
+      socket.destroy();
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    });
+    await vi.waitFor(() => expect(handle.getStatus().tcpClients).toBe(1));
+    const hungUp = new Promise<void>((resolve) => socket.once('end', resolve));
+    socket.resume();
+
+    await expect(withDeadline(handle.close(), 5_000)).resolves.toBe('done');
+    await expect(withDeadline(hungUp)).resolves.toBe('done');
+    expect(handle.getStatus().tcpClients).toBe(0);
   });
 
   it('a port already in use leaves the bridge without a listener and says so', async () => {

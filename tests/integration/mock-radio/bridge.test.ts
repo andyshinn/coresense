@@ -1,9 +1,13 @@
+import { Buffer } from 'node:buffer';
 import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { type MeshCoreSession, type Models, Protocol } from '@andyshinn/meshcore-ts';
 import { describe } from 'vitest';
 import { bus } from '../../../src/main/events/bus';
+import { stateHolder } from '../../../src/main/state/holder';
+import { meshLockHolder, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import { transportManager } from '../../../src/main/transport/manager';
+import { APP_OWNER, replyRouter } from '../../../src/main/transport/replyRouter';
 import { attachBridgeClient, type BridgeLink, bridgeHub, connectBridgeSession, tapRadio } from '../../support/bridge';
 import { connectApp, DEFAULT_LINK, keyOf, type Mesh, mockRadioTest, PROFILES } from '../../support/mock-radio';
 
@@ -61,6 +65,80 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
 
   describe('sharing the radio', () => {
+    test('a reply the radio drops for a bridge client does not cost coresense its next command', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      transport.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+
+      phone.write([CMD.GET_DEVICE_TIME]);
+      await app.advance(10);
+      const res = await app.send(keyOf(alice), 'after the lost reply');
+      await app.advance(10_000);
+
+      expect(res.status).toBe(200);
+      expect(alice.messages.map((m) => m.text)).toEqual(['after the lost reply']);
+      expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([['after the lost reply', 'ack']]);
+      // …and the phone is not handed coresense's RESP_SENT in place of its
+      // lost reply (pushes still reach it, as they reach everyone).
+      expect(phone.received.filter((f) => f[0] < 0x80)).toEqual([]);
+    });
+
+    test('a bridge client’s command that can’t get its turn is dropped, not sent among coresense’s replies', async ({
+      radio,
+      transport,
+    }) => {
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const errors = collectErrors();
+      radio.frameLog.mark('before');
+      // coresense's write still in progress (a slow BLE write): its reply is
+      // due once it lands.
+      replyRouter.noteCommand(APP_OWNER, Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+
+      phone.write([CMD.GET_DEVICE_TIME]);
+      await app.advance(11_000);
+
+      expect(radio).not.toHaveReceivedCommand('GET_DEVICE_TIME', undefined, { since: 'mark' });
+      expect(phone.received).toEqual([]);
+      expect(errors).toContainEqual(expect.stringMatching(/dropped a command .* \(radio busy\)/));
+    });
+
+    test('coresense’s channel removal that can’t get its turn is refused, and radio and app still agree', async ({
+      radio,
+      transport,
+    }) => {
+      bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      radio.frameLog.mark('before');
+      // A bridge client holds the turn for 3 s — past the library's 2 s wait
+      // for SET_CHANNEL's ack, so sending it once the turn frees would remove
+      // the slot on the radio while coresense reports the removal failed.
+      const theirs = replyRouter.noteCommand('phone', Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+
+      const removed = app.post(`/api/channels/${encodeURIComponent('ch:Public')}/remove-from-device`);
+      await app.advance(3_000);
+      replyRouter.forget(theirs);
+      await app.advance(10_000);
+
+      expect((await removed).status).not.toBe(200);
+      expect(radio).not.toHaveReceivedCommand('SET_CHANNEL', undefined, { since: 'mark' });
+      expect(radio.state.channels.filter((c) => c.name).map((c) => c.name)).toContain('Public');
+      expect(
+        stateHolder()
+          .getChannels()
+          .find((c) => c.name === 'Public')?.idx,
+      ).toBe(0);
+    });
+
     test('a bridge client’s handshake is answered by the radio and coresense keeps working', async ({
       world,
       radio,
@@ -86,6 +164,20 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       await app.advance(10_000);
       expect(res.status).toBe(200);
       expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([['still here', 'ack']]);
+    });
+    test('a reply goes only to the bridge client whose command it answers', async ({ radio, transport }) => {
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const tablet = attachBridgeClient(hub);
+
+      phone.write([CMD.GET_DEVICE_TIME]);
+      tablet.write([CMD.GET_BATT_AND_STORAGE]);
+      await app.advance(2_000);
+
+      expect(radio).toHaveReceivedCommand('GET_DEVICE_TIME');
+      expect(phone.received.map((f) => f[0])).toEqual([RESP.CURR_TIME]);
+      expect(tablet.received.map((f) => f[0])).toEqual([RESP.BATT_AND_STORAGE]);
     });
   });
 
@@ -349,15 +441,14 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(radio).toHavePushed('SEND_CONFIRMED');
     });
 
-    // coresense gap (intended behaviour decided by the user): a DM a bridge
-    // client sends should show in coresense's conversation with that contact,
-    // as one of this radio's own outgoing messages (no sender key) —
-    // coresense controls how it displays data, and bridge clients' channel
-    // posts already show there (see below). Today the hub mirrors only
-    // SEND_CHAN_TXT_MSG into coresense (drain.ts synthesizeChannelSend /
-    // emitLocalEcho); a client's SEND_TXT_MSG goes on air but coresense stores
-    // nothing. Setup is checked by the sibling test above.
-    test.fails('a DM sent by a bridge client shows in coresense’s conversation with that contact', async ({
+    // Intended (decided by the user): a DM a bridge client sends shows in
+    // coresense's conversation with that contact, as one of this radio's own
+    // outgoing messages (no sender key) — coresense controls how it displays
+    // data, and bridge clients' channel posts show there too (see below). The
+    // hub used to mirror only SEND_CHAN_TXT_MSG; bridge/dmMirror.ts records a
+    // client's SEND_TXT_MSG once the radio accepts it. Setup is checked by the
+    // sibling test above.
+    test('a DM sent by a bridge client shows in coresense’s conversation with that contact', async ({
       world,
       radio,
       transport,
@@ -367,6 +458,76 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(app.dms(alice).map((m) => [m.body, m.fromPublicKeyHex ?? 'outgoing'])).toEqual([
         ['from the phone', 'outgoing'],
       ]);
+    });
+
+    test('a bridge client’s mirrored DM is marked acknowledged when the contact acks it', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { alice, app } = await phoneSendsDm({ world, radio, transport });
+
+      expect(radio).toHavePushed('SEND_CONFIRMED');
+      expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([['from the phone', 'ack']]);
+    });
+
+    test('a bridge client’s DM to a contact coresense has not synced yet shows once it has', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      // The radio learns Alice after coresense's contact sync, as when a
+      // bridge client adds her.
+      radio.knows(alice);
+      const phone = attachBridgeClient(hub);
+      const text = Buffer.from('hi new friend', 'utf8');
+      const frame = Buffer.alloc(13 + text.length);
+      frame[0] = CMD.SEND_TXT_MSG;
+      frame.writeUInt32LE(1_700_000_000, 3);
+      Buffer.from(alice.publicKey).copy(frame, 7, 0, 6);
+      text.copy(frame, 13);
+
+      phone.write(frame);
+      await app.advance(10_000);
+      expect(phone.receivedOf(RESP.SENT)).toHaveLength(1);
+      expect(alice.messages.map((m) => m.text)).toEqual(['hi new friend']);
+      expect(app.dms(alice)).toEqual([]);
+
+      const refresh = app.post('/api/contacts/refresh');
+      await app.advance(10_000);
+      expect(await refresh).toMatchObject({ status: 200 });
+
+      expect(app.dms(alice).map((m) => [m.body, m.state, m.fromPublicKeyHex ?? 'outgoing'])).toEqual([
+        ['hi new friend', 'ack', 'outgoing'],
+      ]);
+    });
+
+    test('a bridge client’s DM the radio never accepts leaves no row in coresense', async ({ world, radio, transport }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      // The radio's RESP_SENT never arrives, as if the send failed.
+      transport.faults.replyTo('SEND_TXT_MSG', { drop: true });
+      const text = Buffer.from('nobody home', 'utf8');
+      const frame = Buffer.alloc(13 + text.length);
+      frame[0] = CMD.SEND_TXT_MSG;
+      frame.writeUInt32LE(1_700_000_000, 3);
+      Buffer.from(alice.publicKey).copy(frame, 7, 0, 6);
+      text.copy(frame, 13);
+
+      phone.write(frame);
+      await app.advance(5_000);
+
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 'nobody home' });
+      expect(phone.receivedOf(RESP.SENT)).toEqual([]);
+      expect(app.dms(alice)).toEqual([]);
     });
 
     // Intended (decided by the user): coresense's own channel posts and DMs are
@@ -444,17 +605,16 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(bodies(app.dms(bob))).toEqual(['from coresense']);
     });
 
-    // coresense bug: the hub writes a bridge client's commands on the same link
-    // as coresense's own MeshCoreSession and fans every reply out to all of
-    // them, so coresense's session also receives the client's RESP_SENT and —
-    // the companion protocol has no correlation id — takes it as the answer to
-    // its own pending SEND_TXT_MSG. Its DM to Bob, who never got it, is then
-    // marked 'ack' when Alice acks the phone's DM. Right behaviour: coresense
-    // never takes a reply to a bridge client's command as its own — e.g. the
-    // hub holds bridge commands while coresense awaits a reply, or keeps those
-    // replies from coresense's session. Setup is checked by the sibling test
-    // above; this one fails only on its final assertion.
-    test.fails('a bridge client’s DM ack is not taken as coresense’s', async ({ world, radio, transport }) => {
+    // The hub writes a bridge client's commands on the same link as
+    // coresense's own MeshCoreSession, and used to fan every reply out to all
+    // of them, so coresense's session also received the client's RESP_SENT
+    // and — the companion protocol has no correlation id — took it as the
+    // answer to its own pending SEND_TXT_MSG. Its DM to Bob, who never got it,
+    // was then marked 'ack' when Alice acked the phone's DM. Replies are now
+    // routed to whoever wrote the command they answer, by write order
+    // (transport/replyRouter.ts), and coresense's session never sees a
+    // client's. Setup is checked by the sibling test above.
+    test('a bridge client’s DM ack is not taken as coresense’s', async ({ world, radio, transport }) => {
       const { bob, app } = await dmsInFlightTogether({ world, radio, transport });
 
       expect(app.dms(bob).map((m) => m.state)).not.toContain('ack');
@@ -705,6 +865,75 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(app.dms(hill)).toEqual([]);
     });
 
+    test('coresense’s login reply is not taken by a bridge client logging in to the same repeater', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = await connectBridgeSession(hub);
+
+      const ours = app.post(`/api/repeater/${encodeURIComponent(keyOf(hill))}/login`, { password: ADMIN });
+      await app.advance(50);
+      // The phone's login queues behind coresense's for the mesh lock, so
+      // coresense's LOGIN_SUCCESS from Hilltop arrives while the phone waits.
+      const theirs = settled(phone.session.repeaterLogin(keyOf(hill), 'wrong password'));
+      await app.advance(30_000);
+
+      expect(await ours).toMatchObject({ status: 200, body: { session: { role: 'admin' } } });
+      expect(await theirs).toMatchObject({ status: 'rejected' });
+      expect(radio).toHaveReceivedCommand('SEND_LOGIN', { password: 'wrong password' });
+    });
+
+    test('a bridge client’s mesh request still waiting for the lock is not sent once the client hangs up', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const release = tryAcquireMeshLock('telemetry', toHex(hill.publicKey));
+      radio.frameLog.mark('lock held');
+
+      phone.write([CMD.SEND_LOGIN, ...hill.publicKey, ...Buffer.from(ADMIN)]);
+      await app.advance(1_000);
+      phone.disconnect();
+      release?.();
+      await app.advance(10_000);
+
+      expect(radio).not.toHaveReceivedCommand('SEND_LOGIN', undefined, { since: 'mark' });
+      expect(meshLockHolder()).toBeNull();
+    });
+
+    test('coresense’s binary request’s reply is not handed to bridge clients', async ({ world, radio, transport }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const key = encodeURIComponent(keyOf(hill));
+      const login = app.post(`/api/repeater/${key}/login`, { password: ADMIN });
+      await app.advance(10_000);
+      expect(await login).toMatchObject({ status: 200 });
+
+      const acl = app.post(`/api/repeater/${key}/acl`);
+      await app.advance(10_000);
+
+      expect(await acl).toMatchObject({ status: 200 });
+      expect(radio).toHavePushed('BINARY_RESPONSE');
+      expect(phone.receivedOf(PUSH.BINARY_RESPONSE)).toEqual([]);
+      expect(phone.receivedOf(PUSH.LOGIN_SUCCESS)).toEqual([]);
+    });
+
     /** coresense logs in to Hilltop; 50 ms later, before Hilltop answers, a
      *  bridge client logs in to Vale. */
     async function loginsInFlightTogether({ world, radio, transport }: Mesh) {
@@ -752,16 +981,15 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(['admin session', 'pending login overwritten']).toContain(outcome);
     });
 
-    // coresense bug: companion firmware tracks one pending login, so a second
-    // SEND_LOGIN replaces the first and the first repeater's LOGIN_SUCCESS is
-    // never pushed. coresense serialises its own admin requests behind the mesh
-    // lock (telemetry/meshLock.ts) for that reason, but the hub forwards a
-    // bridge client's SEND_LOGIN straight to the radio. So although Hilltop
-    // accepts coresense's login (sibling test above), coresense times out with
-    // a 503. Right behaviour: a bridge client's admin request waits for (or
-    // takes) the mesh lock like coresense's own, so neither kills the other's
-    // reply. This one fails only on its final assertion.
-    test.fails('a bridge client’s login does not kill coresense’s login in flight', async ({ world, radio, transport }) => {
+    // Companion firmware tracks one pending login, so a second SEND_LOGIN
+    // replaces the first and the first repeater's LOGIN_SUCCESS is never
+    // pushed. coresense serialises its own admin requests behind the mesh lock
+    // (telemetry/meshLock.ts) for that reason, but the hub used to forward a
+    // bridge client's SEND_LOGIN straight to the radio, and coresense's login
+    // timed out with a 503 although Hilltop accepted it. A client's mesh
+    // request now waits for the lock and holds it until its reply is pushed
+    // (bridge/meshRequests.ts), so neither kills the other's reply.
+    test('a bridge client’s login does not kill coresense’s login in flight', async ({ world, radio, transport }) => {
       const { ours } = await loginsInFlightTogether({ world, radio, transport });
 
       expect(ours).toMatchObject({ status: 200, body: { session: { role: 'admin' } } });

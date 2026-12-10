@@ -108,6 +108,17 @@ export class InboxRouter {
     this.runPending();
   }
 
+  /** The hub dropped a command instead of sending it (no radio, or the link
+   *  stayed busy). If it was the drain leader's GET_NEXT_MSG no reply will
+   *  ever clear the leader, so let it go and let the parked clients retry
+   *  (the leader's own client retries when its request times out). */
+  commandDropped(client: BridgeClient, payload: Buffer): void {
+    if (payload.length !== 1 || payload[0] !== CMD.GET_NEXT_MSG || this.inFlight !== client) return;
+    this.inFlight = null;
+    this.opts.log.trace(`drain leader ${client.remoteAddr}: its 0x0a was dropped; releasing`);
+    this.runPending();
+  }
+
   handleClientFrame(client: BridgeClient, payload: Buffer): 'handled' | 'forward' {
     if (payload.length === 0) return 'forward';
     const code = payload[0];
