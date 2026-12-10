@@ -98,6 +98,12 @@ export async function connectApp(
   holder.setChannels([]);
   holder.setContacts([]);
   holder.setOwner(null);
+  // Its coalesced persistence (contacts/channels JSON + the conversations
+  // search index) may still hold a timer armed on the PREVIOUS test's fake
+  // clock, which no longer exists: until something clears it, every
+  // schedule() only marks itself pending and the index is never rebuilt.
+  // Flushing clears that timer and writes the empty lists set just above.
+  await holder.flushPersistence();
 
   const adapter = new SessionAdapter(transport);
   setProtocolSession(adapter);
