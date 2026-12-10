@@ -86,7 +86,7 @@ export interface MockApp {
  *  the handshake immediately; `transportManager` is flipped by hand because
  *  nothing here is a coresense ITransport announcing itself on the bus. */
 export async function connectApp(
-  transport: MockRadioFixtures['transport'],
+  transport: ConstructorParameters<typeof SessionAdapter>[0],
   opts: { settleMs?: number } = {},
 ): Promise<MockApp> {
   // The state holder is a process-wide singleton that outlives a test (only
