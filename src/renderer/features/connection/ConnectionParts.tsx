@@ -237,7 +237,11 @@ export function WifiConnectForm({
         )}
       </form>
       <Button variant="outline" size="sm" className="w-full" onClick={search} disabled={!client || searching || blocked}>
-        {searching ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <Search aria-hidden="true" />}
+        {searching ? (
+          <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+        ) : (
+          <Search aria-hidden="true" />
+        )}
         {searching ? 'Searching…' : 'Find on network'}
       </Button>
       {found !== null && found.length === 0 && (
