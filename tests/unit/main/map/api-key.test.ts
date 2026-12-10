@@ -1,9 +1,9 @@
 import { Buffer } from 'node:buffer';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getApiKey, hasApiKey, setApiKey } from '../../../../src/main/map/api-key';
+import { clearApiKey, getApiKey, hasApiKey, setApiKey } from '../../../../src/main/map/api-key';
 import { type SecretStore, setSecretStore } from '../../../../src/main/runtime/secretStore';
 import { setUserDataDir } from '../../../../src/main/runtime/userData';
 
@@ -68,5 +68,68 @@ describe('map api-key', () => {
     });
     expect(await getApiKey()).toBe('abc123');
     expect(readFileSync(join(dir, BLOB), 'utf8')).toBe('v1:abc123');
+  });
+
+  describe('rotation racing other mutations', () => {
+    function deferred() {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      return { gate, release };
+    }
+
+    /** v2 store that rotates v1 blobs; decrypt/encrypt can be held open. */
+    function gatedStore(gates: { decrypt?: Promise<void>; encrypt?: Promise<void> }): SecretStore {
+      const base = taggedStore('v2', { rotateFrom: 'v1' });
+      return {
+        ...base,
+        decryptString: async (b) => {
+          await gates.decrypt;
+          return base.decryptString(b);
+        },
+        encryptString: async (s) => {
+          if (s === 'abc123') await gates.encrypt;
+          return base.encryptString(s);
+        },
+      };
+    }
+
+    beforeEach(async () => {
+      setSecretStore(taggedStore('v1'));
+      await setApiKey('abc123');
+    });
+
+    it('does not resurrect a blob cleared while decrypting', async () => {
+      const d = deferred();
+      setSecretStore(gatedStore({ decrypt: d.gate }));
+      const read = getApiKey();
+      await clearApiKey();
+      d.release();
+      expect(await read).toBe('abc123');
+      expect(existsSync(join(dir, BLOB))).toBe(false);
+    });
+
+    it('does not overwrite a key replaced while decrypting', async () => {
+      const d = deferred();
+      setSecretStore(gatedStore({ decrypt: d.gate }));
+      const read = getApiKey();
+      await setApiKey('newkey');
+      d.release();
+      expect(await read).toBe('abc123');
+      expect(readFileSync(join(dir, BLOB), 'utf8')).toBe('v2:newkey');
+    });
+
+    it('orders a clear issued mid-rewrite after the rewrite', async () => {
+      const e = deferred();
+      setSecretStore(gatedStore({ encrypt: e.gate }));
+      const read = getApiKey();
+      // Let getApiKey reach the rewrite's held encrypt before clearing.
+      await new Promise((r) => setTimeout(r, 20));
+      const cleared = clearApiKey();
+      e.release();
+      await Promise.all([read, cleared]);
+      expect(existsSync(join(dir, BLOB))).toBe(false);
+    });
   });
 });
