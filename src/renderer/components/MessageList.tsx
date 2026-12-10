@@ -47,6 +47,11 @@ interface Props {
   /** What an empty conversation says. Defaults to an invitation to send, which
    *  is wrong where sending isn't possible. */
   emptyText?: string;
+  /** False where the history is read-only: no Delete in the right-click menu
+   *  and no delete confirmation on rows. (The quick bar's overflow menu also
+   *  offers Delete, but it only mounts with `onReact`, which such a view omits.)
+   *  Defaults to true. */
+  allowDelete?: boolean;
 }
 
 interface RowContext {
@@ -70,6 +75,7 @@ interface RowContext {
   /** True while the right-click menu is open, so rows drop their hover bar. */
   contextMenuOpen: boolean;
   emptyText: string;
+  allowDelete: boolean;
 }
 
 interface MessageMenuState {
@@ -132,6 +138,7 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
       contextMenuOpen={context.contextMenuOpen}
       onMacro={stale ? undefined : context.onMacro}
       onResend={stale ? undefined : context.onResend}
+      canDelete={context.allowDelete}
     />
   );
 };
@@ -160,6 +167,7 @@ export function MessageList({
   jumpToId,
   onJumpConsumed,
   emptyText = 'No messages yet. Send one to start the conversation.',
+  allowDelete = true,
 }: Props) {
   const setActiveKey = useStore((s) => s.setActiveKey);
   const windowFocused = useStore((s) => s.windowFocused);
@@ -484,6 +492,7 @@ export function MessageList({
     onContextMenu: handleContextMenu,
     contextMenuOpen: menu != null,
     emptyText,
+    allowDelete,
   };
 
   if (visibleMessages.length === 0 && !initialItemsRef.current?.length) {
@@ -528,10 +537,12 @@ export function MessageList({
                 onResend,
                 onViewContact: (key) => setActiveKey(key),
                 onBlock: setBlockPrefill,
-                onDelete: (m) => {
-                  setMenu(null);
-                  useStore.getState().setPendingDeleteMessageId(m.id);
-                },
+                onDelete: allowDelete
+                  ? (m) => {
+                      setMenu(null);
+                      useStore.getState().setPendingDeleteMessageId(m.id);
+                    }
+                  : undefined,
                 senderName,
               })}
               onClose={() => setMenu(null)}

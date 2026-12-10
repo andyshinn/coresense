@@ -94,6 +94,20 @@ describe('a removed contact’s conversation', () => {
     );
   });
 
+  it('offers no way to delete a kept message', async () => {
+    mainPane();
+    const row = await screen.findByText('keep this thread');
+
+    fireEvent.contextMenu(row);
+
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(screen.getByText('Copy text')).toBeTruthy();
+    expect(screen.queryByTestId('delete-message-menu-item')).toBeNull();
+    // Nor does a delete staged elsewhere (search stages one by id) open a confirm here.
+    act(() => useStore.getState().setPendingDeleteMessageId('m1'));
+    expect(screen.queryByTestId('delete-confirm-panel')).toBeNull();
+  });
+
   it('falls back to the short key when the node isn’t in the discovered list, and offers no add', async () => {
     useStore.setState({ discovered: [] });
     mainPane();
@@ -155,6 +169,9 @@ describe('adding a removed contact back', () => {
     expect(screen.getByText('keep this thread')).toBeTruthy();
     // The rows' send actions are back (and the read-only check above is real).
     expect(screen.getAllByRole('button', { name: 'Reply' }).length).toBeGreaterThan(0);
+    // So is Delete (and the read-only check above is real too).
+    fireEvent.contextMenu(screen.getByText('keep this thread'));
+    expect(screen.getByTestId('delete-message-menu-item')).toBeTruthy();
   });
 
   it('says the add is in flight, and ignores a second click meanwhile', async () => {

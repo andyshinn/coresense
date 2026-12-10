@@ -44,6 +44,9 @@ export interface MessageItemProps {
   /** Retry a failed send. Forwarded as-is rather than wrapped like onBlock:
    *  the overflow menu shows "Re-send" only when this is non-null. */
   onResend?: (m: Message) => void;
+  /** False where kept history is read-only: an interactive row then mounts no
+   *  delete confirmation. Defaults to true. */
+  canDelete?: boolean;
 }
 
 const STATE_LABEL: Record<Message['state'], string> = {
@@ -80,6 +83,7 @@ export function MessageItem({
   contextMenuOpen,
   onMacro,
   onResend,
+  canDelete = true,
 }: MessageItemProps) {
   const interactive = onSelect != null;
   const showSenderHeaderRich = style === 'rich' && !isSelf && senderName !== '';
@@ -170,7 +174,9 @@ export function MessageItem({
           onResend={onResend}
         />
       )}
-      {interactive && <DeleteConfirmPopover messageId={message.id} conversationKey={message.key} preview={message.body} />}
+      {interactive && canDelete && (
+        <DeleteConfirmPopover messageId={message.id} conversationKey={message.key} preview={message.body} />
+      )}
       {interactive ? (
         // biome-ignore lint/a11y/useSemanticElements: cannot be a <button> because MentionPill renders a nested button
         <div

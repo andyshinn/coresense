@@ -15,7 +15,8 @@ export interface BuildMessageMenuOpts {
   senderName: string | undefined;
   onViewContact: (key: ContactKey) => void;
   onBlock: (prefill: BlockSenderDialogPrefill) => void;
-  onDelete: (message: Message) => void;
+  /** Omitted where kept history is read-only: no Delete item then. */
+  onDelete?: (message: Message) => void;
   onResend?: (m: Message) => void;
 }
 
@@ -80,14 +81,16 @@ export function buildMessageMenuItems({
     );
   }
 
-  pushSeparator(items);
-  items.push(
-    menuItem('Delete message', () => onDelete(message), {
-      icon: Trash,
-      danger: true,
-      testid: 'delete-message-menu-item',
-    }),
-  );
+  if (onDelete) {
+    pushSeparator(items);
+    items.push(
+      menuItem('Delete message', () => onDelete(message), {
+        icon: Trash,
+        danger: true,
+        testid: 'delete-message-menu-item',
+      }),
+    );
+  }
 
   return items;
 }

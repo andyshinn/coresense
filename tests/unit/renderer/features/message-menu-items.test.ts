@@ -40,6 +40,13 @@ describe('buildMessageMenuItems', () => {
     expect(last.kind !== 'separator' && last.danger).toBe(true);
   });
 
+  it('offers no Delete, and no trailing separator, where history is read-only', () => {
+    const { onDelete: _, ...readOnly } = opts;
+    const entries = buildMessageMenuItems({ ...readOnly, message: received(), isSelf: false });
+    expect(labels(entries)).not.toContain('Delete message');
+    expect(entries[entries.length - 1].kind).not.toBe('separator');
+  });
+
   it('calls onDelete with the message', () => {
     const onDelete = vi.fn();
     const entries = buildMessageMenuItems({ ...opts, onDelete, message: received(), isSelf: false });

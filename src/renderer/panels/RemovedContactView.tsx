@@ -115,7 +115,7 @@ export function RemovedContactView({ conversationKey }: Props) {
       </header>
 
       <div className="flex-1 overflow-hidden">
-        {/* No reply / react / macro / resend: each of those sends. */}
+        {/* Read-only: no reply / react / macro / resend (each sends), and no delete. */}
         <MessageList
           conversationKey={conversationKey}
           messages={messages}
@@ -128,6 +128,7 @@ export function RemovedContactView({ conversationKey }: Props) {
           jumpToId={pendingJumpMid}
           onJumpConsumed={() => setPendingJump(null)}
           emptyText="No messages kept for this contact."
+          allowDelete={false}
         />
       </div>
 
