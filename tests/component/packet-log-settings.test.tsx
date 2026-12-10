@@ -9,12 +9,18 @@ import { DEFAULT_UI_STATE, PACKET_LOG_BOUNDS } from '../../src/shared/types';
 const persistence = vi.hoisted(() => ({
   flushes: [] as unknown[],
   gate: null as Promise<void> | null,
+  /** Fail the next flush, as a strict flush does when its PUT failed. */
+  failNext: false,
 }));
 vi.mock('@/app/useUiStatePersistence', async () => {
   const { useStore } = await import('@/lib/store');
   return {
-    flushUiState: () => {
-      persistence.flushes.push(useStore.getState().ui.packetLog);
+    flushUiState: (opts?: { strict?: boolean }) => {
+      persistence.flushes.push({ strict: opts?.strict, packetLog: useStore.getState().ui.packetLog });
+      if (persistence.failNext) {
+        persistence.failNext = false;
+        return Promise.reject(new Error('offline'));
+      }
       return persistence.gate ?? Promise.resolve();
     },
   };
@@ -35,6 +41,7 @@ beforeEach(() => {
   useStore.setState({ ui: structuredClone(DEFAULT_UI_STATE), packets: [] });
   persistence.flushes = [];
   persistence.gate = null;
+  persistence.failNext = false;
 });
 
 // NumberInput doesn't forward an aria-label and Row's label isn't
@@ -197,10 +204,30 @@ describe('PacketLogSection', () => {
       fireEvent.click(saveButton());
 
       // The flush carries the new setting, and Save stays busy until it lands.
-      expect(persistence.flushes).toEqual([{ ...DEFAULT_UI_STATE.packetLog, hideSensitive: true }]);
+      expect(persistence.flushes).toEqual([
+        { strict: true, packetLog: { ...DEFAULT_UI_STATE.packetLog, hideSensitive: true } },
+      ]);
       expect(await screen.findByText('Saving…')).toBeTruthy();
       await act(async () => land());
       expect(await screen.findByText('Save')).toBeTruthy();
+    });
+
+    it('when main never gets the setting, shows it off again and keeps the edit to retry', async () => {
+      persistence.failNext = true;
+      render(<PacketLogSection />);
+      fireEvent.click(toggle());
+      fireEvent.click(saveButton());
+
+      // Back to what main is actually applying; the edit is still pending.
+      await screen.findByText('Save');
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(false);
+      expect(toggle().checked).toBe(true);
+      expect(screen.getByText('Unsaved')).toBeTruthy();
+
+      fireEvent.click(saveButton());
+      await screen.findByText('Save');
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(true);
+      expect(screen.queryByText('Unsaved')).toBeNull();
     });
   });
 });

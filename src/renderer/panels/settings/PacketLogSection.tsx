@@ -24,21 +24,22 @@ const eqPacketLog = (a: PacketLogSettings, b: PacketLogSettings) =>
 export function PacketLogSection() {
   const saved = useStore((s) => s.ui.packetLog);
   const setPacketLogSettings = useStore((s) => s.setPacketLogSettings);
-  // The fields the user has edited since the draft was last clean. Only those
-  // are taken from the draft: every other field follows `saved`, so another
-  // window's change (say, turning Hide sensitive packets on) is neither shown
-  // stale here nor reverted by saving an unrelated retention edit.
-  const touched = useRef(new Set<keyof PacketLogSettings>());
+  // What the user has edited since the draft was last clean, field by field.
+  // Only these come from the draft: every other field follows `saved`, so
+  // another window's change (say, turning Hide sensitive packets on) is neither
+  // shown stale here nor reverted by saving an unrelated retention edit.
+  const edits = useRef<Partial<PacketLogSettings>>({});
   const { draft, setDraft, dirty, sectionProps } = useSettingsSection({
     id: 'extra-packetlog',
     saved,
     eq: eqPacketLog,
-    onSave: async (d) => {
-      const edits = Object.fromEntries([...touched.current].map((k) => [k, d[k]]));
+    onSave: async () => {
+      const before = useStore.getState().ui.packetLog;
+      const pending = edits.current;
       // The same normalisation main applies where UiState enters (floor, then
       // clamp into PACKET_LOG_BOUNDS), so what the draft shows is what main keeps.
-      const next = normalizePacketLog({ ...useStore.getState().ui.packetLog, ...edits });
-      touched.current.clear();
+      const next = normalizePacketLog({ ...before, ...pending });
+      edits.current = {};
       setPacketLogSettings(next);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
@@ -47,25 +48,33 @@ export function PacketLogSection() {
       setDraft(next);
       // Save finishes once main has the setting, not on the next coalesced
       // write: until then main still logs what the user just chose to hide.
-      await flushUiState();
+      try {
+        await flushUiState({ strict: true });
+      } catch (err) {
+        // Main never got it. Don't show a setting main isn't applying: put the
+        // saved value back and keep the edit pending (the effect below rebases
+        // the draft onto it) so Save can retry. The caller toasts the error.
+        edits.current = { ...pending, ...edits.current };
+        setPacketLogSettings(before);
+        throw err;
+      }
     },
   });
 
-  // useSectionDraft keeps a dirty draft whole; rebase its untouched fields
-  // onto every new saved value.
+  // useSectionDraft keeps a dirty draft whole and resets a clean one; either
+  // way, the draft is the saved value with the user's pending edits on top.
   useEffect(() => {
     setDraft((d) => {
-      const edits = Object.fromEntries([...touched.current].map((k) => [k, d[k]]));
-      const rebased = { ...saved, ...edits };
+      const rebased = { ...saved, ...edits.current };
       return eqPacketLog(rebased, d) ? d : rebased;
     });
   }, [saved, setDraft]);
   useEffect(() => {
-    if (!dirty) touched.current.clear();
+    if (!dirty) edits.current = {};
   }, [dirty]);
 
   const edit = <K extends keyof PacketLogSettings>(key: K, value: PacketLogSettings[K]) => {
-    touched.current.add(key);
+    edits.current = { ...edits.current, [key]: value };
     setDraft((s) => ({ ...s, [key]: value }));
   };
 

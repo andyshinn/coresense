@@ -5,7 +5,7 @@ import type { UiState } from '../../src/shared/types';
 const { putUiState } = vi.hoisted(() => ({ putUiState: vi.fn(async () => {}) }));
 vi.mock('@/lib/api', () => ({ api: { putUiState } }));
 
-import { useUiStatePersistence } from '@/app/useUiStatePersistence';
+import { flushUiState, useUiStatePersistence } from '@/app/useUiStatePersistence';
 import { useStore } from '@/lib/store';
 
 const CLIENT = { baseUrl: 'http://127.0.0.1:7654', apiKey: 'k' };
@@ -136,5 +136,36 @@ describe('useUiStatePersistence', () => {
     await settle();
 
     expect(putUiState).not.toHaveBeenCalled();
+  });
+
+  describe('flushUiState', () => {
+    test('strict: rejects when the write carrying the current ui failed; plain: resolves', async () => {
+      putUiState.mockRejectedValueOnce(new Error('offline'));
+      render(<Host onRender={() => {}} />);
+      // The leading-edge write goes out (and fails) as soon as ui changes, so
+      // the flush below has nothing new to send: it must report that write.
+      act(() => {
+        useStore.getState().markRead('ch:test', 1000);
+      });
+
+      await expect(flushUiState({ strict: true })).rejects.toThrow('offline');
+      await expect(flushUiState()).resolves.toBeUndefined();
+      expect(putUiState).toHaveBeenCalledTimes(1);
+    });
+
+    test('strict: resolves once a successful write has landed, and a failure does not stick', async () => {
+      putUiState.mockRejectedValueOnce(new Error('offline'));
+      render(<Host onRender={() => {}} />);
+      act(() => {
+        useStore.getState().markRead('ch:test', 1000);
+      });
+      await expect(flushUiState({ strict: true })).rejects.toThrow('offline');
+
+      act(() => {
+        useStore.getState().markRead('ch:test', 2000);
+      });
+      await expect(flushUiState({ strict: true })).resolves.toBeUndefined();
+      expect(sentStates().at(-1)?.lastReadByKey['ch:test']).toBe(2000);
+    });
   });
 });
