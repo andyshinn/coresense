@@ -38,6 +38,12 @@ function useSidebar() {
   return context;
 }
 
+/** useSidebar for a component that may also render outside a SidebarProvider
+ *  (a test, a preview): null there instead of throwing. */
+function useOptionalSidebar() {
+  return React.useContext(SidebarContext);
+}
+
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -645,5 +651,6 @@ export {
   SidebarRail,
   SidebarSeparator,
   SidebarTrigger,
+  useOptionalSidebar,
   useSidebar,
 };

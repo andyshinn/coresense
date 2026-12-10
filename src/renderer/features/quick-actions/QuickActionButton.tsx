@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { useOnScreen, useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
 import { useStore } from '../../lib/store';
 import { cn } from '../../lib/utils';
 import type { QuickActionCtx, QuickActionDef } from './catalog';
@@ -9,13 +10,23 @@ interface Props {
   ctx: QuickActionCtx;
   variant: 'primary' | 'secondary';
   enabled: boolean;
+  /** The block is on screen (false in an icon-collapsed sidebar). Default true. */
+  shown?: boolean;
 }
 
 /** One owner-card quick action. Toggles show a live state dot; actions with a
  *  `confirm` open a small anchored popover before firing. */
-export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
+export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: Props) {
   const [open, setOpen] = useState(false);
   const on = useStore((s) => (def.getState ? def.getState(s) : false));
+  const unavailable = useStore((s) => def.unavailableReason?.(s) ?? null);
+  const disabled = !enabled || unavailable !== null;
+  const title = unavailable ?? def.label;
+  // A GPS toggle on screen follows a change made with the radio's own button.
+  // The button observes itself, so the rest of the block being visible
+  // doesn't keep the poll running.
+  const [buttonRef, onScreen] = useOnScreen<HTMLButtonElement>();
+  useRadioSettingsWatch(def.id === 'gps' && shown && onScreen);
   const Icon = def.icon;
   const isToggle = def.kind === 'toggle';
   const isDanger = def.kind === 'danger';
@@ -49,10 +60,11 @@ export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
   if (!def.confirm) {
     return (
       <button
+        ref={buttonRef}
         type="button"
         onClick={fire}
-        disabled={!enabled}
-        title={def.label}
+        disabled={disabled}
+        title={title}
         aria-label={def.label}
         className={className}
       >
@@ -64,7 +76,7 @@ export function QuickActionButton({ def, ctx, variant, enabled }: Props) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" disabled={!enabled} title={def.label} aria-label={def.label} className={className}>
+        <button ref={buttonRef} type="button" disabled={disabled} title={title} aria-label={def.label} className={className}>
           {inner}
         </button>
       </PopoverTrigger>

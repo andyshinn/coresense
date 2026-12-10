@@ -13,6 +13,8 @@ import {
   CONTACT_KINDS,
   type Contact,
   type DeviceIdentity,
+  GPS_FIRST_FIX_TIMEOUT_MAX_SEC,
+  GPS_PERIOD_MAX_SEC,
   type GpsConfig,
   type MapSettings,
   type RadioSettings,
@@ -20,6 +22,7 @@ import {
   type TelemetryPerms,
   type TelemetryPolicy,
   type UiState,
+  type WsClientMessage,
 } from '../types';
 
 // Request-body schemas for the HTTP API, and the parsers for the domain shapes
@@ -215,6 +218,25 @@ export const customVarBodySchema = z.object({
 });
 
 export const gpsConfigSchema = exactly<GpsConfig>()(z.object({ enabled: z.boolean(), intervalSec: z.number() }));
+
+/** PUT /api/device/gps/period: the receiver's acquisition period, whole
+ *  seconds; 0 = continuous. The firmware also turns GPS on. */
+export const gpsPeriodBodySchema = z.object({ seconds: z.number().int().min(0).max(GPS_PERIOD_MAX_SEC) });
+
+/** PUT /api/device/gps/first-fix-timeout: whole seconds, at most a day
+ *  (firmware's limit); 0 = no limit. */
+export const gpsFirstFixTimeoutBodySchema = z.object({
+  seconds: z.number().int().min(0).max(GPS_FIRST_FIX_TIMEOUT_MAX_SEC),
+});
+
+/** POST /api/device/gps/once: start an acquisition now; `syncClock` also sets
+ *  the radio's clock from it (`gps once -s`). */
+export const gpsOnceBodySchema = z.object({ syncClock: z.boolean().optional() });
+
+/** A message a WS client sends to main (shared/types/ws.ts WsClientMessage). */
+export const wsClientMessageSchema = exactly<WsClientMessage>()(
+  z.object({ type: z.literal('watchRadioSettings'), payload: z.object({ watching: z.boolean() }) }),
+);
 
 const channelKeySchema = z.templateLiteral(['ch:', z.string()]);
 const contactKeySchema = z.templateLiteral(['c:', z.string()]);

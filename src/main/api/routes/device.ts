@@ -11,7 +11,7 @@ import {
 } from '../../../shared/api/schemas';
 import { errorMessage } from '../../../shared/errors';
 import { validateTxPower } from '../../../shared/radio';
-import { type DeviceStats, LOCAL_STATS_MIN_VER_CODE } from '../../../shared/types';
+import { type DeviceStats, GPS_UNAVAILABLE_REASON, LOCAL_STATS_MIN_VER_CODE } from '../../../shared/types';
 import {
   applyAutoAddConfig,
   applyDeviceIdentity,
@@ -99,6 +99,11 @@ export function registerDeviceRoutes(api: Hono): void {
   api.put('/api/device/custom-vars', async (c) => {
     const { key, value } = await readJson(c, customVarBodySchema);
     if (!transportManager.isConnected()) return c.json({ error: 'no radio attached' }, 503);
+    // As PUT /api/device/gps: a radio that listed no `gps` setting refuses
+    // these, so don't send.
+    if ((key === 'gps' || key === 'gps_interval') && stateHolder().getDeviceCapabilities().gps === false) {
+      return c.json({ error: GPS_UNAVAILABLE_REASON, code: 'gps_unavailable' } satisfies ApiErrorBody, 409);
+    }
     let ok: boolean;
     try {
       ok = await protocolSession().setCustomVar(key, value);
@@ -114,7 +119,9 @@ export function registerDeviceRoutes(api: Hono): void {
   // is broadcast via WS — the caller just gets "ok" once the writes succeeded.
   //
   // Custom vars is one request, not one per key: firmware ignores the key and
-  // returns every setting. It is fired, not awaited: the library makes
+  // returns every setting. The connect handshake reads them too (meshcore-ts
+  // 0.12), so this one only matters for a change made on the radio since; it
+  // also refreshes deviceCapabilities.gps. It is fired, not awaited: the library makes
   // requestCustomVars await RESP_CUSTOM_VARS and reject on RESP_ERR (firmware
   // without CMD_GET_CUSTOM_VARS), a timeout or a not-yet-commandable session,
   // and none of those should fail the whole refresh.

@@ -1,5 +1,5 @@
 import { KeyRound, LocateFixed, type LucideIcon, MapPin, Megaphone, PowerOff, Radio, RotateCcw } from 'lucide-react';
-import type { Owner } from '../../../shared/types';
+import { GPS_UNAVAILABLE_REASON, type Owner } from '../../../shared/types';
 import { type ApiClient, api } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { useStore } from '../../lib/store';
@@ -24,12 +24,19 @@ export interface QuickActionDef {
   requiresConnection: boolean;
   /** Toggles only — live on/off read from the store for the state dot. */
   getState?: (s: StoreState) => boolean;
+  /** Why the radio can't do this, or null when it can. When set, the button
+   *  is disabled and the reason is its tooltip. */
+  unavailableReason?: (s: StoreState) => string | null;
   /** When set, the button confirms via a shadcn Popover before running. */
   confirm?: { title: string; body?: string; confirmLabel: string };
   run: (ctx: QuickActionCtx) => void | Promise<void>;
 }
 
 const ok = (msg: string) => () => notify.success(msg);
+
+/** The radio reported no GPS module; `undefined` (not asked yet) allows. */
+export const gpsUnavailableReason = (s: StoreState): string | null =>
+  s.deviceCapabilities.gps === false ? GPS_UNAVAILABLE_REASON : null;
 const fail = (label: string) => (err: unknown) => notify.failure(label, err);
 
 // Keyed by id so a QuickActionId without a def (or a def under the wrong key)
@@ -66,10 +73,14 @@ export const QUICK_ACTIONS_BY_ID: { [K in QuickActionId]: QuickActionDef & { id:
     icon: LocateFixed,
     kind: 'toggle',
     requiresConnection: true,
-    getState: (s) => s.gpsConfig.enabled,
+    // A radio with no GPS module can't be running one, whatever the saved copy says.
+    getState: (s) => s.gpsConfig.enabled && s.deviceCapabilities.gps !== false,
+    unavailableReason: gpsUnavailableReason,
     run: ({ client }) => {
       if (!client) return;
-      const gps = useStore.getState().gpsConfig;
+      const state = useStore.getState();
+      if (gpsUnavailableReason(state)) return;
+      const gps = state.gpsConfig;
       return api
         .putGpsConfig(client, { ...gps, enabled: !gps.enabled })
         .then(ok(gps.enabled ? 'GPS turned off' : 'GPS turned on'), fail('Toggle GPS'));

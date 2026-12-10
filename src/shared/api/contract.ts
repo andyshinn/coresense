@@ -15,6 +15,9 @@ import type {
   addBlockRulesBodySchema,
   blockRulePatchSchema,
   contactPathBodySchema,
+  gpsFirstFixTimeoutBodySchema,
+  gpsOnceBodySchema,
+  gpsPeriodBodySchema,
   macroPatchBodySchema,
   newBlockRuleSchema,
   newMacroBodySchema,
@@ -61,6 +64,14 @@ export type ApiErrorCode =
   | 'self_telemetry_unsupported'
   /** The radio's firmware predates CMD_GET_STATS (501). */
   | 'stats_unsupported'
+  /** The radio reports no GPS module (`deviceCapabilities.gps === false`) (409). */
+  | 'gps_unavailable'
+  /** The radio's own CLI has no GPS commands: firmware before companion 1.19 (501). */
+  | 'gps_cli_unsupported'
+  /** The firmware build has no GPS location provider (501). */
+  | 'gps_no_provider'
+  /** The radio's CLI answered a GPS command with an error; `error` is its reply (422). */
+  | 'gps_cli_refused'
   /** "Save snapshot" with no live read from the connected radio yet (409). */
   | 'no_live_read'
   /** "Save snapshot" with a live read too old to save (409). */
@@ -208,6 +219,25 @@ export interface DeviceClockResponse {
   /** The radio's RTC, unix seconds. */
   epochSecs: number;
 }
+
+/** GET /api/device/gps/receiver answers the receiver snapshot. */
+export type { GpsReceiverSnapshot } from '../types';
+
+/** GET /api/device/gps/diag: the receiver driver's diagnostics line, unparsed
+ *  (driver-specific), e.g. `req:1 …`. */
+export interface GpsDiagResponse {
+  text: string;
+}
+
+/** POST /api/device/gps/once: the firmware's state text, "turning on and
+ *  acquiring", "waking gps" or "gps already on". */
+export interface GpsOnceResponse {
+  state: string;
+}
+
+export type GpsPeriodRequest = z.input<typeof gpsPeriodBodySchema>;
+export type GpsFirstFixTimeoutRequest = z.input<typeof gpsFirstFixTimeoutBodySchema>;
+export type GpsOnceRequest = z.input<typeof gpsOnceBodySchema>;
 
 export interface MacroResponse {
   macro: MacroTemplate;

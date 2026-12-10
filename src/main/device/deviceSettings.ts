@@ -1,5 +1,12 @@
 import { errorMessage } from '../../shared/errors';
-import type { AutoAddConfig, DeviceIdentity, GpsConfig, RadioSettings, TelemetryPolicy } from '../../shared/types';
+import {
+  type AutoAddConfig,
+  type DeviceIdentity,
+  GPS_UNAVAILABLE_REASON,
+  type GpsConfig,
+  type RadioSettings,
+  type TelemetryPolicy,
+} from '../../shared/types';
 import { protocolSession } from '../protocol';
 import { kindFlagsForSave, withModeBit } from '../protocol/autoAddMapping';
 import { commit } from '../state/commit';
@@ -255,6 +262,12 @@ export async function applyGpsConfig(cfg: GpsConfig): Promise<DeviceWriteResult>
   if (!transportManager.isConnected()) {
     commit.gpsConfig(cfg);
     return OK;
+  }
+  // The radio said it has no GPS module (it didn't list `gps`), so it would
+  // refuse anyway: don't send. `undefined` (not asked yet, or older firmware)
+  // still tries.
+  if (stateHolder().getDeviceCapabilities().gps === false) {
+    return { status: 'rejected', message: GPS_UNAVAILABLE_REASON };
   }
   return radioWrites(() =>
     expectOk(

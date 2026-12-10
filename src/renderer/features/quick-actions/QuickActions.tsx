@@ -11,11 +11,14 @@ interface Props {
   owner: Owner | null;
   /** Override the persisted ids (used by the settings-tab live preview). */
   idsOverride?: QuickActionId[];
+  /** Whether the block is on screen (false in an icon-collapsed sidebar). A
+   *  shown GPS toggle keeps the radio's settings polled. Default true. */
+  shown?: boolean;
 }
 
 /** The owner-card quick-action block: a primary button + up to three secondary
  *  icon buttons, rendered from the user's configured ids. */
-export function QuickActions({ owner, idsOverride }: Props) {
+export function QuickActions({ owner, idsOverride, shown = true }: Props) {
   const client = useApiClient();
   const persisted = useStore((s) => s.appSettings.quickActions);
   const connected = useStore((s) => s.transportState === 'connected');
@@ -52,11 +55,11 @@ export function QuickActions({ owner, idsOverride }: Props) {
         </button>
       ) : (
         <div className="flex flex-col gap-1.5">
-          <QuickActionButton def={defs[0]} ctx={ctx} variant="primary" enabled={enabledOf(defs[0])} />
+          <QuickActionButton def={defs[0]} ctx={ctx} variant="primary" enabled={enabledOf(defs[0])} shown={shown} />
           {defs.length > 1 && (
             <div className="flex gap-1.5">
               {defs.slice(1).map((d) => (
-                <QuickActionButton key={d.id} def={d} ctx={ctx} variant="secondary" enabled={enabledOf(d)} />
+                <QuickActionButton key={d.id} def={d} ctx={ctx} variant="secondary" enabled={enabledOf(d)} shown={shown} />
               ))}
             </div>
           )}

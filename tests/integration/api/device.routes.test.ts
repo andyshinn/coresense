@@ -3,10 +3,12 @@ import { stateHolder } from '../../../src/main/state/holder';
 import { transportManager } from '../../../src/main/transport/manager';
 import type { ApiErrorBody, OkResponse } from '../../../src/shared/api/contract';
 import {
+  DEFAULT_DEVICE_CAPABILITIES,
   DEFAULT_DEVICE_IDENTITY,
   DEFAULT_GPS_CONFIG,
   DEFAULT_TELEMETRY_POLICY,
   type DeviceIdentity,
+  GPS_UNAVAILABLE_REASON,
   type GpsConfig,
   type TelemetryPolicy,
 } from '../../../src/shared/types';
@@ -270,6 +272,31 @@ describe('PUT /api/device/gps', () => {
     expect(broadcast.values).toEqual([]);
   });
 
+  it('refuses without asking the radio when it reports no GPS module', async () => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: false });
+    const setGpsConfig = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setGpsConfig });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/gps', GPS);
+
+    expect(res.status).toBe(503);
+    expect((await res.json()) as ApiErrorBody).toEqual({ error: GPS_UNAVAILABLE_REASON });
+    expect(setGpsConfig).not.toHaveBeenCalled();
+  });
+
+  it('still asks the radio while its GPS capability is unknown', async () => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES });
+    const setGpsConfig = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setGpsConfig });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/gps', GPS);
+
+    expect(res.status).toBe(200);
+    expect(setGpsConfig).toHaveBeenCalledOnce();
+  });
+
   it('answers 503 with the message when the setter throws', async () => {
     installSessionStub({ setGpsConfig: () => Promise.reject(new Error('timeout')) });
     transportManager.setState('connected');
@@ -278,6 +305,33 @@ describe('PUT /api/device/gps', () => {
 
     expect(res.status).toBe(503);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'timeout' });
+  });
+});
+
+describe('PUT /api/device/custom-vars', () => {
+  it.each(['gps', 'gps_interval'])('refuses %s without asking a radio that reports no GPS module', async (key) => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: false });
+    const setCustomVar = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setCustomVar });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/custom-vars', { key, value: '1' });
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as ApiErrorBody).code).toBe('gps_unavailable');
+    expect(setCustomVar).not.toHaveBeenCalled();
+  });
+
+  it('still writes other sensor settings on a radio without GPS', async () => {
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES, gps: false });
+    const setCustomVar = vi.fn(() => Promise.resolve(true));
+    installSessionStub({ setCustomVar });
+    transportManager.setState('connected');
+
+    const res = await put('/api/device/custom-vars', { key: 'temp_offset', value: '1' });
+
+    expect(res.status).toBe(200);
+    expect(setCustomVar).toHaveBeenCalledWith('temp_offset', '1');
   });
 });
 

@@ -1,10 +1,16 @@
 import { gpsSensorSettings, toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe } from 'vitest';
+import {
+  RADIO_SETTINGS_POLL_MS,
+  radioSettingsWatch,
+  resetRadioSettingsWatch,
+} from '../../../src/main/device/radioSettingsWatch';
 import { stateHolder } from '../../../src/main/state/holder';
 import { discoveredStore } from '../../../src/main/storage/discoveredContacts';
-import { DEFAULT_GPS_CONFIG } from '../../../src/shared/types';
+import { DEFAULT_DEVICE_CAPABILITIES, DEFAULT_GPS_CONFIG } from '../../../src/shared/types';
 import { connectApp, DEFAULT_LINK, mockRadioTest, PROFILES } from '../../support/mock-radio';
+import { deferTeardown } from '../../support/teardown';
 
 // The radio's own settings end to end: what the My Node and Settings screens
 // write through /api/device, /api/transport and /api/telemetry/self must land
@@ -17,6 +23,7 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     // The state holder outlives a test, and a radio that doesn't list `gps`
     // leaves it as it was, so start every test from the default.
     stateHolder().setGpsConfig({ ...DEFAULT_GPS_CONFIG });
+    stateHolder().setDeviceCapabilities({ ...DEFAULT_DEVICE_CAPABILITIES });
   });
 
   describe('adverts', () => {
@@ -178,6 +185,19 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
   });
 
   describe('GPS', () => {
+    const customVarReads = (radio: { frames: readonly { kind: string; type: string }[] }) =>
+      radio.frames.filter((f) => f.kind === 'command' && f.type === 'GET_CUSTOM_VARS').length;
+    const commands = (radio: { frames: readonly { kind: string; type: string }[] }, type: string) =>
+      radio.frames.filter((f) => f.kind === 'command' && f.type === type).length;
+    /** Stands in for a WS client showing a GPS control. */
+    const showGpsControl = (on: boolean) => {
+      const holder = { name: 'test client' };
+      // Before the session's own teardown, so stop() isn't racing a held poll.
+      deferTeardown(resetRadioSettingsWatch);
+      radioSettingsWatch().set(holder, on);
+      return holder;
+    };
+
     test('GPS can be switched on where the board has one', async ({ world }) => {
       // A GPS board as firmware's EnvironmentSensorManager models it: `gps`
       // listed, `gps_interval` write-only.
@@ -193,15 +213,25 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
       expect(stateHolder().getGpsConfig().enabled).toBe(true);
     });
 
-    test('a board without GPS refuses and the setting stays off', async ({ transport }) => {
+    test('the radio reports whether it has a GPS module', async ({ world, transport }) => {
+      const withGps = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
+
+      await connectApp(transport);
+      const without = stateHolder().getDeviceCapabilities().gps;
+      await connectApp(withGps.connectInProcess());
+      const withModule = stateHolder().getDeviceCapabilities().gps;
+
+      expect([without, withModule]).toEqual([false, true]);
+    });
+
+    test('a board without a GPS module is refused without asking the radio', async ({ radio, transport }) => {
       const app = await connectApp(transport);
 
       const res = await app.settle(app.put('/api/device/gps', { enabled: true, intervalSec: 300 }));
-      const vars = await app.settle(app.get('/api/device/custom-vars'));
 
       expect(res.status).toBe(503);
-      expect(res.body.error).toMatch(/refused the GPS change/);
-      expect(vars).toEqual({ status: 200, body: {} });
+      expect(res.body.error).toMatch(/No GPS module detected/);
+      expect(commands(radio, 'SET_CUSTOM_VAR')).toBe(0);
       expect(stateHolder().getGpsConfig().enabled).toBe(false);
     });
 
@@ -209,13 +239,87 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     // meshcore-ts 0.12.0 the handshake sends CMD_GET_CUSTOM_VARS, and its
     // `gpsConfig` lands in the holder through adapterEvents.
     test('connecting to a radio whose GPS is already on shows it on', async ({ world }) => {
-      const radio = world.radio({ id: 'gps', name: 'Gps', customVars: { gps: '1' } });
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true, active: true }) });
 
-      const app = await connectApp(radio.connectInProcess());
-      await app.advance(60_000);
+      await connectApp(radio.connectInProcess());
 
       expect(stateHolder().getGpsConfig().enabled).toBe(true);
     });
+
+    test('a GPS toggle made on the radio shows up while a GPS control is shown', async ({ world }) => {
+      const gps = gpsSensorSettings({ detected: true, active: false });
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gps });
+      const app = await connectApp(radio.connectInProcess());
+      showGpsControl(true);
+
+      gps.active = true; // the radio's own GPS button
+      await app.advance(RADIO_SETTINGS_POLL_MS);
+
+      expect(stateHolder().getGpsConfig().enabled).toBe(true);
+    });
+
+    test('the radio is polled only while a GPS control is shown', async ({ world }) => {
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
+      const app = await connectApp(radio.connectInProcess());
+      const afterConnect = customVarReads(radio);
+
+      await app.advance(5 * RADIO_SETTINGS_POLL_MS);
+      const hidden = customVarReads(radio) - afterConnect;
+      const holder = showGpsControl(true);
+      await app.advance(2 * RADIO_SETTINGS_POLL_MS);
+      const shown = customVarReads(radio) - afterConnect;
+      radioSettingsWatch().release(holder);
+      await app.advance(5 * RADIO_SETTINGS_POLL_MS);
+      const released = customVarReads(radio) - afterConnect;
+
+      expect([hidden, shown, released]).toEqual([0, 2, 2]);
+    });
+
+    test('a radio with no GPS module is never polled', async ({ radio, transport }) => {
+      const app = await connectApp(transport);
+      const afterConnect = customVarReads(radio);
+
+      showGpsControl(true);
+      await app.advance(3 * RADIO_SETTINGS_POLL_MS);
+
+      expect(radioSettingsWatch().isWatching()).toBe(false);
+      expect(customVarReads(radio)).toBe(afterConnect);
+    });
+
+    test('the GPS receiver needs the 1.19 CLI and a location provider', async ({ world }) => {
+      const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
+      const app = await connectApp(radio.connectInProcess());
+
+      const res = await app.settle(app.get('/api/device/gps/receiver'));
+
+      // 1.19 knows `gps` but the mock's build has no location provider; 1.18
+      // answers "Unknown command"; 1.17 has no CLI command, so nothing is sent.
+      const expected = {
+        'fw-1.19': { status: 501, code: 'gps_no_provider', frames: 1 },
+        'fw-1.18': { status: 501, code: 'gps_cli_unsupported', frames: 1 },
+        'fw-1.17': { status: 501, code: 'gps_cli_unsupported', frames: 0 },
+      }[profile];
+      expect({
+        status: res.status,
+        code: (res.body as { code?: string }).code,
+        frames: commands(radio, 'RUN_CLI_COMMAND'),
+      }).toEqual(expected);
+    });
+
+    test.skipIf(profile !== 'fw-1.19')(
+      'a GPS period the 1.19 firmware refuses is reported in its words and not followed by a re-read',
+      async ({ world }) => {
+        const radio = world.radio({ id: 'gps', name: 'Gps', sensors: gpsSensorSettings({ detected: true }) });
+        const app = await connectApp(radio.connectInProcess());
+        const reads = customVarReads(radio);
+
+        const res = await app.settle(app.put('/api/device/gps/period', { seconds: 600 }));
+
+        expect(res.status).toBe(501);
+        expect((res.body as { code?: string }).code).toBe('gps_no_provider');
+        expect(customVarReads(radio)).toBe(reads);
+      },
+    );
   });
 
   describe('channel slots', () => {

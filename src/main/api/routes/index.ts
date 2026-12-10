@@ -7,6 +7,7 @@ import { registerBlockRoutes } from './blocks';
 import { registerChannelRoutes } from './channels';
 import { registerContactRoutes } from './contacts';
 import { registerDeviceRoutes } from './device';
+import { registerGpsRoutes } from './gps';
 import { registerMacroRoutes } from './macros';
 import { registerMapRoutes } from './map';
 import { registerMessageRoutes } from './messages';
@@ -33,6 +34,7 @@ export function createRoutes(deps: RoutesDeps) {
   registerSettingsRoutes(api, deps);
   registerBlockRoutes(api);
   registerDeviceRoutes(api);
+  registerGpsRoutes(api);
   registerMapRoutes(api);
   registerChannelRoutes(api);
   registerContactRoutes(api);

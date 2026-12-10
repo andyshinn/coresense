@@ -8,6 +8,9 @@ import type {
   ContactPathRequest,
   DeviceClockResponse,
   DiscoveredContactsResponse,
+  GpsDiagResponse,
+  GpsOnceResponse,
+  GpsReceiverSnapshot,
   MacroPatch,
   MacroRenderRequest,
   MacroResponse,
@@ -293,4 +296,14 @@ export const api = {
   /** The radio's own signed advert, as hex and as a `meshcore://` link. */
   getAdvertLink: (c: ApiClient) => get<AdvertLinkResponse>(c, '/api/device/advert-link'),
   getDeviceClock: (c: ApiClient) => get<DeviceClockResponse>(c, '/api/device/clock'),
+  // The GPS receiver over the radio's own CLI (companion 1.19+). Failures carry
+  // `gps_cli_unsupported` / `gps_no_provider` (501), `gps_unavailable` (409)
+  // or `gps_cli_refused` (422, the firmware's own words).
+  getGpsReceiver: (c: ApiClient) => get<GpsReceiverSnapshot>(c, '/api/device/gps/receiver'),
+  getGpsDiag: (c: ApiClient) => get<GpsDiagResponse>(c, '/api/device/gps/diag'),
+  setGpsPeriod: (c: ApiClient, seconds: number) => put<OkResponse>(c, '/api/device/gps/period', { seconds }),
+  setGpsFirstFixTimeout: (c: ApiClient, seconds: number) =>
+    put<OkResponse>(c, '/api/device/gps/first-fix-timeout', { seconds }),
+  gpsOnce: (c: ApiClient, syncClock = false) => post<GpsOnceResponse>(c, '/api/device/gps/once', { syncClock }),
+  gpsSync: (c: ApiClient) => post<OkResponse>(c, '/api/device/gps/sync'),
 };

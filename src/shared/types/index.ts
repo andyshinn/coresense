@@ -4,6 +4,7 @@
 export type { LogLevel } from '../logLevels';
 export type { MacroTemplate } from '../macros/types';
 export * from './domain';
+export * from './gpsReceiver';
 export * from './map';
 export * from './node';
 export * from './platform';
