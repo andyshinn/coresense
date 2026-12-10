@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
-import { EMOJI_SEED, topIds } from '../../lib/frecency';
+import { canonicalEmojiUsage, EMOJI_SEED, topIds } from '../../lib/frecency';
 import { useStore } from '../../lib/store';
 
 interface Props {
@@ -10,7 +10,8 @@ interface Props {
 /** Inline one-click quick-react emoji, auto-pinned by frecency. */
 export function ReactionRow({ onPick, count = 5 }: Props) {
   const usage = useStore((s) => s.ui.emojiUsage);
-  const emojis = topIds(usage, Date.now(), count, EMOJI_SEED);
+  // Canonical keys so a v17-era 👍️ entry and the seed's 👍 don't show twice.
+  const emojis = topIds(canonicalEmojiUsage(usage), Date.now(), count, EMOJI_SEED);
   return (
     <div className="flex items-center gap-0.5">
       {emojis.map((e) => (

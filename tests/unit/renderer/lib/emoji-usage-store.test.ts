@@ -12,6 +12,16 @@ describe('recordEmojiUse', () => {
     useStore.getState().recordEmojiUse('📡');
     expect(useStore.getState().ui.emojiUsage['📡'].count).toBe(2);
   });
+
+  it('records the canonical form and folds in a pre-emojibase-18 FE0F entry', () => {
+    useStore.setState({
+      ui: { ...DEFAULT_UI_STATE, emojiUsage: { '\u{1F44D}\uFE0F': { count: 4, lastUsedMs: 1 } } },
+    });
+    useStore.getState().recordEmojiUse('\u{1F44D}\uFE0F');
+    const usage = useStore.getState().ui.emojiUsage;
+    expect(Object.keys(usage)).toEqual(['\u{1F44D}']);
+    expect(usage['\u{1F44D}'].count).toBe(5);
+  });
 });
 
 describe('applyUiState merges emojiUsage (account-global)', () => {
