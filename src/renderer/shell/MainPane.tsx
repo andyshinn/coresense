@@ -14,6 +14,9 @@ const SettingsPanel = lazy(() => import('../panels/settings/SettingsPanel').then
 const MyNodePage = lazy(() => import('../panels/my-node').then((m) => ({ default: m.MyNodePage })));
 const ChannelView = lazy(() => import('../panels/ChannelView').then((m) => ({ default: m.ChannelView })));
 const DMView = lazy(() => import('../panels/DMView').then((m) => ({ default: m.DMView })));
+const RemovedContactView = lazy(() =>
+  import('../panels/RemovedContactView').then((m) => ({ default: m.RemovedContactView })),
+);
 const MapView = lazy(() => import('../panels/MapView').then((m) => ({ default: m.MapView })));
 const RepeaterAdmin = lazy(() => import('../panels/repeater-admin').then((m) => ({ default: m.RepeaterAdmin })));
 const SearchResults = lazy(() => import('../panels/search').then((m) => ({ default: m.SearchResults })));
@@ -106,14 +109,9 @@ function MainPaneInner({ onScan, onConnect, onDisconnect, renderPacketLog }: Mai
   }
   if (isContactKey(activeKey)) {
     const contact = contacts.find((c) => c.key === activeKey);
-    if (!contact) {
-      return (
-        <PlaceholderPanel
-          title="Unknown contact"
-          description="This contact isn't in your local list. Heard one over the radio? Add it from Contacts."
-        />
-      );
-    }
+    // Not a contact any more (or not yet): "Remove from radio" keeps the DMs,
+    // so show them read-only, with a way to add the node back.
+    if (!contact) return <RemovedContactView conversationKey={activeKey} />;
     if (
       contact.kind === 'repeater' ||
       contact.kind === 'sensor' ||

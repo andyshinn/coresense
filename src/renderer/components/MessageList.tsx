@@ -44,6 +44,9 @@ interface Props {
    *  brief highlight, then call onJumpConsumed so the parent clears state. */
   jumpToId?: string | null;
   onJumpConsumed?: () => void;
+  /** What an empty conversation says. Defaults to an invitation to send, which
+   *  is wrong where sending isn't possible. */
+  emptyText?: string;
 }
 
 interface RowContext {
@@ -66,6 +69,7 @@ interface RowContext {
   onContextMenu: (m: Message, e: React.MouseEvent) => void;
   /** True while the right-click menu is open, so rows drop their hover bar. */
   contextMenuOpen: boolean;
+  emptyText: string;
 }
 
 interface MessageMenuState {
@@ -132,11 +136,13 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
   );
 };
 
-const EmptyState = () => (
+const EmptyText = ({ text }: { text: string }) => (
   <div className="flex h-full items-center justify-center px-6 text-center text-xs text-cs-text-dim">
-    <p>No messages yet. Send one to start the conversation.</p>
+    <p>{text}</p>
   </div>
 );
+// Virtuoso hands its EmptyPlaceholder only the row context.
+const EmptyState = ({ context }: { context: RowContext }) => <EmptyText text={context.emptyText} />;
 
 export function MessageList({
   conversationKey,
@@ -153,6 +159,7 @@ export function MessageList({
   onMacro,
   jumpToId,
   onJumpConsumed,
+  emptyText = 'No messages yet. Send one to start the conversation.',
 }: Props) {
   const setActiveKey = useStore((s) => s.setActiveKey);
   const windowFocused = useStore((s) => s.windowFocused);
@@ -476,10 +483,11 @@ export function MessageList({
     onResend,
     onContextMenu: handleContextMenu,
     contextMenuOpen: menu != null,
+    emptyText,
   };
 
   if (visibleMessages.length === 0 && !initialItemsRef.current?.length) {
-    return <EmptyState />;
+    return <EmptyText text={emptyText} />;
   }
 
   return (
