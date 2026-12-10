@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:net';
+import { createServer, type Server, type Socket } from 'node:net';
 import { errorMessage } from '../../shared/errors';
 import { emit } from '../events/bus';
 import { child } from '../log';
@@ -7,6 +7,12 @@ import { DIR_RADIO_TO_CLIENT, encodeFrame, FrameDecoder } from './framing';
 import type { BridgeClient, BridgeHub } from './hub';
 
 const logger = child('bridge:tcp');
+
+/** How long close() lets a hung-up client finish its side of the connection
+ *  before destroying the socket. net.Server#close waits for every connection
+ *  to end, and a peer that never answers our FIN would otherwise hold it open
+ *  for good. */
+const CLOSE_GRACE_MS = 1_000;
 
 export interface TcpListenerHandle {
   port: number;
@@ -17,8 +23,10 @@ export async function startTcpListener(hub: BridgeHub, bindAddress: string, port
   const server = await listen(bindAddress, port);
   const boundPort = (server.address() as { port: number } | null)?.port ?? port;
   logger.info(`listening on ${bindAddress}:${boundPort}`);
+  const sockets = new Set<Socket>();
 
   server.on('connection', (socket) => {
+    sockets.add(socket);
     const decoder = new FrameDecoder();
     const remoteIp = socket.remoteAddress ?? null;
     const remoteAddr = `${remoteIp ?? 'unknown'}:${socket.remotePort ?? 0}`;
@@ -67,6 +75,7 @@ export async function startTcpListener(hub: BridgeHub, bindAddress: string, port
       logger.warn(`socket error ${remoteAddr}: ${err.message}`);
     });
     socket.on('close', () => {
+      sockets.delete(socket);
       logger.debug(`client disconnected ${remoteAddr}`);
       hub.remove(client);
     });
@@ -76,7 +85,14 @@ export async function startTcpListener(hub: BridgeHub, bindAddress: string, port
     port: boundPort,
     close: () =>
       new Promise<void>((resolve) => {
-        server.close(() => resolve());
+        const grace = setTimeout(() => {
+          for (const socket of sockets) socket.destroy();
+        }, CLOSE_GRACE_MS);
+        grace.unref();
+        server.close(() => {
+          clearTimeout(grace);
+          resolve();
+        });
       }),
   };
 }
