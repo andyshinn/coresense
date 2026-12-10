@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+
+const discovery = vi.hoisted(() => ({ discoverWifiRadios: vi.fn() }));
+vi.mock('../../../src/main/transport/tcpDiscovery', () => discovery);
+
 import { transportManager } from '../../../src/main/transport/manager';
 import type { ITransport } from '../../../src/main/transport/types';
-import type { ApiErrorBody, OkResponse } from '../../../src/shared/api/contract';
+import type { ApiErrorBody, OkResponse, WifiDiscoverResponse } from '../../../src/shared/api/contract';
 import type { TransportState } from '../../../src/shared/types';
 import { installSessionStub, json, testRoutes } from '../../support/api';
 
@@ -76,6 +80,28 @@ describe('POST /api/transport/connect', () => {
     expect(t.connect).toHaveBeenCalledWith('AA:BB:CC');
   });
 
+  it('passes a WiFi radio address through to the transport', async () => {
+    const t = fakeTransport();
+
+    const res = await post('/api/transport/connect', json('POST', { deviceId: 'tcp:192.168.1.50:5000' }));
+
+    expect(res.status).toBe(200);
+    expect(t.connect).toHaveBeenCalledWith('tcp:192.168.1.50:5000');
+  });
+
+  it.each(['tcp:', 'tcp:radio.lan', 'tcp:radio.lan:0', 'tcp:bad host:5000'])(
+    'answers 400 for the malformed WiFi address %j without dialing',
+    async (deviceId) => {
+      const t = fakeTransport();
+
+      const res = await post('/api/transport/connect', json('POST', { deviceId }));
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as ApiErrorBody).code).toBe('invalid_body');
+      expect(t.connect).not.toHaveBeenCalled();
+    },
+  );
+
   it('answers 400 when no transport is installed', async () => {
     const res = await post('/api/transport/connect', json('POST', { deviceId: 'AA:BB:CC' }));
 
@@ -118,5 +144,28 @@ describe('POST /api/transport/disconnect', () => {
 
     expect(res.status).toBe(503);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'gatt busy' });
+  });
+});
+
+describe('GET /api/transport/wifi/discover', () => {
+  it('lists the WiFi radios that answered mDNS', async () => {
+    const radios = [
+      { id: 'tcp:192.168.1.50:5000', name: 'Base Camp', host: '192.168.1.50', port: 5000, firmwareVersion: 'v1.19.0' },
+    ];
+    discovery.discoverWifiRadios.mockResolvedValueOnce(radios);
+
+    const res = await testRoutes().request('/api/transport/wifi/discover');
+
+    expect(res.status).toBe(200);
+    expect((await res.json()) as WifiDiscoverResponse).toEqual({ radios });
+  });
+
+  it('answers 503 with the reason when the browse fails', async () => {
+    discovery.discoverWifiRadios.mockRejectedValueOnce(new Error('addMembership EADDRNOTAVAIL'));
+
+    const res = await testRoutes().request('/api/transport/wifi/discover');
+
+    expect(res.status).toBe(503);
+    expect((await res.json()) as ApiErrorBody).toEqual({ error: 'addMembership EADDRNOTAVAIL' });
   });
 });

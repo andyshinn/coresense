@@ -4,7 +4,7 @@ import type { ChannelKey, ContactKey } from '../conversationKey';
 
 export interface RawPacket {
   timestamp: number;
-  transportType: 'ble' | 'serial';
+  transportType: 'ble' | 'serial' | 'tcp';
   kind: 'mesh' | 'companion';
   // Verbatim transport frame — what the bridge fans out to TCP/WS proxy clients.
   // Companion: includes the type code byte. Mesh: includes the 0x84/0x88 + SNR/RSSI prefix.

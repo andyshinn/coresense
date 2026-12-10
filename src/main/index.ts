@@ -21,6 +21,7 @@ import started from 'electron-squirrel-startup';
 import { errorMessage } from '../shared/errors';
 import { IPC, type IpcSyncReplies } from '../shared/ipc';
 import { planBridgeBinding } from '../shared/ports';
+import { formatTcpDeviceId, parseHostPort } from '../shared/tcpTarget';
 import { applyAboutPanel } from './about';
 import { getApiKey } from './api/middleware/auth';
 import { blockingStore } from './blocking/store';
@@ -206,11 +207,28 @@ async function bootstrap() {
       .getTransport()
       ?.connect('replay')
       .catch((err) => log.warn(`replay transport connect failed: ${errorMessage(err)}`));
+  } else if (process.env.CORESENSE_TCP_RADIO) {
+    // Connect to a WiFi radio (`host` or `host:port`) at launch. The e2e suite
+    // uses it to attach the app to a mock radio's TCP server; it works for any
+    // WiFi companion radio. Same timing constraint as the replay above.
+    connectTcpRadioFromEnv(process.env.CORESENSE_TCP_RADIO);
   }
   startNotifications();
   startUpdates();
 
   createWindow();
+}
+
+function connectTcpRadioFromEnv(value: string) {
+  const target = parseHostPort(value);
+  if (!target) {
+    log.warn(`CORESENSE_TCP_RADIO is not a host or host:port: ${JSON.stringify(value)}`);
+    return;
+  }
+  transportManager
+    .getTransport()
+    ?.connect(formatTcpDeviceId(target))
+    .catch((err) => log.warn(`WiFi radio connect failed: ${errorMessage(err)}`));
 }
 
 function hardenSession() {

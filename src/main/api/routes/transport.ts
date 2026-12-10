@@ -1,8 +1,10 @@
 import type { Hono } from 'hono';
+import type { WifiDiscoverResponse } from '../../../shared/api/contract';
 import { advertBodySchema, connectBodySchema } from '../../../shared/api/schemas';
 import { recordSelfAdvert } from '../../node/nodeCache';
 import { protocolSession } from '../../protocol';
 import { transportManager } from '../../transport/manager';
+import { discoverWifiRadios } from '../../transport/tcpDiscovery';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
 
@@ -25,6 +27,16 @@ export function registerTransportRoutes(api: Hono): void {
     try {
       await transport.scan();
       return c.json({ ok: true });
+    } catch (err) {
+      return fail503(c, err);
+    }
+  });
+
+  // Listens for a couple of seconds, then answers. A browse failure (no
+  // usable network interface, multicast blocked) is a 503 like a failed scan.
+  api.get('/api/transport/wifi/discover', async (c) => {
+    try {
+      return c.json({ radios: await discoverWifiRadios() } satisfies WifiDiscoverResponse);
     } catch (err) {
       return fail503(c, err);
     }

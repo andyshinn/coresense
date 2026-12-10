@@ -10,8 +10,17 @@ const MAIN_ENTRY = join(process.cwd(), '.vite', 'build', 'index.cjs');
 const DEFAULT_FIXTURE = join(process.cwd(), 'tests', 'fixtures', 'frames', 'e2e-connect.json');
 
 export interface LaunchOptions {
-  /** Replay fixture path; defaults to the connect-session fixture. */
+  /** Replay fixture path; defaults to the connect-session fixture. Ignored
+   *  when `radio` is set. */
   fixture?: string;
+  /**
+   * Attach a radio instead of the replay fixture:
+   *  - `{ tcp: 'host:port' }` connects to that WiFi radio at launch
+   *    (CORESENSE_TCP_RADIO), e.g. a mock radio's TCP server;
+   *  - `'none'` starts with nothing attached, for a spec that connects
+   *    through the UI.
+   */
+  radio?: { tcp: string } | 'none';
   /** Seed `channels.json` in the temp userData dir before launch. */
   channels?: Channel[];
   /** Seed `contacts.json` in the temp userData dir before launch. */
@@ -33,6 +42,11 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
   if (opts.contacts) {
     writeFileSync(join(userDataDir, 'contacts.json'), JSON.stringify(opts.contacts));
   }
+  // Bridge (proxy) off. Its TCP listener binds a fixed port from the settings
+  // (the dev default, unpackaged) — not BRIDGE_TCP_PORT, which the settings
+  // value overrides — so a test app would take, or fail to take, the port a
+  // dev instance is using. No spec drives the bridge.
+  writeFileSync(join(userDataDir, 'app-settings.json'), JSON.stringify({ proxy: { enabled: false } }));
 
   // Some harnesses (e.g. the Claude Code shell) export ELECTRON_RUN_AS_NODE=1,
   // which makes the Electron binary run as plain Node — `require('electron')`
@@ -41,7 +55,9 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
   // launched binary boots as a real Electron main process.
   // BRIDGE_MDNS_NAME is read at src/main/index.ts and would otherwise leak a
   // developer's shell value into the test run.
-  const STRIP_ENV = new Set(['ELECTRON_RUN_AS_NODE', 'BRIDGE_MDNS_NAME']);
+  // CORESENSE_FAKE_TRANSPORT / CORESENSE_TCP_RADIO are chosen per launch below,
+  // never inherited.
+  const STRIP_ENV = new Set(['ELECTRON_RUN_AS_NODE', 'BRIDGE_MDNS_NAME', 'CORESENSE_FAKE_TRANSPORT', 'CORESENSE_TCP_RADIO']);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !STRIP_ENV.has(key)) {
@@ -57,7 +73,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     env: {
       ...env,
       CORESENSE_USER_DATA: userDataDir,
-      CORESENSE_FAKE_TRANSPORT: opts.fixture ?? DEFAULT_FIXTURE,
+      ...radioEnv(opts),
       CORESENSE_LOG_LEVEL: 'warn',
       // Bind an ephemeral port. Without this the test app claims a well-known
       // port (7654/7754) and, on macOS, a 127.0.0.1 bind coexists with a
@@ -85,6 +101,13 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
   }
 
   return { app, page, userDataDir, close };
+}
+
+/** The env var that picks what radio the launched app talks to. */
+function radioEnv(opts: LaunchOptions): Record<string, string> {
+  if (opts.radio === 'none') return {};
+  if (opts.radio) return { CORESENSE_TCP_RADIO: opts.radio.tcp };
+  return { CORESENSE_FAKE_TRANSPORT: opts.fixture ?? DEFAULT_FIXTURE };
 }
 
 /**

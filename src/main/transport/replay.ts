@@ -1,10 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
-import { type Ports, Protocol, Transports } from '@andyshinn/meshcore-ts';
+import { type Ports, Transports } from '@andyshinn/meshcore-ts';
 import { errorMessage } from '../../shared/errors';
 import { emit } from '../events/bus';
 import { child } from '../log';
-import { toRawPacket } from './rawPacket';
+import { tapInboundFrame } from './packetTap';
 import type { ITransport } from './types';
 
 const log = child('replay');
@@ -155,8 +155,6 @@ export class FileReplayTransport implements ITransport {
    *  The mesh-observation side-channel (path attribution) is intentionally
    *  omitted — it does not affect the E2E flows. */
   private dispatch(frame: Buffer): void {
-    const parsed = Protocol.parseCompanionFrame(frame);
-    if (!parsed) return;
-    emit.packet(toRawPacket(frame, parsed, { timestamp: 0, transportType: 'ble' }));
+    tapInboundFrame(frame, 'ble', 0);
   }
 }

@@ -10,6 +10,7 @@ import type {
   RepeaterOwnerInfo,
   RepeaterTrace,
   UpdateState,
+  WifiRadio,
 } from '../types';
 import type {
   addBlockRulesBodySchema,
@@ -104,6 +105,11 @@ export const CLI_REPLY_TIMEOUT_MS = 30_000;
 
 export interface OkResponse {
   ok: true;
+}
+
+/** GET /api/transport/wifi/discover: WiFi radios answering mDNS on the LAN. */
+export interface WifiDiscoverResponse {
+  radios: WifiRadio[];
 }
 
 // ---- Requests ---------------------------------------------------------------

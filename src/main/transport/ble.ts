@@ -1,12 +1,12 @@
 import { Buffer } from 'node:buffer';
-import { type Models, type Ports, Protocol, Transports } from '@andyshinn/meshcore-ts';
+import { type Models, type Ports, Transports } from '@andyshinn/meshcore-ts';
 import noble, { type Characteristic, type Peripheral } from '@stoprocent/noble';
 import { errorMessage } from '../../shared/errors';
 import type { BleDevice } from '../../shared/types';
 import { emit } from '../events/bus';
 import { child } from '../log';
 import { withTimeout } from '../util/async';
-import { toRawPacket } from './rawPacket';
+import { announceTransportState, tapInboundFrame } from './packetTap';
 import type { ITransport } from './types';
 
 const logger = child('transport:ble');
@@ -223,8 +223,7 @@ export class BleTransport implements ITransport {
       peripheral.once('disconnect', () => this.onPeripheralDisconnect(deviceId));
       this.reconnectAttempts = 0;
       logger.info(`connected ${deviceId}; notifications subscribed`);
-      emit.transportState('connected', deviceId);
-      this.libStateCb?.('connected');
+      announceTransportState('connected', deviceId, this.libStateCb);
     } catch (err) {
       // Connect failed mid-way: tear down any partial state and release the
       // 'connecting' UI state so the user can pick a device and try again.
@@ -264,8 +263,7 @@ export class BleTransport implements ITransport {
       this.peripheral = null;
       await new Promise<void>((resolve) => p.disconnect(() => resolve()));
     }
-    emit.transportState('idle');
-    this.libStateCb?.('idle');
+    announceTransportState('idle', undefined, this.libStateCb);
   }
 
   // Releases noble's native CBCentralManager so the Electron process can exit
@@ -384,7 +382,7 @@ export class BleTransport implements ITransport {
   };
 
   private onData = (data: Buffer, _isNotification: boolean) => {
-    const parsed = Protocol.parseCompanionFrame(data);
+    const parsed = tapInboundFrame(data, 'ble');
     const fullHex = data.toString('hex');
     if (!parsed) {
       logger.trace(`BLE_RX ${data.length}B (unparsed) hex=${fullHex}`);
@@ -399,7 +397,6 @@ export class BleTransport implements ITransport {
         `BLE_RX ${data.length}B mesh snr=${parsed.snr} rssi=${parsed.rssi} bytes=${parsed.meshBytes.length} hex=${fullHex}`,
       );
     }
-    emit.packet(toRawPacket(data, parsed, { timestamp: Date.now(), transportType: 'ble' }));
     this.libDataCb?.(Uint8Array.from(data));
   };
 
@@ -416,8 +413,7 @@ export class BleTransport implements ITransport {
       this.txChar = null;
     }
     this.peripheral = null;
-    emit.transportState('idle', deviceId);
-    this.libStateCb?.('idle');
+    announceTransportState('idle', deviceId, this.libStateCb);
     if (this.userDisconnected) return;
     this.scheduleReconnect(deviceId);
   };
