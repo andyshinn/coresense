@@ -294,13 +294,42 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       ]);
     });
 
-    // BUG (coresense / meshcore-ts) — confirmed intent: blocking a contact from
-    // the Contact Manager ("Block selected") must hide its channel posts too.
-    // That action writes ONE `pubkey` rule per contact (tsFrom 0), and a
-    // channel post names its sender only as `name:<n>`, with an origin hop
-    // whose `pk` meshcore-ts never fills in, so a pubkey rule can never match
-    // a post (design spec edge case 4 describes this as a limitation). The DM
-    // is hidden; the channel post still shows.
+    /** A contact blocked the way the Contact Manager's "Block selected" does
+     *  it — ONE `pubkey` rule, tsFrom 0 — that then DMs us and posts in
+     *  Public. */
+    async function blockedFromContactManager({ world, radio, transport }: Mesh) {
+      const mallory = world.companion({ name: 'Mallory' });
+      world.link(radio, mallory, DEFAULT_LINK);
+      radio.knows(mallory);
+      const app = await connectApp(transport);
+      await block(app, { type: 'pubkey', pattern: pk(mallory), tsFrom: 0, enabled: true });
+      await world.play((s) =>
+        s
+          .dm({ from: mallory, text: 'in a DM' })
+          .wait('3s')
+          .channelPost({ from: mallory, channel: 'Public', text: 'in a channel' })
+          .wait('3s'),
+      );
+      return { app, mallory };
+    }
+
+    // Checks the pin's setup below: the DM is hidden and the post is stored.
+    test('a contact blocked from the Contact Manager has its DMs hidden', async ({ world, radio, transport }) => {
+      const { app, mallory } = await blockedFromContactManager({ world, radio, transport });
+
+      expect(shownAs(app.dms(mallory))).toEqual([['in a DM', true]]);
+      expect(app.channelMessages('Public').map((m) => [m.body, m.fromPublicKeyHex])).toEqual([
+        ['in a channel', 'name:Mallory'],
+      ]);
+    });
+
+    // BUG (coresense / meshcore-ts) — confirmed intent (the user decided):
+    // blocking a contact from the Contact Manager ("Block selected") must hide
+    // its channel posts too. That action writes ONE `pubkey` rule per contact,
+    // and a channel post names its sender only as `name:<n>`, with an origin
+    // hop whose `pk` meshcore-ts never fills in, so a pubkey rule can never
+    // match a post (design spec edge case 4 calls this a limitation). The DM
+    // is hidden (above); the channel post still shows.
     // Right: either "Block selected" adds a `name` rule for the contact
     // alongside the key rule, or meshcore-ts resolves the origin hop's `pk`
     // (from the advert it matched) so the key rule applies to posts.
@@ -309,22 +338,8 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       radio,
       transport,
     }) => {
-      const mallory = world.companion({ name: 'Mallory' });
-      world.link(radio, mallory, DEFAULT_LINK);
-      radio.knows(mallory);
-      const app = await connectApp(transport);
-      // Exactly what ContactManagerRail's "Block selected" posts.
-      await block(app, { type: 'pubkey', pattern: pk(mallory), tsFrom: 0, enabled: true });
+      const { app } = await blockedFromContactManager({ world, radio, transport });
 
-      await world.play((s) =>
-        s
-          .dm({ from: mallory, text: 'in a DM' })
-          .wait('3s')
-          .channelPost({ from: mallory, channel: 'Public', text: 'in a channel' })
-          .wait('3s'),
-      );
-
-      expect(shownAs(app.dms(mallory))).toEqual([['in a DM', true]]);
       expect(shownAs(app.channelMessages('Public'))).toEqual([['in a channel', true]]);
     });
 
@@ -394,6 +409,31 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       ]);
     });
 
+    /** A heard contact, blocked by key after the app has connected, with the
+     *  `discovered` broadcasts from the block on recorded. */
+    async function blockAfterConnect({ world, radio, transport }: Mesh) {
+      const mallory = world.companion({ name: 'Mallory' });
+      world.link(radio, mallory, DEFAULT_LINK);
+      radio.knows(mallory);
+      const app = await connectApp(transport);
+      const discovered = captureBus('discovered');
+      await block(app, { type: 'pubkey', pattern: pk(mallory) });
+      await app.advance(3_000);
+      return { app, mallory, discovered };
+    }
+
+    // Checks the pin's setup below: the pool the API serves is right.
+    test('blocking a heard node flags it blocked in the discovered pool the API serves', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, mallory } = await blockAfterConnect({ world, radio, transport });
+
+      const pool = (await app.get('/api/discovered-contacts')).body as DiscoveredContact[];
+      expect(pool).toEqual([expect.objectContaining({ key: keyOf(mallory), onRadio: true, blocked: true })]);
+    });
+
     // BUG (coresense): adding, editing or removing a block rule broadcasts only
     // `blockRules`. The discovered pool's `blocked` flag is computed when the
     // pool is listed, and nothing re-lists it on a rule change, so the renderer
@@ -407,14 +447,7 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       radio,
       transport,
     }) => {
-      const mallory = world.companion({ name: 'Mallory' });
-      world.link(radio, mallory, DEFAULT_LINK);
-      radio.knows(mallory);
-      const app = await connectApp(transport);
-      const discovered = captureBus('discovered');
-
-      await block(app, { type: 'pubkey', pattern: pk(mallory) });
-      await app.advance(3_000);
+      const { mallory, discovered } = await blockAfterConnect({ world, radio, transport });
 
       expect(discovered.last()).toEqual([expect.objectContaining({ key: keyOf(mallory), blocked: true })]);
     });
@@ -595,19 +628,9 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(shown.badge.at(-1)).toBe(2);
     });
 
-    // BUG (coresense) — confirmed intent: a blocked node must NOT raise "New
-    // contact discovered". ingestObservedContact (src/main/state/contactSync.ts)
-    // emits `contactDiscovered` for a first sighting without consulting the
-    // block rules, so a node blocked before it was ever heard (a name or regex
-    // rule for a known spammer) still pops "New contact discovered: <name>".
-    // The adapterEvents.ts comment even calls that emit "blocking-aware".
-    // Right: skip the discovery notification when contactMatchesAnyBlockRule
-    // matches the node, as the message notifications do.
-    test.fails('a node blocked before it is first heard raises no “new contact discovered” notification', async ({
-      world,
-      radio,
-      transport,
-    }) => {
+    /** A name-regex block for spam bots, then first adverts from a bot and
+     *  from Alice, with the notification router running. */
+    async function firstHeardAfterBlock({ world, radio, transport }: Mesh) {
       const spammer = world.companion({ name: 'SpamBot 9' });
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, spammer, DEFAULT_LINK);
@@ -615,12 +638,48 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       const app = await connectApp(transport);
       await block(app, { type: 'nameRegex', pattern: '^spambot' });
       await startNotifications();
-
       radio.hears(spammer, { as: 'new-advert' });
       radio.hears(alice, { as: 'new-advert' });
       await app.advance(3_000);
+      return { app, spammer, alice };
+    }
 
-      expect(shown.notifications.map((n) => [n.title, n.body])).toEqual([['New contact discovered', 'Alice']]);
+    // Checks the pin's setup below: both nodes were discovered, the bot is
+    // flagged blocked, and discovery notifications fire.
+    test('an unblocked node heard for the first time raises “new contact discovered”', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, spammer, alice } = await firstHeardAfterBlock({ world, radio, transport });
+
+      const pool = (await app.get('/api/discovered-contacts')).body as DiscoveredContact[];
+      expect(pool.map((d) => [d.key, d.blocked]).sort()).toEqual(
+        [
+          [keyOf(spammer), true],
+          [keyOf(alice), false],
+        ].sort(),
+      );
+      expect(shown.notifications.map((n) => [n.title, n.body])).toContainEqual(['New contact discovered', 'Alice']);
+    });
+
+    // BUG (coresense) — confirmed intent (the user decided): a blocked node
+    // must NOT raise "New contact discovered". ingestObservedContact
+    // (src/main/state/contactSync.ts) emits `contactDiscovered` for a first
+    // sighting without consulting the block rules, so a node blocked before it
+    // was ever heard (a name or regex rule for a known spammer) still pops
+    // "New contact discovered: <name>". The adapterEvents.ts comment even
+    // calls that emit "blocking-aware".
+    // Right: skip the discovery notification when contactMatchesAnyBlockRule
+    // matches the node, as the message notifications do.
+    test.fails('a node blocked before it is first heard raises no “new contact discovered” notification', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      await firstHeardAfterBlock({ world, radio, transport });
+
+      expect(shown.notifications.filter((n) => n.body === 'SpamBot 9')).toEqual([]);
     });
   });
 });
