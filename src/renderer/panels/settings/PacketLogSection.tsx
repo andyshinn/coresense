@@ -36,7 +36,7 @@ export function PacketLogSection() {
   // packets on) is neither shown stale here nor reverted by saving an unrelated
   // retention edit.
   const edits = useRef<Partial<PacketLogSettings>>({});
-  const { draft, setDraft, dirty, sectionProps } = useSettingsSection({
+  const { draft, setDraft, dirty, saving, sectionProps } = useSettingsSection({
     id: 'extra-packetlog',
     saved,
     eq: eqPacketLog,
@@ -45,21 +45,15 @@ export function PacketLogSection() {
       // Main normalises (floors, then clamps into PACKET_LOG_BOUNDS) and
       // answers with what it applied. A failure throws before anything changes:
       // the edit stays pending in the draft, and the caller toasts the error.
-      const sent = edits.current;
-      const { packetLog } = await api.putPacketLogSettings(client, sent);
-      // Drop what this request carried, but not an edit made while it was in
-      // flight (a different field, or the same one changed again).
-      const later: Partial<PacketLogSettings> = {};
-      for (const [k, v] of Object.entries(edits.current) as [keyof PacketLogSettings, unknown][]) {
-        if (!(k in sent) || sent[k] !== v) Object.assign(later, { [k]: v });
-      }
-      edits.current = later;
+      const { packetLog } = await api.putPacketLogSettings(client, edits.current);
+      // The inputs are disabled while this runs, so nothing was edited since.
+      edits.current = {};
       setPacketLogSettings(packetLog);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
       // holding the out-of-range number — stuck "Unsaved" against a value it
       // never had.
-      setDraft({ ...packetLog, ...later });
+      setDraft(packetLog);
     },
   });
 
@@ -99,6 +93,7 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.liveBufferSize.min}
             max={PACKET_LOG_BOUNDS.liveBufferSize.max}
             step={100}
+            disabled={saving}
             onChange={(v) => edit('liveBufferSize', v)}
           />
         }
@@ -113,6 +108,7 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.storedHistorySize.min}
             max={PACKET_LOG_BOUNDS.storedHistorySize.max}
             step={1000}
+            disabled={saving}
             onChange={(v) => edit('storedHistorySize', v)}
           />
         }
@@ -121,7 +117,7 @@ export function PacketLogSection() {
         label="Hide sensitive packets"
         description="Leave the radio's private key, direct messages and private-channel traffic out of the log, on screen and on disk. Applies to packets received from now on; clear the log to remove earlier ones."
         changed={draft.hideSensitive !== saved.hideSensitive}
-        control={<Toggle checked={draft.hideSensitive} onChange={(v) => edit('hideSensitive', v)} />}
+        control={<Toggle checked={draft.hideSensitive} disabled={saving} onChange={(v) => edit('hideSensitive', v)} />}
       />
     </SettingsSection>
   );
