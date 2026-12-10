@@ -184,6 +184,29 @@ describe('adding a removed contact back', () => {
     expect(screen.getByTestId('removed-contact-view')).toBeTruthy();
   });
 
+  it('links a differently-cased history to the returned contact instead of waiting forever', async () => {
+    // An alias: the same node's DMs stored under an upper-case key. The radio
+    // hands the contact back under the lower-case one, so no exact match comes.
+    const upperKey = `c:${PK.toUpperCase()}` as const;
+    useStore.getState().applyMessages(upperKey, [{ ...history[0], key: upperKey }]);
+    useStore.getState().setActiveKey(upperKey);
+    mainPane();
+    fireEvent.click(await screen.findByRole('button', { name: /add to radio/i }));
+    await waitFor(() => expect(addToRadio).toHaveBeenCalledWith(client, PK));
+
+    act(() => {
+      useStore.setState({ discovered: [discovered({ onRadio: true })] });
+      useStore.getState().applyContacts([alice]);
+    });
+
+    expect(screen.getByTestId('removed-contact-view')).toBeTruthy();
+    expect(screen.getByTestId('removed-contact-notice').textContent).toMatch(/differently-cased key/);
+    expect(screen.queryByText('Not on radio')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /open conversation/i }));
+    expect(useStore.getState().ui.activeKey).toBe(KEY);
+    expect(await screen.findByRole('textbox')).toBeTruthy();
+  });
+
   it('waits for the contact to sync once the radio already holds it', async () => {
     useStore.setState({ discovered: [discovered({ onRadio: true })] });
     mainPane();

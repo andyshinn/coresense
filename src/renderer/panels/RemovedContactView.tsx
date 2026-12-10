@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { ArrowRight, Plus } from 'lucide-react';
 import type { ContactKey } from '../../shared/conversationKey';
 import { pubkeyFromKey } from '../../shared/conversationKey';
 import { MessageList } from '../components/MessageList';
@@ -33,6 +33,11 @@ export function RemovedContactView({ conversationKey }: Props) {
   // Selected as one row so other nodes' updates leave this view alone.
   const known = useStore((s) => s.discovered.find((d) => d.publicKeyHex.toLowerCase() === pk));
   const contacts = useStore((s) => s.contacts);
+  // History stored under a differently-cased key (an alias PR #111's delete
+  // also handles) never gets an exact-key contact, so the swap to DMView can't
+  // happen. Point at the contact's own conversation instead.
+  const contactKey = useStore((s) => s.contacts.find((c) => c.key.toLowerCase() === conversationKey.toLowerCase())?.key);
+  const setActiveKey = useStore((s) => s.setActiveKey);
   const messages = useStore((s) => s.messagesByKey[conversationKey]) ?? EMPTY_MESSAGES;
   const selectedId = useStore((s) => s.selectedMessageId);
   const setSelectedMessage = useStore((s) => s.setSelectedMessage);
@@ -56,15 +61,17 @@ export function RemovedContactView({ conversationKey }: Props) {
 
   // Adding needs the node's advert, which only the discovered pool holds, and
   // a blocked node is managed from the block list instead (as in the rail).
-  const canAdd = known != null && !known.onRadio && !known.blocked;
+  const canAdd = contactKey == null && known != null && !known.onRadio && !known.blocked;
   const notice =
-    known == null
-      ? `${name} isn't on your radio or in your discovered list. It can be added back once the radio hears its next advert.`
-      : known.blocked
-        ? `${name} is blocked. Unblock it to add it back to your radio.`
-        : known.onRadio
-          ? `${name} is back on your radio; waiting for its contact to sync.`
-          : `${name} isn't on your radio. Add it back to send messages; the history is kept either way.`;
+    contactKey != null
+      ? `${name} is on your radio. These older messages are stored under a differently-cased key, so they stay read-only here.`
+      : known == null
+        ? `${name} isn't on your radio or in your discovered list. It can be added back once the radio hears its next advert.`
+        : known.blocked
+          ? `${name} is blocked. Unblock it to add it back to your radio.`
+          : known.onRadio
+            ? `${name} is back on your radio; waiting for its contact to sync.`
+            : `${name} isn't on your radio. Add it back to send messages; the history is kept either way.`;
 
   const onSelectMessage = (id: string) => {
     setSelectedMessage(selectedId === id ? null : id);
@@ -78,9 +85,21 @@ export function RemovedContactView({ conversationKey }: Props) {
       <header className="flex shrink-0 items-center gap-2 border-b border-cs-border bg-cs-bg-2 px-4 py-2.5">
         <Icon size={14} aria-hidden="true" className="text-cs-text-muted" />
         <h2 className="truncate font-medium text-cs-text">{name}</h2>
-        <span className="shrink-0 rounded bg-cs-bg-3 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-cs-text-dim">
-          Not on radio
-        </span>
+        {contactKey == null && (
+          <span className="shrink-0 rounded bg-cs-bg-3 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-cs-text-dim">
+            Not on radio
+          </span>
+        )}
+        {contactKey != null && (
+          <button
+            type="button"
+            onClick={() => setActiveKey(contactKey)}
+            className="ml-auto flex shrink-0 items-center gap-1 rounded border border-cs-border bg-cs-bg-3 px-2 py-0.5 text-[11px] text-cs-text-muted transition-colors hover:bg-cs-accent-soft/30 hover:text-cs-text"
+          >
+            Open conversation
+            <ArrowRight size={11} aria-hidden="true" />
+          </button>
+        )}
         {canAdd && (
           <button
             type="button"
