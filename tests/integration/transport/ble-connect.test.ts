@@ -156,6 +156,30 @@ describe('connecting over BLE', () => {
     expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
   });
 
+  // The release above can take its full 2 s. A connect that succeeds in the
+  // meantime owns the state: the failed attempt still answers its own error,
+  // but must not announce 'idle' over the live link.
+  test('a connect that succeeds while a refused one is still releasing stays connected', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    app.peripheral.set({ connect: new Error('connection failed') });
+
+    const first = track(app.connect());
+    await app.advance(500);
+    expect(first.settled).toBe(false);
+    app.peripheral.heal();
+    const second = track(app.connect());
+    await app.advance(1_000);
+    expect(second.value).toEqual({ status: 200, body: { ok: true } });
+    expect(first.settled).toBe(false);
+    await app.advance(5_000);
+
+    expect(first.value).toEqual({ status: 503, body: { error: 'connection failed' } });
+    expect(app.states.at(-1)).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(app.peripheral.state).toBe('connected');
+    expect(app.adapter.getSyncProgress().phase).toBe('done');
+  });
+
   test('a radio that is not advertising is not found within the 10 s scan window', async ({ radio }) => {
     const app = await startBleApp(radio);
     app.peripheral.set({ advertising: false });

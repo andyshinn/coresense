@@ -142,6 +142,10 @@ export class BleTransport implements ITransport {
   // Armed by a write, cleared by the next response frame from the radio. See
   // REPLY_SILENCE_TIMEOUT_MS.
   private replyTimer: NodeJS.Timeout | null = null;
+  // Bumped by every connect attempt. A failed attempt that a newer one has
+  // superseded (while it waited to release its peripheral) must not announce
+  // 'idle' or tear down state over the newer attempt's link.
+  private connectSeq = 0;
 
   private libStateCb: ((s: Models.TransportState) => void) | null = null;
   private libDataCb: ((bytes: Uint8Array) => void) | null = null;
@@ -229,6 +233,8 @@ export class BleTransport implements ITransport {
   }
 
   private async connectTo(deviceId: string, { waitWhileOff }: { waitWhileOff: boolean }): Promise<void> {
+    // Synchronous, before the first await: scheduleReconnect reads it back.
+    const attempt = ++this.connectSeq;
     this.userDisconnected = false;
     this.disconnectHandled = false;
     await this.stopScan();
@@ -299,7 +305,8 @@ export class BleTransport implements ITransport {
           logger.debug(`releasing ${deviceId} after failed connect: ${errorMessage(releaseErr)}`);
         }
       }
-      emit.transportState('idle');
+      // A newer connect started during the release wait owns the state now.
+      if (attempt === this.connectSeq) emit.transportState('idle');
       throw err;
     }
   }
@@ -519,7 +526,16 @@ export class BleTransport implements ITransport {
       if (this.userDisconnected) return;
       // The reconnect loop waits for Bluetooth to come back rather than
       // failing (and erroring) every attempt while it is off.
-      this.connectTo(deviceId, { waitWhileOff: true }).catch((err) => {
+      const pending = this.connectTo(deviceId, { waitWhileOff: true });
+      const attempt = this.connectSeq;
+      pending.catch((err) => {
+        if (attempt !== this.connectSeq) {
+          // Superseded by a newer connect (the user's, or a later attempt),
+          // which owns the link and its outcome: don't clear its state or
+          // schedule a reconnect over it.
+          logger.info(`superseded reconnect to ${deviceId} failed: ${errorMessage(err)}`);
+          return;
+        }
         logger.warn(`reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         emit.error(`Reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         // connect() may have left peripheral set if it failed mid-way; clean
