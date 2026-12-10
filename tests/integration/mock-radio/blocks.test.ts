@@ -25,9 +25,9 @@ import { connectApp, DEFAULT_LINK, keyOf, type Mesh, type MockApp, mockRadioTest
 // the dock badge skip it. Remove or disable the rule and the messages are back.
 //
 // Channel posts carry only `name:<n>` and an origin hop whose `pk` the library
-// never fills in, so today only name / nameRegex rules can hide them — the
-// pubkey rules the Contact Manager's "Block selected" writes cannot. The user
-// confirmed they should (pinned below with test.fails).
+// never fills in, so only name / nameRegex rules can hide them — which is why
+// the Contact Manager's "Block selected" writes an exact-name rule alongside
+// the key rule.
 
 // The notification presenter and the dock badge are Electron's; record what
 // the real router (src/main/notifications) would have shown instead.
@@ -238,18 +238,12 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       },
     );
 
-    // BUG (coresense): a rule change broadcasts only `blockRules`. `meta.blocked`
-    // is stamped per read, and the renderer's applyBlockRules only trims its
-    // cached history ("the next broadcast repairs every row") — but no
-    // `messages` broadcast follows until something new arrives in that
-    // conversation. So a message the user just blocked from its right-click
-    // menu stays on screen (and counted unread), and an unblocked or disabled
-    // sender's messages stay hidden.
-    // Right: a rule change re-pushes the conversations it affects
-    // (emit.messages(key, getMessagesForKey(key))). If it is fixed instead by
-    // the renderer re-fetching on `blockRules`, replace this pin with a
-    // renderer test of that.
-    test.fails.for(['adding', 'disabling', 'removing'] as const)(
+    // A rule change re-pushes the conversations it affects: `meta.blocked` is
+    // stamped per read, and the renderer's applyBlockRules only trims its
+    // cached history, so without the re-push a message the user just blocked
+    // stays on screen (and counted unread), and an unblocked sender's messages
+    // stay hidden, until something new arrives in that conversation.
+    test.for(['adding', 'disabling', 'removing'] as const)(
       '%s a rule re-sends the open conversation with the new blocked flags',
       async (change, { world, radio, transport }) => {
         const { toRenderer, hidden } = await ruleChangeAfterDm(change, { world, radio, transport });
@@ -379,19 +373,11 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       ]);
     });
 
-    // BUG (coresense / meshcore-ts) — confirmed intent (the user decided):
-    // blocking a contact from the Contact Manager ("Block selected") must hide
-    // its channel posts too. That action writes ONE `pubkey` rule per contact,
-    // and a channel post names its sender only as `name:<n>`, with an origin
-    // hop whose `pk` meshcore-ts never fills in, so a pubkey rule can never
-    // match a post (design spec edge case 4 calls this a limitation). The DM
-    // is hidden (above); the channel post still shows.
-    // Right: either "Block selected" adds a `name` rule for the contact
-    // alongside the key rule, or meshcore-ts resolves the origin hop's `pk`
-    // (from the advert it matched) so the key rule applies to posts. Either
-    // fix flips this pin: the first through contactManagerBlockRules (the
-    // component test fails until that helper matches the button again).
-    test.fails('a contact blocked from the Contact Manager has its channel posts hidden too', async ({
+    // The user decided: blocking a contact from the Contact Manager hides its
+    // channel posts too. A post names its sender only as `name:<n>`, with an
+    // origin hop whose `pk` meshcore-ts never fills in, so the key rule cannot
+    // match it — the exact-name rule "Block selected" writes alongside does.
+    test('a contact blocked from the Contact Manager has its channel posts hidden too', async ({
       world,
       radio,
       transport,
@@ -492,15 +478,11 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(pool).toEqual([expect.objectContaining({ key: keyOf(mallory), onRadio: true, blocked: true })]);
     });
 
-    // BUG (coresense): adding, editing or removing a block rule broadcasts only
-    // `blockRules`. The discovered pool's `blocked` flag is computed when the
-    // pool is listed, and nothing re-lists it on a rule change, so the renderer
-    // keeps the stale pool — a contact blocked from its card or the Contact
-    // Manager stays out of the Blocked tab, and keeps its Block / Message /
-    // Add buttons, until some unrelated advert happens to re-broadcast the pool.
-    // Right: a rule change re-broadcasts `discovered` (holder.addBlockRules /
-    // updateBlockRule / removeBlockRule → scheduleDiscoveredEmit()).
-    test.fails('blocking a heard node re-broadcasts the discovered pool with it flagged blocked', async ({
+    // The discovered pool's `blocked` flag is computed when the pool is listed,
+    // so a rule change must re-broadcast it — or a contact blocked from its card
+    // or the Contact Manager stays out of the Blocked tab, and keeps its Block /
+    // Message / Add buttons, until some unrelated advert re-broadcasts the pool.
+    test('blocking a heard node re-broadcasts the discovered pool with it flagged blocked', async ({
       world,
       radio,
       transport,
@@ -721,16 +703,10 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(shown.notifications.map((n) => [n.title, n.body])).toContainEqual(['New contact discovered', 'Alice']);
     });
 
-    // BUG (coresense) — confirmed intent (the user decided): a blocked node
-    // must NOT raise "New contact discovered". ingestObservedContact
-    // (src/main/state/contactSync.ts) emits `contactDiscovered` for a first
-    // sighting without consulting the block rules, so a node blocked before it
-    // was ever heard (a name or regex rule for a known spammer) still pops
-    // "New contact discovered: <name>". The adapterEvents.ts comment even
-    // calls that emit "blocking-aware".
-    // Right: skip the discovery notification when contactMatchesAnyBlockRule
-    // matches the node, as the message notifications do.
-    test.fails('a node blocked before it is first heard raises no “new contact discovered” notification', async ({
+    // The user decided: a blocked node must NOT raise "New contact discovered"
+    // — a node blocked before it was ever heard (a name or regex rule for a
+    // known spammer) is still pooled, flagged blocked, but stays quiet.
+    test('a node blocked before it is first heard raises no “new contact discovered” notification', async ({
       world,
       radio,
       transport,

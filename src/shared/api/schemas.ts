@@ -318,6 +318,7 @@ export const newBlockRuleSchema = exactly<Omit<BlockRule, 'id' | 'createdAt' | '
     tsFrom: z.number(),
     enabled: z.boolean(),
     note: z.string().optional(),
+    groupId: z.string().min(1).optional(),
   }),
 );
 

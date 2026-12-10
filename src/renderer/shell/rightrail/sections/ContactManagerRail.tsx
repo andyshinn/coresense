@@ -20,6 +20,7 @@ import { KeyValueRow } from '../../../components/ui/KeyValueRow';
 import { useContactRefresh } from '../../../hooks/useContactRefresh';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
+import { contactBlockRules, groupBlockRules } from '../../../lib/blockRuleGroups';
 import { deriveContactView } from '../../../lib/contactManagerView';
 import { notify } from '../../../lib/notify';
 import { useStore } from '../../../lib/store';
@@ -142,12 +143,12 @@ function BulkActions() {
             run(
               async () => {
                 if (!client) return;
-                const rules = selected.map((pk) => ({
-                  type: 'pubkey' as const,
-                  pattern: pk,
-                  tsFrom: 0,
-                  enabled: true,
-                }));
+                // Names are read at click time rather than subscribed to: the
+                // pool re-broadcasts on every advert.
+                const { discovered, contacts } = useStore.getState();
+                const nameOf = (pk: string) =>
+                  discovered.find((d) => d.publicKeyHex === pk)?.name || contacts.find((c) => c.publicKeyHex === pk)?.name;
+                const rules = selected.flatMap((pk) => contactBlockRules({ publicKeyHex: pk, name: nameOf(pk) }));
                 await api.addBlockRules(client, rules);
               },
               `Blocked ${n} contact${n === 1 ? '' : 's'}`,
@@ -173,7 +174,8 @@ function ListActions() {
   const client = useApiClient();
   const discovered = useStore((s) => s.discovered);
   const cm = useStore((s) => s.contactManager);
-  const blockRulesCount = useStore((s) => s.blockRules.length);
+  // One per blocked sender: a contact blocked from here is two linked rules.
+  const blockRulesCount = useStore((s) => groupBlockRules(s.blockRules).length);
   const [showClear, setShowClear] = useState(false);
   const [showBlock, setShowBlock] = useState(false);
   const { refreshing, refresh: refreshFromRadio } = useContactRefresh();

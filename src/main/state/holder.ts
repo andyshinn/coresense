@@ -28,6 +28,7 @@ import { blockingStore } from '../blocking/store';
 import { emit } from '../events/bus';
 import { coalesce } from '../events/coalesce';
 import { hasApiKey } from '../map/api-key';
+import { discoveredStore } from '../storage/discoveredContacts';
 import { messagesStore } from '../storage/messages';
 import { rebuildConversationsIndex, type SearchBlockContext } from '../storage/search';
 import { flushSettings, settingsStore } from '../storage/settings';
@@ -425,6 +426,7 @@ class StateHolder {
     };
   }
   addBlockRules(partials: Array<Omit<BlockRule, 'id' | 'createdAt' | 'matchCount'>>): BlockRule[] {
+    const before = this.blockRuleSnapshot();
     const inserted = blockingStore().addMany(partials);
     // Backfill: scan messages from min(tsFrom) across inserted rules; bump
     // counters for any that match. One pass — we don't double-count if multiple
@@ -444,20 +446,61 @@ class StateHolder {
           blockingStore().bumpMatchCount(ruleId);
         }
       }
-      emit.blockRules(this.getBlockRules());
+      this.broadcastBlockRuleChange(before);
     }
     return inserted;
   }
   updateBlockRule(id: string, patch: Partial<Omit<BlockRule, 'id' | 'createdAt'>>): BlockRule | null {
+    const before = this.blockRuleSnapshot();
     const updated = blockingStore().update(id, patch);
-    if (updated) emit.blockRules(this.getBlockRules());
+    if (updated) this.broadcastBlockRuleChange(before);
     return updated;
   }
   removeBlockRule(id: string): boolean {
+    const before = this.blockRuleSnapshot();
     const ok = blockingStore().remove(id);
-    if (ok) emit.blockRules(this.getBlockRules());
+    if (ok) this.broadcastBlockRuleChange(before);
     return ok;
   }
+  /** The rules as they stand now, with a COPY of the regex cache — the store
+   *  rebuilds its cache in place on every change. */
+  private blockRuleSnapshot(): BlockRuleSnapshot {
+    return { rules: blockingStore().list(), regexCache: new Map(blockingStore().regexCacheRef()) };
+  }
+  /** Everything the renderer holds that a rule change can invalidate, re-sent.
+   *
+   *  - `blockRules` itself.
+   *  - The discovered pool: its `blocked` flags are computed when it is listed,
+   *    and nothing else re-lists it on a rule change. Emitted directly rather
+   *    than through contactSync's coalescer, which imports this module.
+   *  - Every conversation whose current window (the one a `messages` broadcast
+   *    carries, and the one the renderer's applyBlockRules trims back to)
+   *    reads differently under the new rules. `meta.blocked` is stamped per
+   *    read, so without this a message stays shown / hidden until something
+   *    new arrives in that conversation. Compared per row against the previous
+   *    rules so unaffected conversations are not re-sent. */
+  private broadcastBlockRuleChange(before: BlockRuleSnapshot): void {
+    const rules = blockingStore().list();
+    const regexCache = blockingStore().regexCacheRef();
+    emit.blockRules(rules);
+    emit.discovered(discoveredStore.list(rules));
+    for (const key of messagesStore.keys()) {
+      const rows = messagesStore.byKey(key);
+      const changed = rows.some((m) => {
+        const hints = this.buildBlockHints(m);
+        return (
+          isMessageBlocked(m, hints, before.rules, before.regexCache).ruleId !==
+          isMessageBlocked(m, hints, rules, regexCache).ruleId
+        );
+      });
+      if (changed) emit.messages(key, this.annotateBlocked(rows));
+    }
+  }
+}
+
+interface BlockRuleSnapshot {
+  rules: BlockRule[];
+  regexCache: Map<string, RegExp>;
 }
 
 export type { StateHolder };

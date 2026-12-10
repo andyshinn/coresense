@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
+import { groupBlockRules } from '../../../lib/blockRuleGroups';
 import { notify } from '../../../lib/notify';
 import { useStore } from '../../../lib/store';
 import { fmtDateTime } from '../../../lib/time';
@@ -38,26 +39,32 @@ export function BlockedSection() {
   const [filter, setFilter] = useState('');
   const [showAdd, setShowAdd] = useState(false);
 
+  // A group (a contact blocked from the Contact Manager: its key + its name)
+  // is one sender, so it is one row — listed, disabled and unblocked together.
   const needle = filter.trim().toLowerCase();
-  const filtered =
-    needle.length === 0
-      ? rules
-      : rules.filter((r) => r.pattern.toLowerCase().includes(needle) || (r.note ?? '').toLowerCase().includes(needle));
+  const matchesFilter = (r: BlockRule) =>
+    r.pattern.toLowerCase().includes(needle) || (r.note ?? '').toLowerCase().includes(needle);
+  const groups = groupBlockRules(rules);
+  const filtered = needle.length === 0 ? groups : groups.filter((g) => g.some(matchesFilter));
 
-  const sorted = filtered.slice().sort((a, b) => b.createdAt - a.createdAt);
+  const newest = (g: BlockRule[]) => Math.max(...g.map((r) => r.createdAt));
+  const sorted = filtered.slice().sort((a, b) => newest(b) - newest(a));
 
-  async function toggleEnabled(r: BlockRule) {
+  async function toggleEnabled(group: BlockRule[]) {
     if (!client) return;
+    // Mixed (only reachable through the API): treat as on, so one click
+    // turns the whole sender off.
+    const enabled = !group.some((r) => r.enabled);
     try {
-      await api.updateBlockRule(client, r.id, { enabled: !r.enabled });
+      await Promise.all(group.map((r) => api.updateBlockRule(client, r.id, { enabled })));
     } catch (err) {
       notify.failure('Toggle', err);
     }
   }
-  async function remove(r: BlockRule) {
+  async function remove(group: BlockRule[]) {
     if (!client) return;
     try {
-      await api.removeBlockRule(client, r.id);
+      await Promise.all(group.map((r) => api.removeBlockRule(client, r.id)));
       notify.success('Unblocked');
     } catch (err) {
       notify.failure('Remove', err);
@@ -104,30 +111,42 @@ export function BlockedSection() {
               </tr>
             </thead>
             <tbody>
-              {sorted.map((r) => (
-                <tr key={r.id} className={r.enabled ? '' : 'opacity-50'}>
-                  <td className="py-1 pr-2">{ruleTypeLabel(r.type)}</td>
-                  <td className="py-1 pr-2 font-mono">{shortPattern(r)}</td>
-                  <td className="py-1 pr-2">{r.tsFrom === 0 ? 'all' : fmtDateTime(r.tsFrom, timeFormat)}</td>
-                  <td className="py-1 pr-2 tabular-nums">{r.matchCount}</td>
-                  <td className="py-1 pr-2">{r.note ?? ''}</td>
-                  <td className="py-1 pr-2">
-                    <div className="flex gap-1">
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => toggleEnabled(r)}
-                        title={r.enabled ? 'Disable' : 'Enable'}
-                      >
-                        {r.enabled ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}
-                      </Button>
-                      <Button size="icon" variant="ghost" onClick={() => remove(r)} title="Unblock">
-                        <Trash className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {sorted.map((group) => {
+                const enabled = group.some((r) => r.enabled);
+                const tsFrom = Math.min(...group.map((r) => r.tsFrom));
+                return (
+                  <tr key={group[0].groupId ?? group[0].id} className={enabled ? '' : 'opacity-50'}>
+                    <td className="py-1 pr-2 align-top">
+                      {group.map((r) => (
+                        <div key={r.id}>{ruleTypeLabel(r.type)}</div>
+                      ))}
+                    </td>
+                    <td className="py-1 pr-2 align-top font-mono">
+                      {group.map((r) => (
+                        <div key={r.id}>{shortPattern(r)}</div>
+                      ))}
+                    </td>
+                    <td className="py-1 pr-2 align-top">{tsFrom === 0 ? 'all' : fmtDateTime(tsFrom, timeFormat)}</td>
+                    <td className="py-1 pr-2 align-top tabular-nums">{group.reduce((n, r) => n + r.matchCount, 0)}</td>
+                    <td className="py-1 pr-2 align-top">{group.find((r) => r.note)?.note ?? ''}</td>
+                    <td className="py-1 pr-2 align-top">
+                      <div className="flex gap-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => toggleEnabled(group)}
+                          title={enabled ? 'Disable' : 'Enable'}
+                        >
+                          {enabled ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}
+                        </Button>
+                        <Button size="icon" variant="ghost" onClick={() => remove(group)} title="Unblock">
+                          <Trash className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
