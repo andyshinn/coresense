@@ -46,13 +46,18 @@ export function canonicalEmoji(emoji: string): string {
  *  the latest use wins. Returns `usage` itself when nothing needs merging. */
 export function canonicalEmojiUsage(usage: UsageMap): UsageMap {
   if (Object.keys(usage).every((e) => canonicalEmoji(e) === e)) return usage;
-  const out: UsageMap = {};
+  // A Map, not `{}`: synced keys are arbitrary strings, and a plain object
+  // would read inherited props for keys like `constructor` / `__proto__`.
+  const out = new Map<string, UsageMap[string]>();
   for (const [e, entry] of Object.entries(usage)) {
     const key = canonicalEmoji(e);
-    const prev = out[key];
-    out[key] = prev ? { count: prev.count + entry.count, lastUsedMs: Math.max(prev.lastUsedMs, entry.lastUsedMs) } : entry;
+    const prev = out.get(key);
+    out.set(
+      key,
+      prev ? { count: prev.count + entry.count, lastUsedMs: Math.max(prev.lastUsedMs, entry.lastUsedMs) } : entry,
+    );
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /** Immutably bump an id's count and last-used timestamp. */

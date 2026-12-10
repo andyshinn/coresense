@@ -89,6 +89,17 @@ describe('canonicalEmojiUsage', () => {
     expect(canonicalEmojiUsage(usage)).toEqual({ '\u{1F44D}': { count: 5, lastUsedMs: NOW } });
   });
 
+  it('does not read inherited props for keys like constructor / __proto__', () => {
+    const usage: UsageMap = JSON.parse(
+      '{"constructor":{"count":2,"lastUsedMs":10},"__proto__":{"count":1,"lastUsedMs":5},"\\ud83d\\udc4d\\ufe0f":{"count":3,"lastUsedMs":7}}',
+    );
+    const merged = canonicalEmojiUsage(usage);
+    expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(merged, 'constructor')?.value).toEqual({ count: 2, lastUsedMs: 10 });
+    expect(Object.getOwnPropertyDescriptor(merged, '__proto__')?.value).toEqual({ count: 1, lastUsedMs: 5 });
+    expect(merged['\u{1F44D}']).toEqual({ count: 3, lastUsedMs: 7 });
+  });
+
   it('keeps topIds from showing 👍 twice when history holds the old form', () => {
     const usage: UsageMap = { '\u{1F44D}\uFE0F': { count: 9, lastUsedMs: NOW } };
     const ids = topIds(canonicalEmojiUsage(usage), NOW, 5, EMOJI_SEED);
