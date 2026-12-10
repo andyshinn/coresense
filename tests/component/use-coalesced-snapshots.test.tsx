@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCoalescedLogs } from '@/panels/logs/useCoalescedLogs';
+import { useCoalescedSnapshots } from '@/hooks/useCoalescedSnapshots';
 
 const MS = 100;
 const upTo = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -12,10 +12,10 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 function setup(initial: number[]) {
-  return renderHook(({ entries }) => useCoalescedLogs(entries, MS), { initialProps: { entries: initial } });
+  return renderHook(({ entries }) => useCoalescedSnapshots(entries, MS), { initialProps: { entries: initial } });
 }
 
-describe('useCoalescedLogs', () => {
+describe('useCoalescedSnapshots', () => {
   it('publishes a burst as one trailing snapshot holding the newest rows', () => {
     const { result, rerender } = setup([]);
     rerender({ entries: upTo(1) }); // leading edge
@@ -39,5 +39,13 @@ describe('useCoalescedLogs', () => {
     // The cancelled trailing publish must not resurrect the cleared rows.
     act(() => vi.advanceTimersByTime(MS * 2));
     expect(result.current).toEqual([]);
+  });
+
+  it('publishes the first rows after a clear at once', () => {
+    const { result, rerender } = setup([]);
+    rerender({ entries: upTo(5) });
+    rerender({ entries: [] });
+    rerender({ entries: upTo(1) });
+    expect(result.current).toEqual(upTo(1));
   });
 });

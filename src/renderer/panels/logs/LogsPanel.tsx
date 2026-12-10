@@ -1,11 +1,11 @@
 import { VirtuosoMessageList, VirtuosoMessageListLicense, type VirtuosoMessageListProps } from '@virtuoso.dev/message-list';
 import { useMemo } from 'react';
 import type { LogEntry } from '../../../shared/types';
+import { useCoalescedSnapshots } from '../../hooks/useCoalescedSnapshots';
 import { useStore } from '../../lib/store';
 import { VIRTUOSO_LICENSE_KEY } from '../../lib/virtuosoLicense';
 import { filterLogs } from './filter';
 import { LogRow } from './LogRow';
-import { useCoalescedLogs } from './useCoalescedLogs';
 
 export function LogsPanel() {
   const logs = useStore((s) => s.logs);
@@ -19,7 +19,7 @@ export function LogsPanel() {
   const merged = useMemo(() => [...logs, ...rendererLogs].sort((a, b) => a.ts - b.ts), [logs, rendererLogs]);
   // Bursts publish at most one snapshot per window; a Clear publishes at once.
   // Filter and search changes apply immediately, to the latest published rows.
-  const shown = useCoalescedLogs(merged);
+  const shown = useCoalescedSnapshots(merged);
   const visible = useMemo(() => filterLogs(shown, { ...filter, ...search }), [shown, filter, search]);
 
   const data = useMemo<VirtuosoMessageListProps<LogEntry, null>['data']>(
@@ -31,7 +31,7 @@ export function LogsPanel() {
             // Follow instantly. Since message-list 1.19 each controlled snapshot waits
             // for the previous scroll to finish, so a smooth follow per log line
             // queued live updates behind each other and delayed a clear or a
-            // filter change by seconds under steady traffic. useCoalescedLogs
+            // filter change by seconds under steady traffic. useCoalescedSnapshots
             // keeps the remaining per-snapshot follow delay from queuing too.
             type: 'auto-scroll-to-bottom',
             autoScroll: () => ({ index: 'LAST', align: 'end', behavior: 'auto' }),

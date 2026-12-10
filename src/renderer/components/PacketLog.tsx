@@ -10,6 +10,7 @@ import {
 import { Layers, Radio, Search, Waypoints } from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TimeFormatPref } from '../../shared/types';
+import { useCoalescedSnapshots } from '../hooks/useCoalescedSnapshots';
 import { summarizeBleFrame } from '../lib/bleFrameLayouts';
 import { type PacketSummary, summarizePacket } from '../lib/decodePacket';
 import { meshTypeName, spaceWords } from '../lib/packetInspect';
@@ -186,15 +187,19 @@ export function PacketLog({ packets }: Props) {
   const fittedTime = useFittedTimeWidth(timeFormat);
   const [q, setQ] = useState('');
 
+  // Bursts publish at most one snapshot per window, so the list can't fall behind
+  // the feed; a Clear publishes at once, and the source filter and search apply
+  // immediately to the latest published packets.
+  const shown = useCoalescedSnapshots(packets);
   const visible = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return packets.filter((p) => {
+    return shown.filter((p) => {
       if (source === 'rf' && p.kind !== 'mesh') return false;
       if (source === 'ble' && p.kind !== 'companion') return false;
       if (!s) return true;
       return searchTextOf(p).includes(s);
     });
-  }, [packets, source, q]);
+  }, [shown, source, q]);
 
   const onSelect = useCallback(
     (id: string) => {
