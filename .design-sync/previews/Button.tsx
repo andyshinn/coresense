@@ -1,5 +1,5 @@
 import { Button } from 'coresense';
-import { Download, Plus, Radio, Trash2 } from 'lucide-react';
+import { Download, Plus, Radio, Trash } from 'lucide-react';
 
 // Dark "Field Console" surface — the DS is dark-themed, so cells render on the
 // app's own background rather than the card's default white.
@@ -44,7 +44,7 @@ export function WithIcons() {
         <Download /> Export
       </Button>
       <Button variant="destructive">
-        <Trash2 /> Delete
+        <Trash /> Delete
       </Button>
     </Surface>
   );
@@ -63,7 +63,7 @@ export function IconButtons() {
         <Download />
       </Button>
       <Button size="icon" variant="destructive" aria-label="Delete">
-        <Trash2 />
+        <Trash />
       </Button>
     </Surface>
   );
