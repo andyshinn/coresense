@@ -161,13 +161,33 @@ describe('ReplyRouter', () => {
     expect(router.takeWithheld(Uint8Array.from(time))).toBe(false);
   });
 
-  it('lets a command that was never answered give up its place after the reply TTL', () => {
+  it('lets a command that was never answered give up its place once its write completed and the reply TTL passed', () => {
     vi.useFakeTimers();
     const router = new ReplyRouter();
-    note(router, 'phone', [CMD.GET_DEVICE_TIME]);
-    vi.advanceTimersByTime(REPLY_TTL_MS);
+    const lost = note(router, 'phone', [CMD.GET_DEVICE_TIME]);
+    // Still being written: a slow write is not a lost reply.
+    vi.advanceTimersByTime(REPLY_TTL_MS * 2);
+    expect(router.othersWaiting(APP_OWNER)).toBe(true);
+    router.written(lost);
+    vi.advanceTimersByTime(REPLY_TTL_MS - 1);
+    expect(router.othersWaiting(APP_OWNER)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(router.othersWaiting(APP_OWNER)).toBe(false);
     note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
     expect(router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]))).toBe(APP_OWNER);
+  });
+
+  it('keeps an owner’s queued commands in place while its replies keep coming', () => {
+    vi.useFakeTimers();
+    const router = new ReplyRouter();
+    const queued = [1, 2, 3].map(() => note(router, APP_OWNER, [CMD.GET_CHANNEL, 0]));
+    for (const q of queued) router.written(q);
+    for (let i = 0; i < 2; i += 1) {
+      vi.advanceTimersByTime(REPLY_TTL_MS - 1);
+      expect(router.route(packet([RESP.CHANNEL_INFO, i]))).toBe(APP_OWNER);
+    }
+    vi.advanceTimersByTime(REPLY_TTL_MS - 1);
+    expect(router.route(packet([RESP.CHANNEL_INFO, 2]))).toBe(APP_OWNER);
   });
 
   it('runs a command’s reply hook with the reply it got', () => {
@@ -178,41 +198,83 @@ describe('ReplyRouter', () => {
     expect(replies).toEqual([[RESP.SENT, 0, 1, 2, 3, 4, 0, 0, 0, 0]]);
   });
 
-  describe('whenOthersDone', () => {
-    it('resolves at once with nothing else outstanding, or only its own commands', async () => {
+  describe('takeTurn', () => {
+    it('writes at once with nothing else outstanding, or only its own commands', async () => {
       const router = new ReplyRouter();
       note(router, 'phone', [CMD.GET_DEVICE_TIME]);
-      await expect(router.whenOthersDone('phone', 1000)).resolves.toBeUndefined();
+      await expect(router.takeTurn('phone', 1000, () => 'written')).resolves.toBe('written');
     });
 
     it('waits until the others’ replies are in', async () => {
       vi.useFakeTimers();
       const router = new ReplyRouter();
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
-      let done = false;
-      const waiting = router.whenOthersDone('phone', 5_000).then(() => {
-        done = true;
-      });
+      const write = vi.fn();
+      const waiting = router.takeTurn('phone', 5_000, write);
       await vi.advanceTimersByTimeAsync(100);
-      expect(done).toBe(false);
+      expect(write).not.toHaveBeenCalled();
       router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
       await waiting;
-      expect(done).toBe(true);
+      expect(write).toHaveBeenCalledOnce();
+    });
+
+    it('lets only one of two waiting owners write first, and the other waits for its reply', async () => {
+      vi.useFakeTimers();
+      const router = new ReplyRouter();
+      note(router, 'tablet', [CMD.GET_DEVICE_TIME]);
+      const order: string[] = [];
+      const phone = router.takeTurn('phone', 5_000, () => {
+        order.push('phone');
+        note(router, 'phone', [CMD.GET_DEVICE_TIME]);
+      });
+      const app = router.takeTurn(APP_OWNER, 5_000, () => {
+        order.push(APP_OWNER);
+        note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
+      });
+      router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
+      await phone;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(order).toEqual(['phone']);
+      router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
+      await app;
+      expect(order).toEqual(['phone', APP_OWNER]);
     });
 
     it('stops waiting after its bound', async () => {
       vi.useFakeTimers();
       const router = new ReplyRouter();
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
-      let done = false;
-      void router.whenOthersDone('phone', 2_000).then(() => {
-        done = true;
-      });
+      const write = vi.fn();
+      void router.takeTurn('phone', 2_000, write);
       await vi.advanceTimersByTimeAsync(1_999);
-      expect(done).toBe(false);
+      expect(write).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(done).toBe(true);
+      expect(write).toHaveBeenCalledOnce();
     });
+  });
+
+  it('matches a contact lookup’s reply by its key, even in the middle of a stream', () => {
+    const router = new ReplyRouter();
+    note(router, 'phone', [CMD.GET_CONTACTS]);
+    expect(router.route(packet([RESP.CONTACTS_START, 2, 0, 0, 0]))).toBe('phone');
+    note(router, 'phone', [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY]);
+    expect(router.route(packet([RESP.CONTACT, ...SELF_KEY]))).toBe('phone');
+    expect(router.route(packet([RESP.CONTACT, ...OTHER_KEY]))).toBe('phone');
+    expect(router.route(packet([RESP.END_OF_CONTACTS, 0, 0, 0, 0]))).toBe('phone');
+    expect(router.othersWaiting(APP_OWNER)).toBe(false);
+  });
+
+  it('gives a claimed push to its owner and withholds it from coresense', () => {
+    const router = new ReplyRouter();
+    const push = packet([PUSH.LOGIN_SUCCESS, 1, 1, 2, 3, 4, 5, 6]);
+    expect(router.route(push)).toBeNull();
+    router.claim(push, 'phone');
+    expect(router.route(push)).toBe('phone');
+    expect(router.takeWithheld(Uint8Array.from(push.bytes))).toBe(true);
+    const ours = packet([PUSH.LOGIN_SUCCESS, 1, 1, 2, 3, 4, 5, 6]);
+    router.route(ours);
+    router.claim(ours, APP_OWNER);
+    expect(router.takeWithheld(Uint8Array.from(ours.bytes))).toBe(false);
   });
 
   describe('appLink', () => {
@@ -231,6 +293,47 @@ describe('ReplyRouter', () => {
       const { router, outer } = link();
       await outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME]));
       expect(router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]))).toBe(APP_OWNER);
+    });
+
+    it('holds coresense’s write while a bridge client is owed a reply, keeping the session’s order', async () => {
+      vi.useFakeTimers();
+      const { router, inner, outer } = link();
+      note(router, 'phone', [CMD.GET_DEVICE_TIME]);
+      const first = outer.send(Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+      const second = outer.send(Uint8Array.from([CMD.DEVICE_QUERY, 3]));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(inner.sent).toEqual([]);
+      router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
+      await Promise.all([first, second]);
+      expect(inner.sent.map((f) => [...f])).toEqual([[CMD.GET_BATT_AND_STORAGE], [CMD.DEVICE_QUERY, 3]]);
+      expect(router.route(packet([RESP.BATT_AND_STORAGE, 1]))).toBe(APP_OWNER);
+    });
+
+    it('hands held writes over one after another without waiting for each to complete', async () => {
+      vi.useFakeTimers();
+      const router = new ReplyRouter();
+      const handed: number[] = [];
+      const outer = router.appLink({
+        send: (bytes) => {
+          handed.push(bytes[0]);
+          return new Promise<void>(() => {});
+        },
+        onData: () => {},
+        onStateChange: () => {},
+        getState: () => 'connected',
+      });
+      note(router, 'phone', [CMD.GET_DEVICE_TIME]);
+      void outer.send(Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+      void outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME]));
+      router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handed).toEqual([CMD.GET_BATT_AND_STORAGE, CMD.GET_DEVICE_TIME]);
+    });
+
+    it('writes in the caller’s turn when nobody else is owed a reply', () => {
+      const { inner, outer } = link();
+      void outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME]));
+      expect(inner.sent).toHaveLength(1);
     });
 
     it('forgets a write that failed', async () => {

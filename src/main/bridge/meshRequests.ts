@@ -15,7 +15,8 @@
 
 import { Buffer } from 'node:buffer';
 import { Protocol } from '@andyshinn/meshcore-ts';
-import { acquireMeshLock } from '../telemetry/meshLock';
+import { acquireMeshLock, meshLockHolder } from '../telemetry/meshLock';
+import { APP_OWNER } from '../transport/replyRouter';
 
 const { CMD, RESP, PUSH } = Protocol;
 
@@ -38,9 +39,21 @@ interface MeshRequestSpec {
   /** Where the target's 32-byte pubkey starts in the command frame. */
   keyAt: number;
   /** The reply push echoes RESP_SENT's tag (PUSH_BINARY_RESPONSE), so a push
-   *  for some other request (a telemetry subscription's) is told apart. */
+   *  for some other request (a telemetry subscription's) is told apart. The
+   *  others carry the target's 6-byte pubkey prefix instead. */
   tagged: boolean;
 }
+
+/** Reply pushes that name their node: [code][reserved/perm][pubkey prefix 6B]. */
+const PREFIXED_REPLIES: ReadonlySet<number> = new Set([
+  PUSH.LOGIN_SUCCESS,
+  PUSH.LOGIN_FAIL,
+  PUSH.STATUS_RESPONSE,
+  PUSH.TELEMETRY_RESPONSE,
+  PUSH.PATH_DISCOVERY_RESPONSE,
+]);
+const PREFIX_AT = 2;
+const PREFIX_LEN = 6;
 
 const PUB_KEY_SIZE = 32;
 
@@ -83,7 +96,11 @@ export interface MeshRequestHold {
 }
 
 interface Held {
+  /** The client the request is for. */
+  owner: string;
   spec: MeshRequestSpec;
+  /** The target's pubkey prefix, as its reply push carries it. */
+  prefix: Buffer;
   release: () => void;
   timer: ReturnType<typeof setTimeout> | undefined;
   /** RESP_SENT arrived: the request is on air and its reply is due. */
@@ -99,10 +116,11 @@ export class BridgeMeshRequests {
 
   /** For a mesh request, wait for the mesh lock and hold it for the request;
    *  null for any other frame (or when the wait gave up). */
-  async acquire(frame: Uint8Array): Promise<MeshRequestHold | null> {
+  async acquire(frame: Uint8Array, owner: string): Promise<MeshRequestHold | null> {
     const spec = meshRequestSpec(frame);
     if (!spec || this.closed) return null;
-    const nodeKey = Buffer.from(frame.subarray(spec.keyAt, spec.keyAt + PUB_KEY_SIZE)).toString('hex');
+    const key = Buffer.from(frame.subarray(spec.keyAt, spec.keyAt + PUB_KEY_SIZE));
+    const nodeKey = key.toString('hex');
     const giveUp = new AbortController();
     const waitTimer = setTimeout(() => giveUp.abort(new Error('timed out')), LOCK_WAIT_MAX_MS);
     let release: () => void;
@@ -118,7 +136,15 @@ export class BridgeMeshRequests {
       release();
       return null;
     }
-    const held: Held = { spec, release, timer: undefined, sent: false, tag: null };
+    const held: Held = {
+      owner,
+      spec,
+      prefix: key.subarray(0, PREFIX_LEN),
+      release,
+      timer: undefined,
+      sent: false,
+      tag: null,
+    };
     this.held = held;
     return {
       writing: () => {
@@ -143,12 +169,36 @@ export class BridgeMeshRequests {
     };
   }
 
+  /** Whose mesh request `frame` is the reply push to: the client holding the
+   *  lock for it, coresense when coresense holds the lock for that node, or
+   *  null (everyone's). Pushes are fanned out to every client, and a client's
+   *  session matches e.g. a login reply by the repeater's prefix alone, so
+   *  coresense's login to a repeater must not answer a client's login to it
+   *  that is still waiting for the lock. Ask before onFrame(), which may end
+   *  the hold. */
+  pushOwner(frame: Buffer): string | null {
+    const held = this.held;
+    if (held && this.isReplyTo(held, frame)) return held.owner;
+    const code = frame[0] ?? -1;
+    if (!PREFIXED_REPLIES.has(code) || frame.length < PREFIX_AT + PREFIX_LEN) return null;
+    const holder = meshLockHolder();
+    if (!holder || holder.owner === 'bridge' || !holder.nodeKey) return null;
+    const prefix = frame.subarray(PREFIX_AT, PREFIX_AT + PREFIX_LEN).toString('hex');
+    return holder.nodeKey.toLowerCase().startsWith(prefix) ? APP_OWNER : null;
+  }
+
   /** Every frame from the radio: the held request's reply push ends it. */
   onFrame(frame: Buffer): void {
     const held = this.held;
-    if (!held?.sent || !held.spec.replies.has(frame[0] ?? -1)) return;
-    if (held.spec.tagged && (frame.length < 6 || !held.tag?.equals(frame.subarray(2, 6)))) return;
-    this.end(held);
+    if (held && this.isReplyTo(held, frame)) this.end(held);
+  }
+
+  private isReplyTo(held: Held, frame: Buffer): boolean {
+    if (!held.sent || !held.spec.replies.has(frame[0] ?? -1)) return false;
+    if (held.spec.tagged) return frame.length >= 6 && held.tag !== null && held.tag.equals(frame.subarray(2, 6));
+    // Another node's push of the same kind (coresense reading the radio's own
+    // telemetry, say) is not this request's reply.
+    return frame.length >= PREFIX_AT + PREFIX_LEN && held.prefix.equals(frame.subarray(PREFIX_AT, PREFIX_AT + PREFIX_LEN));
   }
 
   /** The link went away (nothing pending survives it) or the bridge closed. */

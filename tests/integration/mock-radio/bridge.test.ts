@@ -4,6 +4,7 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { type MeshCoreSession, type Models, Protocol } from '@andyshinn/meshcore-ts';
 import { describe } from 'vitest';
 import { bus } from '../../../src/main/events/bus';
+import { meshLockHolder, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import { transportManager } from '../../../src/main/transport/manager';
 import { attachBridgeClient, type BridgeLink, bridgeHub, connectBridgeSession, tapRadio } from '../../support/bridge';
 import { connectApp, DEFAULT_LINK, keyOf, type Mesh, mockRadioTest, PROFILES } from '../../support/mock-radio';
@@ -62,6 +63,32 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
   const test = mockRadioTest(profile);
 
   describe('sharing the radio', () => {
+    test('a reply the radio drops for a bridge client does not cost coresense its next command', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      transport.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+
+      phone.write([CMD.GET_DEVICE_TIME]);
+      await app.advance(10);
+      const res = await app.send(keyOf(alice), 'after the lost reply');
+      await app.advance(10_000);
+
+      expect(res.status).toBe(200);
+      expect(alice.messages.map((m) => m.text)).toEqual(['after the lost reply']);
+      expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([['after the lost reply', 'ack']]);
+      // …and the phone is not handed coresense's RESP_SENT in place of its
+      // lost reply (pushes still reach it, as they reach everyone).
+      expect(phone.received.filter((f) => f[0] < 0x80)).toEqual([]);
+    });
+
     test('a bridge client’s handshake is answered by the radio and coresense keeps working', async ({
       world,
       radio,
@@ -751,6 +778,54 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(await ours).toMatchObject({ status: 200, body: { session: { contactKey: key, role: 'admin' } } });
       expect(await cli).toMatchObject({ status: 200, body: { reply: '> Hilltop' } });
       expect(app.dms(hill)).toEqual([]);
+    });
+
+    test('coresense’s login reply is not taken by a bridge client logging in to the same repeater', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = await connectBridgeSession(hub);
+
+      const ours = app.post(`/api/repeater/${encodeURIComponent(keyOf(hill))}/login`, { password: ADMIN });
+      await app.advance(50);
+      // The phone's login queues behind coresense's for the mesh lock, so
+      // coresense's LOGIN_SUCCESS from Hilltop arrives while the phone waits.
+      const theirs = settled(phone.session.repeaterLogin(keyOf(hill), 'wrong password'));
+      await app.advance(30_000);
+
+      expect(await ours).toMatchObject({ status: 200, body: { session: { role: 'admin' } } });
+      expect(await theirs).toMatchObject({ status: 'rejected' });
+      expect(radio).toHaveReceivedCommand('SEND_LOGIN', { password: 'wrong password' });
+    });
+
+    test('a bridge client’s mesh request still waiting for the lock is not sent once the client hangs up', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const release = tryAcquireMeshLock('telemetry', toHex(hill.publicKey));
+      radio.frameLog.mark('lock held');
+
+      phone.write([CMD.SEND_LOGIN, ...hill.publicKey, ...Buffer.from(ADMIN)]);
+      await app.advance(1_000);
+      phone.disconnect();
+      release?.();
+      await app.advance(10_000);
+
+      expect(radio).not.toHaveReceivedCommand('SEND_LOGIN', undefined, { since: 'mark' });
+      expect(meshLockHolder()).toBeNull();
     });
 
     /** coresense logs in to Hilltop; 50 ms later, before Hilltop answers, a

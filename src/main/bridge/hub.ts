@@ -4,7 +4,7 @@ import type { BridgeStatus, RawPacket, TransportState } from '../../shared/types
 import { bus, emit } from '../events/bus';
 import { child } from '../log';
 import { transportManager } from '../transport/manager';
-import { APP_OWNER, replyRouter } from '../transport/replyRouter';
+import { APP_OWNER, replyRouter, TURN_WAIT_MAX_MS } from '../transport/replyRouter';
 import { withTimeout } from '../util/async';
 import { BridgeDmMirror } from './dmMirror';
 import { InboxRouter } from './drain';
@@ -31,10 +31,6 @@ const SEND_QUEUE_MAX = 100;
 // backstop. Kept generously above the BLE write timeout (15s) so a healthy
 // but slow write isn't pre-empted by the hub.
 const SEND_ITEM_TIMEOUT_MS = 20_000;
-// How long a client's command waits for coresense's (or another client's)
-// outstanding replies before going out anyway. Replies are still routed by
-// write order then; the wait only keeps the order simple to follow.
-const REPLY_HOLD_MAX_MS = 10_000;
 
 interface QueuedSend {
   payload: Buffer;
@@ -158,7 +154,15 @@ export class BridgeHub extends EventEmitter {
     const code = buf[0] ?? 0;
     // Whose command this frame answers (null: a push, or nobody's). Routing
     // also keeps a client's reply away from coresense's session.
-    const owner = replyRouter.route(p);
+    let owner = replyRouter.route(p);
+    if (owner === null) {
+      // A mesh request's reply push belongs to whoever holds the lock for it.
+      const pushOwner = this.meshRequests.pushOwner(buf);
+      if (pushOwner !== null) {
+        replyRouter.claim(p, pushOwner);
+        owner = pushOwner;
+      }
+    }
     this.meshRequests.onFrame(buf);
     this.dmMirror.onFrame(buf);
     if (this.inboxRouter.handleDeviceFrame(code, buf) === 'consumed') {
@@ -200,34 +204,46 @@ export class BridgeHub extends EventEmitter {
       while (this.sendQueue.length > 0) {
         const item = this.sendQueue.shift();
         if (!item) break;
+        if (!this.clients.has(item.client)) continue;
         if (!transportManager.getTransport()) {
           this.dropNoRadio(item);
           continue;
         }
-        // A mesh request waits its turn for the radio's one pending slot.
-        const meshHold = await this.meshRequests.acquire(item.payload);
-        // …and every command waits for replies others are still owed, so
-        // its own reply can't land among theirs.
-        await replyRouter.whenOthersDone(item.client.id, REPLY_HOLD_MAX_MS);
-        const transport = transportManager.getTransport();
-        if (this.closed || !transport) {
-          meshHold?.release();
-          if (!this.closed) this.dropNoRadio(item);
-          continue;
-        }
-        const mirrorReply = this.dmMirror.onSend(item.payload);
-        const noted = replyRouter.noteCommand(item.client.id, item.payload, (reply) => {
-          meshHold?.onReply(reply);
-          mirrorReply?.(reply);
-        });
-        try {
+        // A mesh request waits its turn for the radio's one pending slot…
+        const meshHold = await this.meshRequests.acquire(item.payload, item.client.id);
+        // …and every command waits until nobody else is owed a reply, so its
+        // own reply can't land among theirs. Checked again after the waits:
+        // a client that hung up meanwhile gets nothing sent on its behalf.
+        const write = await replyRouter.takeTurn(item.client.id, TURN_WAIT_MAX_MS, () => {
+          const transport = transportManager.getTransport();
+          if (this.closed || !transport || !this.clients.has(item.client)) return null;
+          const mirrorReply = this.dmMirror.onSend(item.payload);
+          const noted = replyRouter.noteCommand(item.client.id, item.payload, (reply) => {
+            meshHold?.onReply(reply);
+            mirrorReply?.(reply);
+          });
+          meshHold?.writing();
           logger.trace(
             `→ radio ${item.payload.length}B from ${item.client.remoteAddr} cmd=0x${(item.payload[0] ?? 0).toString(16).padStart(2, '0')}`,
           );
-          meshHold?.writing();
-          await withTimeout(transport.sendBytes(item.payload), SEND_ITEM_TIMEOUT_MS, 'hub send-worker');
+          let sending: Promise<void>;
+          try {
+            sending = transport.sendBytes(item.payload);
+          } catch (err) {
+            sending = Promise.reject(err);
+          }
+          return { noted, sending };
+        });
+        if (!write) {
+          meshHold?.release();
+          if (!this.closed && this.clients.has(item.client)) this.dropNoRadio(item);
+          continue;
+        }
+        try {
+          await withTimeout(write.sending, SEND_ITEM_TIMEOUT_MS, 'hub send-worker');
+          replyRouter.written(write.noted);
         } catch (err) {
-          replyRouter.forget(noted);
+          replyRouter.forget(write.noted);
           meshHold?.release();
           logger.warn(`radio send failed for ${item.client.remoteAddr}: ${errorMessage(err)}`);
           emit.error(`Bridge: send to radio failed for ${item.client.remoteAddr}: ${errorMessage(err)}`);

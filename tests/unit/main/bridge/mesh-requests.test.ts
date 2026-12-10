@@ -3,6 +3,7 @@ import { Protocol } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BridgeMeshRequests, LOCK_WAIT_MAX_MS, meshRequestSpec } from '../../../../src/main/bridge/meshRequests';
 import { meshLockHolder, resetMeshLock, tryAcquireMeshLock } from '../../../../src/main/telemetry/meshLock';
+import { APP_OWNER } from '../../../../src/main/transport/replyRouter';
 
 const { CMD, RESP, PUSH } = Protocol;
 
@@ -60,7 +61,7 @@ describe('meshRequestSpec', () => {
 describe('BridgeMeshRequests', () => {
   it('takes the mesh lock for a client’s login and keeps it until the login reply is pushed', async () => {
     const { requests } = gate();
-    const hold = await requests.acquire(login);
+    const hold = await requests.acquire(login, 'phone');
     expect(meshLockHolder()).toMatchObject({ owner: 'bridge', nodeKey: KEY_HEX });
 
     hold?.writing();
@@ -73,21 +74,21 @@ describe('BridgeMeshRequests', () => {
 
   it('gives the lock up when the radio refuses the request', async () => {
     const { requests } = gate();
-    const hold = await requests.acquire(login);
+    const hold = await requests.acquire(login, 'phone');
     hold?.onReply(Buffer.from([RESP.ERR, 2]));
     expect(meshLockHolder()).toBeNull();
   });
 
   it('ignores a reply push that arrives before RESP_SENT', async () => {
     const { requests } = gate();
-    await requests.acquire(login);
+    await requests.acquire(login, 'phone');
     requests.onFrame(Buffer.from([PUSH.LOGIN_SUCCESS, 1, ...KEY.slice(0, 6)]));
     expect(meshLockHolder()).not.toBeNull();
   });
 
   it('matches a binary reply by RESP_SENT’s tag', async () => {
     const { requests } = gate();
-    const hold = await requests.acquire(binaryReq);
+    const hold = await requests.acquire(binaryReq, 'phone');
     hold?.onReply(sent([9, 8, 7, 6], 3000));
     requests.onFrame(Buffer.from([PUSH.BINARY_RESPONSE, 0, 1, 1, 1, 1, 0xaa]));
     expect(meshLockHolder()).not.toBeNull();
@@ -98,7 +99,7 @@ describe('BridgeMeshRequests', () => {
   it('gives the lock up once the request’s own round-trip estimate runs out', async () => {
     vi.useFakeTimers();
     const { requests } = gate();
-    const hold = await requests.acquire(login);
+    const hold = await requests.acquire(login, 'phone');
     hold?.onReply(sent([1, 2, 3, 4], 20_000));
     await vi.advanceTimersByTimeAsync(24_999);
     expect(meshLockHolder()).not.toBeNull();
@@ -109,7 +110,7 @@ describe('BridgeMeshRequests', () => {
   it('gives the lock up when the radio never answers the command, counting from its write', async () => {
     vi.useFakeTimers();
     const { requests } = gate();
-    const hold = await requests.acquire(login);
+    const hold = await requests.acquire(login, 'phone');
     // Waiting for its turn on the link does not use up the reply wait.
     await vi.advanceTimersByTimeAsync(30_000);
     expect(meshLockHolder()).not.toBeNull();
@@ -124,7 +125,7 @@ describe('BridgeMeshRequests', () => {
     const release = tryAcquireMeshLock('login', 'ab');
     const { requests } = gate();
     let held = false;
-    const acquiring = requests.acquire(login).then((hold) => {
+    const acquiring = requests.acquire(login, 'phone').then((hold) => {
       held = true;
       return hold;
     });
@@ -139,7 +140,7 @@ describe('BridgeMeshRequests', () => {
     vi.useFakeTimers();
     tryAcquireMeshLock('telemetry', 'ab');
     const { requests, warnings } = gate();
-    const acquiring = requests.acquire(login);
+    const acquiring = requests.acquire(login, 'phone');
     await vi.advanceTimersByTimeAsync(LOCK_WAIT_MAX_MS);
     expect(await acquiring).toBeNull();
     expect(meshLockHolder()).toMatchObject({ owner: 'telemetry' });
@@ -148,18 +149,55 @@ describe('BridgeMeshRequests', () => {
 
   it('frees the lock when the link resets or the bridge closes', async () => {
     const { requests } = gate();
-    await requests.acquire(login);
+    await requests.acquire(login, 'phone');
     requests.reset();
     expect(meshLockHolder()).toBeNull();
-    await requests.acquire(login);
+    await requests.acquire(login, 'phone');
     requests.close();
     expect(meshLockHolder()).toBeNull();
-    expect(await requests.acquire(login)).toBeNull();
+    expect(await requests.acquire(login, 'phone')).toBeNull();
+  });
+
+  it('ignores another node’s push of the same kind', async () => {
+    const { requests } = gate();
+    const hold = await requests.acquire(Uint8Array.from([CMD.SEND_TELEMETRY_REQ, 0, 0, 0, ...KEY]), 'phone');
+    hold?.onReply(sent([1, 2, 3, 4], 3000));
+    // The radio's own telemetry, read by coresense meanwhile.
+    requests.onFrame(Buffer.from([PUSH.TELEMETRY_RESPONSE, 0, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 1]));
+    expect(meshLockHolder()).not.toBeNull();
+    requests.onFrame(Buffer.from([PUSH.TELEMETRY_RESPONSE, 0, ...KEY.slice(0, 6), 1]));
+    expect(meshLockHolder()).toBeNull();
+  });
+
+  describe('pushOwner', () => {
+    const loginOk = Buffer.from([PUSH.LOGIN_SUCCESS, 1, ...KEY.slice(0, 6)]);
+
+    it('gives a client’s reply push to that client', async () => {
+      const { requests } = gate();
+      const hold = await requests.acquire(login, 'phone');
+      expect(requests.pushOwner(loginOk)).toBeNull();
+      hold?.onReply(sent([1, 2, 3, 4], 3000));
+      expect(requests.pushOwner(loginOk)).toBe('phone');
+      expect(requests.pushOwner(Buffer.from([PUSH.LOGIN_SUCCESS, 1, 9, 9, 9, 9, 9, 9]))).toBeNull();
+    });
+
+    it('gives coresense the reply push for the node it holds the lock for', () => {
+      const { requests } = gate();
+      tryAcquireMeshLock('login', KEY_HEX);
+      expect(requests.pushOwner(loginOk)).toBe(APP_OWNER);
+      expect(requests.pushOwner(Buffer.from([PUSH.LOGIN_FAIL, 0, 9, 9, 9, 9, 9, 9]))).toBeNull();
+      expect(requests.pushOwner(Buffer.from([PUSH.SEND_CONFIRMED, 1, 2, 3, 4]))).toBeNull();
+    });
+
+    it('leaves a push everyone’s when nobody holds the lock', () => {
+      const { requests } = gate();
+      expect(requests.pushOwner(loginOk)).toBeNull();
+    });
   });
 
   it('takes no lock for a command that is not a mesh request', async () => {
     const { requests } = gate();
-    expect(await requests.acquire(Uint8Array.from([CMD.GET_DEVICE_TIME]))).toBeNull();
+    expect(await requests.acquire(Uint8Array.from([CMD.GET_DEVICE_TIME]), 'phone')).toBeNull();
     expect(meshLockHolder()).toBeNull();
   });
 });
