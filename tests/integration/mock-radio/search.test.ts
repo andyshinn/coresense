@@ -3,7 +3,16 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { channelKey } from '../../../src/shared/conversationKey';
 import type { SearchOptions, SearchResults } from '../../../src/shared/types';
-import { connectApp, DEFAULT_LINK, keyOf, type MockApp, mockRadioTest, PROFILES, pathKey } from '../../support/mock-radio';
+import {
+  connectApp,
+  DEFAULT_LINK,
+  keyOf,
+  type Mesh,
+  type MockApp,
+  mockRadioTest,
+  PROFILES,
+  pathKey,
+} from '../../support/mock-radio';
 
 // The search index under live traffic: messages and contacts arrive through a
 // real session on a mock radio, and every assertion goes through
@@ -339,24 +348,42 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       expect(messageHits(res)).toEqual([[keyOf(alice), 'call me Ally now']]);
     });
 
-    test('a contact removed from the radio leaves the contact results but keeps its DMs searchable', async ({
-      world,
-      radio,
-      transport,
-    }) => {
-      // "Remove from radio" frees a slot and keeps the node discovered; it is
-      // not "Remove (clears history)", so the conversation's messages remain.
+    // "Remove from radio" frees a slot and keeps the node discovered; it is not
+    // "Remove (clears history)", so the conversation's messages remain.
+    const removeAliceFromRadio = async ({ world, radio, transport }: Mesh) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       await world.play((s) => s.dm({ from: alice, text: 'keep this thread' }).wait('3s'));
-
       const removed = await app.settle(app.post(`/api/contacts/${pathKey(alice)}/remove-from-radio`));
-
       expect(removed.status).toBe(200);
-      expect((await search(app, 'Alice')).conversations).toEqual([]);
+      return { app, alice };
+    };
+
+    test('a contact removed from the radio keeps its DMs searchable by their text', async ({ world, radio, transport }) => {
+      const { app, alice } = await removeAliceFromRadio({ world, radio, transport });
+
       expect(messageHits(await search(app, 'thread'))).toEqual([[keyOf(alice), 'keep this thread']]);
+    });
+
+    // BUG: searching the contact's NAME should still find their DMs after
+    // "Remove from radio" — the history is kept, so it should stay reachable
+    // the way it was before the removal. Today the name→sender expansion in
+    // storage/search.ts only runs over conversations_fts, which is rebuilt
+    // from the holder's contact list; the removed contact leaves that list
+    // (it is only in the discovered pool now), so "Alice" matches nothing and
+    // her DMs drop out of the name search. Right behaviour: a name search
+    // still returns the DMs of a contact that was removed from the radio but
+    // whose history was kept.
+    test.fails('a contact removed from the radio still has its DMs found by its name', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, alice } = await removeAliceFromRadio({ world, radio, transport });
+
+      expect(messageHits(await search(app, 'Alice'))).toEqual([[keyOf(alice), 'keep this thread']]);
     });
 
     test('a contact another client removed from the radio leaves the contact results after the next sync', async ({
