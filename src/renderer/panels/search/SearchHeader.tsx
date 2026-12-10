@@ -1,4 +1,4 @@
-import { Loader2, Search } from 'lucide-react';
+import { LoaderCircle, Search } from 'lucide-react';
 import type { RefObject } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type { Contact, SearchSort } from '../../../shared/types';
@@ -58,7 +58,7 @@ export function SearchHeader({
           className="h-9 w-full rounded-md border border-cs-border bg-cs-bg-3 pl-8 pr-9 text-sm text-cs-text outline-none placeholder:text-cs-text-dim focus:border-cs-accent"
         />
         {loading && (
-          <Loader2
+          <LoaderCircle
             aria-hidden="true"
             className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 animate-spin text-cs-text-muted"
           />

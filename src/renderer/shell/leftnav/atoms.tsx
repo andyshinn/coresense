@@ -1,4 +1,4 @@
-import { BellOff, MoreHorizontal, Star } from 'lucide-react';
+import { BellOff, Ellipsis, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '../../components/ui/sidebar';
 import { cn } from '../../lib/utils';
@@ -61,7 +61,7 @@ export function ShowMoreRow({ count, onClick }: { count: number; onClick: () => 
     <SidebarMenuSubItem>
       <SidebarMenuSubButton onClick={onClick} className="text-cs-text-muted hover:text-cs-text" asChild>
         <button type="button">
-          <MoreHorizontal />
+          <Ellipsis />
           <span>Show {count} more</span>
         </button>
       </SidebarMenuSubButton>

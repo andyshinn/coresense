@@ -1,4 +1,4 @@
-import { Loader2, Send } from 'lucide-react';
+import { LoaderCircle, Send } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { messageTextBudget, refusedTextReason, utf8ByteLength } from '../../shared/messageBudget';
 import type { RadioSettings } from '../../shared/types';
@@ -279,7 +279,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             'disabled:cursor-not-allowed disabled:opacity-50',
           )}
         >
-          {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+          {sending ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={14} />}
         </button>
       </div>
       <div className="flex items-center justify-between font-mono text-[10px] text-cs-text-dim">

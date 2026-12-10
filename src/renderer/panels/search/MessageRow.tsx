@@ -1,4 +1,4 @@
-import { Hash, Trash2, User } from 'lucide-react';
+import { Hash, Trash, User } from 'lucide-react';
 import { isChannelKey } from '../../../shared/conversationKey';
 import type { MessageHit } from '../../../shared/types';
 import { RelativeTime } from '../../components/RelativeTime';
@@ -62,7 +62,7 @@ export function SearchMessageRow({
         // swallowing clicks meant for the row beneath it.
         className="pointer-events-none absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-cs-text-muted opacity-0 transition-opacity hover:bg-cs-danger/10 hover:text-cs-danger group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 motion-reduce:transition-none"
       >
-        <Trash2 size={14} aria-hidden="true" />
+        <Trash size={14} aria-hidden="true" />
       </button>
       <DeleteConfirmPopover
         messageId={hit.id}

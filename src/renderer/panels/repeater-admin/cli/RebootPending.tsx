@@ -1,4 +1,4 @@
-import { RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { RotateCcw, TriangleExclamationPoint, X } from 'lucide-react';
 import { CLI_GETTER_BY_KEY, type CliCommand, isSetter } from '../../../../shared/repeater-cli/catalog';
 import type { RebootPending } from './lib/persistence';
 
@@ -51,7 +51,7 @@ export function RebootStrip({ pending, onRunVerify, onRebootNow, onDismiss }: Re
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-cs-warn/30 bg-cs-warn/10 px-4 py-2 text-[11px]">
-      <TriangleAlert size={13} aria-hidden="true" className="shrink-0 text-cs-warn" />
+      <TriangleExclamationPoint size={13} aria-hidden="true" className="shrink-0 text-cs-warn" />
       {rebooting ? (
         <span className="text-cs-text-muted">Rebooting — waiting for the node to be heard again.</span>
       ) : (
@@ -101,7 +101,7 @@ export function RebootHeaderChip({ count, onClick }: { count: number; onClick: (
       onClick={onClick}
       className="flex items-center gap-1 rounded border border-cs-warn/30 bg-cs-warn/10 px-2 py-0.5 text-[11px] text-cs-warn"
     >
-      <TriangleAlert size={11} aria-hidden="true" />
+      <TriangleExclamationPoint size={11} aria-hidden="true" />
       reboot pending · {count}
     </button>
   );

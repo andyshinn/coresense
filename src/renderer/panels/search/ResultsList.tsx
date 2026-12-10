@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { parseSender } from '../../../shared/sender';
 import type { ConversationHit, MessageHit } from '../../../shared/types';
 import { EmptyState, Section } from './atoms';
@@ -116,7 +116,7 @@ export function ResultsList({
                   disabled={loadingMore}
                   className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-cs-border bg-cs-bg-3 px-3 py-1.5 text-xs text-cs-text-muted transition-colors hover:bg-cs-bg-2 hover:text-cs-text disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {loadingMore && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                  {loadingMore && <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />}
                   {loadingMore ? 'Loading…' : `Load more (${totalMessages - messages.length} more)`}
                 </button>
               )}

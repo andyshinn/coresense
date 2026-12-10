@@ -1,4 +1,4 @@
-import { ArrowUpCircle, Bluetooth, RotateCw } from 'lucide-react';
+import { Bluetooth, CircleArrowUp, RotateCw } from 'lucide-react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import type { SyncProgress, TransportState } from '../../../shared/types';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
@@ -149,7 +149,7 @@ export function ConnectionFooter({
                 aria-label="Update available"
                 className="absolute right-8 top-1/2 flex aspect-square size-7 -translate-y-1/2 items-center justify-center rounded-md text-cs-online transition-colors hover:bg-cs-bg-3"
               >
-                <ArrowUpCircle aria-hidden="true" className="size-4" />
+                <CircleArrowUp aria-hidden="true" className="size-4" />
               </button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-64 space-y-2 text-[12px]">

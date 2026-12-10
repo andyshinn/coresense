@@ -1,10 +1,10 @@
 import {
-  ArrowUpCircle,
   Binary,
   CheckCheck,
+  CircleArrowUp,
   Clipboard,
   Eraser,
-  FileJson,
+  FileBraces,
   Hash,
   PanelLeft,
   PanelRight,
@@ -315,7 +315,7 @@ export function buildActionItems({
     label: 'Export packet log (copy JSON)',
     hint: `${packetCount} packets`,
     group: 'action',
-    icon: FileJson,
+    icon: FileBraces,
     keywords: 'export packet log json',
     run: () => {
       const { packets } = useStore.getState();
@@ -390,7 +390,7 @@ export function buildActionItems({
     label: 'Check for updates',
     hint: 'App',
     group: 'action',
-    icon: ArrowUpCircle,
+    icon: CircleArrowUp,
     keywords: 'update upgrade version check',
     run: () => {
       if (!client) return;

@@ -1,4 +1,4 @@
-import { AlertTriangle, FolderInput, Wrench } from 'lucide-react';
+import { FolderInput, TriangleExclamationPoint, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Row } from '../../components/settings/Field';
 import { SettingsSection } from '../../components/settings/SettingsSection';
@@ -121,7 +121,7 @@ export function DangerZoneSection() {
   return (
     <SettingsSection
       id="extra-danger"
-      icon={AlertTriangle}
+      icon={TriangleExclamationPoint}
       title="Danger Zone"
       description="Destructive operations — not exposed over BLE in the open-source firmware."
       dirty={false}

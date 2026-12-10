@@ -1,4 +1,4 @@
-import { BellOff, Copy, Minus, PinIcon, PinOff, Plus, Trash2 } from 'lucide-react';
+import { BellOff, Copy, Minus, PinIcon, PinOff, Plus, Trash } from 'lucide-react';
 import type { ActiveKey } from '../../../shared/keys';
 import type { Channel } from '../../../shared/types';
 import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
@@ -93,7 +93,7 @@ export function ChannelContextMenu({
           notify.failure('Delete', err);
         }
       },
-      { icon: Trash2, danger: true, disabled: !client },
+      { icon: Trash, danger: true, disabled: !client },
     ),
   ];
 

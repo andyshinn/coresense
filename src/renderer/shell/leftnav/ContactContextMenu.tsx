@@ -1,4 +1,4 @@
-import { BellOff, Copy, Megaphone, PinIcon, PinOff, Trash2 } from 'lucide-react';
+import { BellOff, Copy, Megaphone, PinIcon, PinOff, Trash } from 'lucide-react';
 import type { ActiveKey } from '../../../shared/keys';
 import type { Contact } from '../../../shared/types';
 import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
@@ -79,7 +79,7 @@ export function ContactContextMenu({
           notify.failure('Remove', err);
         }
       },
-      { icon: Trash2, danger: true, disabled: !client },
+      { icon: Trash, danger: true, disabled: !client },
     ),
   ];
 

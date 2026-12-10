@@ -1,4 +1,4 @@
-import { ArrowUpCircle, RefreshCw } from 'lucide-react';
+import { CircleArrowUp, RefreshCw } from 'lucide-react';
 import type { AppSettings as AppSettingsType } from '../../../../shared/types';
 import { Row, Select, Toggle } from '../../../components/settings/Field';
 import { SettingsSection } from '../../../components/settings/SettingsSection';
@@ -66,7 +66,7 @@ export function UpdatesSection() {
   return (
     <SettingsSection
       {...sectionProps}
-      icon={ArrowUpCircle}
+      icon={CircleArrowUp}
       title="Updates"
       description="Choose an update channel and check for new versions."
       footnote={silentRestartHint}

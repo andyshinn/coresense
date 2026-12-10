@@ -1,4 +1,4 @@
-import { Plus, ShieldOff, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
+import { Plus, ShieldOff, ToggleLeft, ToggleRight, Trash } from 'lucide-react';
 import { useState } from 'react';
 import type { BlockRule } from '../../../../shared/types';
 import { BlockSenderDialog } from '../../../components/BlockSenderDialog';
@@ -122,7 +122,7 @@ export function BlockedSection() {
                         {r.enabled ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}
                       </Button>
                       <Button size="icon" variant="ghost" onClick={() => remove(r)} title="Unblock">
-                        <Trash2 className="h-4 w-4" />
+                        <Trash className="h-4 w-4" />
                       </Button>
                     </div>
                   </td>

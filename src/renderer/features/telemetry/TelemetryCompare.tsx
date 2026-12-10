@@ -1,4 +1,4 @@
-import { Download, Trash2, TriangleAlert } from 'lucide-react';
+import { Download, Trash, TriangleExclamationPoint } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import { fmtAge, fmtDuration, fmtSeconds } from '../../../shared/telemetry/format';
 import {
@@ -164,7 +164,7 @@ export function ClearSavedRequests({ client, nodeKey, count, nodeName, noun = 'r
         disabled={!client || count === 0}
         className={cn('text-cs-trend-down', className)}
       >
-        <Trash2 aria-hidden="true" />
+        <Trash aria-hidden="true" />
         Clear saved {nouns}…
       </TelemetryButton>
       <Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
@@ -331,7 +331,7 @@ function GroupRows({ group, columns }: { group: CompareGroup; columns: number })
             <span className="text-[12px] font-medium text-cs-text">{group.name}</span>
             {group.drift && (
               <span className="ml-auto inline-flex items-center gap-1 self-center text-[11px] text-[rgb(var(--cs-hop-far))]">
-                <TriangleAlert aria-hidden="true" className="size-3" />
+                <TriangleExclamationPoint aria-hidden="true" className="size-3" />
                 field set changes
               </span>
             )}
@@ -480,7 +480,7 @@ export function TelemetryCompare({ nodeKey, source, client, requests, compareIds
                 data-testid="compare-drift"
                 className="flex items-start gap-1.5 text-[12px] leading-[18px] text-[rgb(var(--cs-hop-far))]"
               >
-                <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <span>
                   The field set on {table.driftChannels.map((ch) => `ch ${ch}`).join(', ')} changes between these requests.
                   Channel numbers shift when sensors are added or removed, so a row may not be the same sensor throughout.

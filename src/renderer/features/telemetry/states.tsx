@@ -1,4 +1,4 @@
-import { LogIn, RotateCcw, Route, ThermometerSun, TriangleAlert, X } from 'lucide-react';
+import { LogIn, RotateCcw, Route, ThermometerSun, TriangleExclamationPoint, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { DescribedReading } from '../../../shared/telemetry/describe';
 import { Skeleton } from '../../components/ui/skeleton';
@@ -168,7 +168,7 @@ export function TelemetryOlderRequest({
         <>
           <span className={LABEL_MONO}>Older request</span>
           <TelemetryChip tone="warn" className="ml-auto">
-            <TriangleAlert aria-hidden="true" />
+            <TriangleExclamationPoint aria-hidden="true" />
             {ageOld(requestedAt, now)}
           </TelemetryChip>
         </>

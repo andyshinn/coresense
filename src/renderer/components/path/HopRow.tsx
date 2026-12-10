@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, TriangleExclamationPoint } from 'lucide-react';
 import type { Contact, MessageHop } from '../../../shared/types';
 import { cn } from '../../lib/utils';
 import { ConflictPanel } from './ConflictPanel';
@@ -75,7 +75,7 @@ export function HopRow({
                   conflictOpen ? 'bg-cs-warn/10' : 'hover:bg-cs-warn/10',
                 )}
               >
-                <AlertTriangle size={9} aria-hidden />
+                <TriangleExclamationPoint size={9} aria-hidden />
                 <span>{candidates.length} known repeaters</span>
                 <span aria-hidden className="ml-0.5 inline-flex opacity-70">
                   {conflictOpen ? <ChevronDown size={9} /> : <ChevronRight size={9} />}

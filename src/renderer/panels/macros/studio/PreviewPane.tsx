@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Eye } from 'lucide-react';
+import { Check, Eye, TriangleExclamationPoint } from 'lucide-react';
 import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { getMacroEngine } from '../../../../shared/macros';
@@ -96,7 +96,7 @@ export function PreviewPane({ value, mode, onModeChange, distanceUnit, validatio
         >
           {result.error ? (
             <span className="inline-flex items-center gap-1 text-cs-danger">
-              <AlertTriangle className="size-3.5" aria-hidden="true" />
+              <TriangleExclamationPoint className="size-3.5" aria-hidden="true" />
               {result.error}
             </span>
           ) : result.text === '' ? (
@@ -145,7 +145,7 @@ export function PreviewPane({ value, mode, onModeChange, distanceUnit, validatio
             <div className="space-y-1">
               {validation.errors.map((e) => (
                 <div key={`${e.kind}-${e.message}`} className="flex items-start gap-1 text-[11px] text-cs-danger">
-                  <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                  <TriangleExclamationPoint className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                   <span>{e.message}</span>
                 </div>
               ))}
@@ -157,7 +157,7 @@ export function PreviewPane({ value, mode, onModeChange, distanceUnit, validatio
           <div className="mt-3 space-y-1" data-testid="preview-warnings">
             {uniqueWarnings.map((w) => (
               <div key={w.key} className="flex items-start gap-1 text-[11px] text-cs-warn">
-                <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                <TriangleExclamationPoint className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                 <span>{w.message}</span>
               </div>
             ))}

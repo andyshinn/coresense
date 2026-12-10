@@ -2,7 +2,7 @@
 // (BleConnect.tsx) so My Node can compose them into its connection card.
 // Scanning, connecting and disconnecting still go through App.tsx's handlers.
 
-import { Bluetooth, Loader2, Radio, Wifi } from 'lucide-react';
+import { Bluetooth, LoaderCircle, Radio, Wifi } from 'lucide-react';
 import { useEffect } from 'react';
 import type { BleDevice, TransportState } from '../../../shared/types';
 import { RssiChip } from '../../components/RssiChip';
@@ -78,7 +78,11 @@ export function ScanButton({ state, busy, onScan }: { state: TransportState; bus
       onClick={onScan}
       disabled={busy || scanning || state === 'connecting'}
     >
-      {scanning ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <Bluetooth aria-hidden="true" />}
+      {scanning ? (
+        <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+      ) : (
+        <Bluetooth aria-hidden="true" />
+      )}
       {scanning ? 'Scanning…' : 'Scan for radios'}
     </Button>
   );

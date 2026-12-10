@@ -1,4 +1,4 @@
-import { History, Zap } from 'lucide-react';
+import { RotateCcwClock, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { NODE_TELEMETRY_KEY } from '../../../../shared/keys';
 import { describeChannels } from '../../../../shared/telemetry/describe';
@@ -88,7 +88,7 @@ export function TelemetryCard({ stream, connected, ownerKey, className }: Props)
             warn={stream.warn}
           />
           <Button variant="outline" size="xs" onClick={() => void save()} disabled={!canSave}>
-            <History aria-hidden="true" />
+            <RotateCcwClock aria-hidden="true" />
             Save snapshot
           </Button>
         </>

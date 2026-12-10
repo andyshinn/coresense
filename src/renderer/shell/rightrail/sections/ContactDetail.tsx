@@ -7,8 +7,8 @@ import {
   RefreshCw,
   Share2,
   ShieldCheck,
+  SquareTerminal,
   Star,
-  TerminalSquare,
   ThermometerSun,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -164,7 +164,7 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
             {rc.kind !== 'sensor' && (
               <CardActionButton icon={ShieldCheck} label="Permissions" onClick={() => openRepeaterTab('acl')} />
             )}
-            <CardActionButton icon={TerminalSquare} label="Remote mgmt" onClick={() => openRepeaterTab('cli')} />
+            <CardActionButton icon={SquareTerminal} label="Remote mgmt" onClick={() => openRepeaterTab('cli')} />
           </>
         )}
         {!rc.blocked && <CardActionButton icon={Ban} label="Block" onClick={() => setBlockOpen(true)} />}

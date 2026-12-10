@@ -7,7 +7,7 @@ import {
   Radio,
   ShieldCheck,
   Spline,
-  TerminalSquare,
+  SquareTerminal,
   ThermometerSun,
   Users,
 } from 'lucide-react';
@@ -56,7 +56,7 @@ const TABS: Array<{
   { id: 'acl', label: 'ACL', icon: ShieldCheck, feature: 'acl', disableWhenDenied: true },
   { id: 'neighbours', label: 'Neighbours', icon: Users, feature: 'neighbours' },
   { id: 'owner', label: 'Owner', icon: ListTree, feature: 'owner' },
-  { id: 'cli', label: 'CLI', icon: TerminalSquare, feature: 'cli' },
+  { id: 'cli', label: 'CLI', icon: SquareTerminal, feature: 'cli' },
 ];
 
 export function RepeaterAdmin({ contact }: Props) {
