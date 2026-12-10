@@ -119,6 +119,41 @@ describe('buildReplyContext', () => {
     expect(ctx.paths[0].final_snr).toBe(6);
   });
 
+  describe('the sender of a channel post (`name:<poster>`, no key)', () => {
+    const post: Message = { ...message, fromPublicKeyHex: 'name:Alice' };
+    const replyTo = (m: Message, senderContact: Contact | null) =>
+      buildReplyContext({ self, message: m, senderContact, channelName: 'General', repeaters: [] });
+
+    it('takes name, id and position from the resolved contact', () => {
+      const ctx = replyTo(post, alice);
+      expect([ctx.sender_name, ctx.sender_id, ctx.sender_pos]).toEqual(['Alice', 'alicepk', { lat: 37.8, lon: -122.27 }]);
+      expect(ctx.peer_name).toBe('Alice');
+    });
+
+    it('still names a poster who is not a contact, and never leaks the name: form as an id', () => {
+      const ctx = replyTo(post, null);
+      expect([ctx.sender_name, ctx.sender_id, ctx.sender_pos, ctx.peer_name]).toEqual(['Alice', null, null, null]);
+    });
+  });
+
+  it('has no sender name or id for an unidentified sender, or for our own message', () => {
+    for (const fromPublicKeyHex of ['unknown', undefined]) {
+      const ctx = buildReplyContext({
+        self,
+        message: { ...message, fromPublicKeyHex },
+        senderContact: null,
+        channelName: null,
+        repeaters: [],
+      });
+      expect([ctx.sender_name, ctx.sender_id]).toEqual([null, null]);
+    }
+  });
+
+  it('keeps a DM sender key as the id when the sender is not a contact', () => {
+    const ctx = buildReplyContext({ self, message, senderContact: null, channelName: null, repeaters: [] });
+    expect([ctx.sender_name, ctx.sender_id]).toEqual([null, 'alicepk']);
+  });
+
   it('exposes only relay hops in hops, and the full timeline in all_hops', () => {
     const ctx = reply();
     expect(ctx.paths[0].hops.map((h) => h.short_id)).toEqual(['a1', '37']);

@@ -238,18 +238,15 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       expect(imperial).toEqual({ ok: true, text: '17.1 mi 13° NNE' });
     });
 
-    // BUG (coresense, src/main/macros/service.ts renderMacro): the engine's
-    // distance unit is read from app-settings.json on disk
-    // (settingsStore.loadAppSettings) on every render, not from the state
-    // holder that PUT /api/settings/app updates. The disk write is
-    // fire-and-forget, so an expansion made before it lands — or after it
-    // failed — uses the old unit while every other surface shows the new one.
-    // It also re-reads and re-parses the settings file per render. Right
-    // behaviour: render with stateHolder().getAppSettings().distanceUnit.
+    // Regression (was a test.fails pin): renderMacro read the distance unit
+    // from app-settings.json on disk, not from the state holder that
+    // PUT /api/settings/app updates. The disk write is fire-and-forget, so an
+    // expansion made before it landed — or after it failed — used the old
+    // unit. It now renders with stateHolder().getAppSettings().distanceUnit.
     // (Deterministic: nothing between the PUT and the render below yields to
     // the event loop, so the file write cannot have completed.) The setup and
     // the PUT are checked by the passing test above.
-    test.fails('a distance-unit change applies to the very next expansion', async ({ world }) => {
+    test('a distance-unit change applies to the very next expansion', async ({ world }) => {
       const { app, alice, macro } = await distanceSetup(world);
 
       await switchToImperial(app);
@@ -469,14 +466,13 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       ]);
     });
 
-    // BUG (coresense, src/main/macros/requestContext.ts): a reply render gets
-    // only the message id (MessageQuickBar → expandMacroReply sends
-    // { mode: 'reply', messageId }), and the context takes `channel` from
-    // target.channelKey alone, so replying to a channel post expands
-    // `{{ channel }}` to the placeholder. Right behaviour: derive the channel
-    // from the replied-to message's key when it is a `ch:` key. Setup checked
-    // by the passing test above.
-    test.fails('a reply to a channel post knows which channel it is in', async ({ world }) => {
+    // Regression (was a test.fails pin): a reply render gets only the message
+    // id (MessageQuickBar → expandMacroReply sends { mode: 'reply', messageId }),
+    // and the context took `channel` from target.channelKey alone, so
+    // `{{ channel }}` was the placeholder. requestContext now derives it from
+    // the replied-to message's `ch:` key. Setup checked by the passing test
+    // above.
+    test('a reply to a channel post knows which channel it is in', async ({ world }) => {
       const { app, inChannel, fromAlice } = await channelPostsSetup(world);
 
       const result = await expand(app, inChannel, replyTo(fromAlice));
@@ -484,17 +480,15 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       expect(result).toEqual({ ok: true, text: 'here on #ops' });
     });
 
-    // BUG (coresense, src/main/macros/requestContext.ts + contextBuilder.ts):
-    // a channel post's sender is stored as `name:<poster>` (channel posts carry
-    // no key), and the reply context looks the sender up by public key only.
-    // So on a reply to a channel post sender_name / peer_name are the
-    // placeholder, sender_pos is unknown, and sender_id leaks the internal
-    // `name:Alice` encoding. Right behaviour: take the poster's name from the
-    // `name:` sender (shared/sender.ts parseSender) and resolve the contact by
-    // exact name, as the channel People roster does — then sender_id is her
-    // key and her advertised position is available. Setup checked by the
-    // passing test above.
-    test.fails('a reply to a channel post from a known contact resolves the poster', async ({ world }) => {
+    // Regression (was a test.fails pin): a channel post's sender is stored as
+    // `name:<poster>` (channel posts carry no key), and the reply context
+    // looked the sender up by public key only — sender_name / peer_name were
+    // the placeholder, sender_pos unknown, and sender_id leaked `name:Alice`.
+    // The poster now resolves to a contact by exact name (unique match only),
+    // as the channel People roster does, so sender_id is her key and her
+    // advertised position is available. Setup checked by the passing test
+    // above.
+    test('a reply to a channel post from a known contact resolves the poster', async ({ world }) => {
       const { app, alice, knownPoster, fromAlice } = await channelPostsSetup(world);
 
       const result = await expand(app, knownPoster, replyTo(fromAlice));
@@ -502,10 +496,10 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       expect(result).toEqual({ ok: true, text: `@[Alice] ${toHex(alice.publicKey)} 27.5 km` });
     });
 
-    // Same bug as above, for a poster who has never advertised: there is no
-    // contact, but the name is on the post. Right behaviour: sender_name is
-    // the posted name and sender_id is the placeholder, not `name:Stranger`.
-    test.fails('a reply to a channel post from an unknown poster still names them', async ({ world }) => {
+    // Same regression, for a poster who has never advertised: there is no
+    // contact, but the name is on the post, so sender_name is the posted name
+    // and sender_id is the placeholder, not `name:Stranger`.
+    test('a reply to a channel post from an unknown poster still names them', async ({ world }) => {
       const { app, unknownPoster, fromStranger } = await channelPostsSetup(world);
 
       const result = await expand(app, unknownPoster, replyTo(fromStranger));
