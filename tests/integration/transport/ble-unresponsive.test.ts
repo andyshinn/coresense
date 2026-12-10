@@ -11,14 +11,15 @@ vi.mock('@stoprocent/noble', async () => ({ default: (await import('../../suppor
 // coresense's real BleTransport over a fake noble (tests/support/fake-noble.ts);
 // the radio's silence is the mock's own link faults on the link under it.
 //
-// Where it stands today: nothing notices.
-//  - meshcore-ts: the session's liveness poll (every 60 s) WRITES
+// Who notices:
+//  - meshcore-ts: nothing. The session's liveness poll (every 60 s) WRITES
 //    DEVICE_QUERY and GET_BATT_AND_STORAGE but never waits for their replies
 //    (MeshCoreSession.startLivenessPoll), so a silent radio passes it forever,
 //    and it emits nothing a client could watch for.
-//  - coresense: BleTransport declares a link dead only on a write timeout. Its
-//    forceLinkDead comment names "no rx traffic for too long" as a trigger, but
-//    no such check exists.
+//  - coresense: BleTransport declares the link dead on a write timeout, and
+//    when a write gets no response frame (code < 0x80; pushes don't count) for
+//    three minutes (REPLY_SILENCE_TIMEOUT_MS in src/main/transport/ble.ts). The
+//    liveness poll's writes are what keep that clock running on an idle link.
 
 const MINUTE = 60_000;
 
@@ -54,18 +55,14 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     expect(alice.messages).toEqual([]);
   });
 
-  // GAP (meshcore-ts + coresense, see the header): what a user expects is that
-  // a radio that stops answering is noticed — reported unresponsive, or the
-  // link reset so the reconnect loop can recover it. Either layer could do it:
-  // the library's liveness poll could time its replies out and say so, or
-  // BleTransport could treat a long rx silence as a dead link.
-  //
-  // Today, ten minutes in: no transportState change, no error, the GATT link
-  // untouched, while the liveness poll's writes keep completing (the test
-  // above shows the fault bites: every send fails). Any one of
-  // those changing — a link reset (and reconnect) at any point, or an error
-  // the user sees — counts as noticing.
-  test.fails('a radio that stops answering is noticed within ten minutes', async ({ world, radio }) => {
+  // What a user expects is that a radio that stops answering is noticed —
+  // reported unresponsive, or the link reset so the reconnect loop can recover
+  // it — while the liveness poll's writes keep completing (the test above shows
+  // the fault bites: every send fails). Any one of a link reset (and
+  // reconnect) at any point, or an error the user sees, counts as noticing.
+  // BleTransport's reply-silence check does it (see the header); the next test
+  // pins how.
+  test('a radio that stops answering is noticed within ten minutes', async ({ world, radio }) => {
     withAlice({ world, radio });
     const app = await startBleApp(radio);
     await app.connectAndSync();
@@ -80,6 +77,73 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
       app.errors.length > 0 ||
       app.peripheral.calls.connect > 1;
     expect(noticed).toBe(true);
+  });
+
+  test('a radio that stops answering has its link reset after three minutes, and the reconnect recovers it', async ({
+    world,
+    radio,
+  }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    const before = app.states.length;
+    const link = app.peripheral.link;
+    if (!link) throw new Error('no link');
+    link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
+
+    // The first write to go unanswered is the liveness poll's, a minute after
+    // the sync; for three minutes after that the link is left alone.
+    await app.advance(3.5 * MINUTE);
+    expect(app.states.slice(before)).toEqual([]);
+    expect(app.peripheral.calls.connect).toBe(1);
+
+    // Then the link is reset and the reconnect loop brings up a new one, on
+    // which the radio answers again.
+    await app.advance(MINUTE + 10_000);
+    expect(app.states.slice(before)).toEqual([
+      { state: 'idle', deviceId: 'radio-1' },
+      { state: 'idle' },
+      { state: 'connecting', deviceId: 'radio-1' },
+      { state: 'connected', deviceId: 'radio-1' },
+    ]);
+    expect(app.peripheral.calls.connect).toBe(2);
+    expect(app.peripheral.link).not.toBe(link);
+    expect(app.adapter.getSyncProgress().phase).toBe('done');
+    expect(app.errors).toEqual([]);
+  });
+
+  test('a quiet radio that still answers is never reset', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    const before = app.states.length;
+
+    await app.advance(15 * MINUTE);
+
+    expect(app.states.slice(before)).toEqual([]);
+    expect(app.peripheral.calls.connect).toBe(1);
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+  });
+
+  // A push (code 0x80+) is the radio talking, not answering: a radio that drops
+  // what the app writes but still pushes is reset on the same clock.
+  test('pushes from a radio that does not answer do not keep its link alive', async ({ world, radio }) => {
+    const alice = withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    const before = app.states.length;
+    if (!app.peripheral.link) throw new Error('no link');
+    app.peripheral.link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
+
+    // Half a minute before the link would be reset (see the test above).
+    await app.advance(3.5 * MINUTE);
+    // MSG_WAITING push for a DM; the app's sync request for it is dropped.
+    await world.play((s) => s.dm({ from: alice, text: 'hello' }).wait('5s'));
+    expect(app.states.slice(before)).toEqual([]);
+    await app.advance(MINUTE);
+
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
   });
 
   // GAP (meshcore-ts): getContacts() resolves once its walk "ends", and 10 s of

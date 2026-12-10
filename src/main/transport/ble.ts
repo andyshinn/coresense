@@ -32,12 +32,23 @@ const SCAN_RESULTS_DEBOUNCE_MS = 200;
 // the link without the OS noticing yet. Without a bound, the hub send-worker
 // awaits forever and the per-client queue fills until everything is dropped.
 // Erring on the patient side: a transient adapter/LL stall can briefly delay
-// the callback even when the link is healthy. We do NOT auto-retry on timeout
-// because rxChar.write(..., false, ...) is write-without-response — the
-// callback fires when bytes are queued locally, not when the device acks,
-// so a "timeout" can race a write that actually went through, and replaying
-// non-idempotent commands like CMD_GET_NEXT_MSG would corrupt inbox state.
+// the callback even when the link is healthy. rxChar.write(..., false, ...) is
+// a write WITH response (noble's second argument is `withoutResponse`): the
+// callback fires on the device's GATT acknowledgement. We still do NOT
+// auto-retry on timeout: the ack can be lost after the device acted on the
+// write, so a "timeout" can race a write that actually went through, and
+// replaying non-idempotent commands like CMD_GET_NEXT_MSG would corrupt inbox
+// state.
 const WRITE_TIMEOUT_MS = 15_000;
+// A radio that still acks writes at the GATT layer but has stopped answering
+// them (hung firmware, notifications lost) looks healthy to every BLE callback.
+// Every companion command gets a response frame (code < 0x80; unknown commands
+// get RESP_ERR), and the session's liveness poll writes once a minute, so a
+// write with no response frame for this long means the link is dead in
+// practice: force the disconnect path so the reconnect loop can recover it.
+// Any response clears it, so on a healthy link the liveness poll's replies
+// keep it from ever firing; three minutes spans several unanswered polls.
+const REPLY_SILENCE_TIMEOUT_MS = 3 * 60_000;
 // Reconnect backoff. Doubles after each failure, capped, with a small jitter
 // so we don't sync up with other clients hammering the same peripheral.
 const RECONNECT_BASE_DELAY_MS = 3_000;
@@ -48,20 +59,54 @@ const RECONNECT_MAX_DELAY_MS = 60_000;
 const GATT_CONNECT_TIMEOUT_MS = 15_000;
 const GATT_DISCOVER_TIMEOUT_MS = 15_000;
 const GATT_SUBSCRIBE_TIMEOUT_MS = 10_000;
+// Releasing a peripheral after a failed connect waits for noble's 'disconnect'
+// event, which never comes for a peripheral the OS already forgot (macOS drops
+// one whose connect failed; lib/mac/src/ble_manager.mm). Best-effort, bounded.
+const GATT_RELEASE_TIMEOUT_MS = 2_000;
+// How long a user-initiated scan/connect waits for an adapter that hasn't
+// reported its state yet ('unknown' just after launch, or 'resetting').
+const ADAPTER_READY_TIMEOUT_MS = 5_000;
 
-function waitForPoweredOn(): Promise<void> {
-  if ((noble as unknown as { state: string }).state === 'poweredOn') return Promise.resolve();
+const BLUETOOTH_OFF_ERROR = 'Bluetooth is off';
+
+/** Resolve once the adapter is poweredOn. A user-initiated scan or connect
+ *  (`waitWhileOff: false`) fails at once with Bluetooth off, and after
+ *  ADAPTER_READY_TIMEOUT_MS for an adapter that hasn't reported yet, so the
+ *  request answers instead of waiting for the user to turn Bluetooth on. The
+ *  reconnect loop (`waitWhileOff: true`) keeps waiting for Bluetooth to come
+ *  back. 'unsupported'/'unauthorized' always fail. */
+function waitForPoweredOn({ waitWhileOff }: { waitWhileOff: boolean }): Promise<void> {
+  const failure = (state: string): Error | null => {
+    if (state === 'unsupported' || state === 'unauthorized') return new Error(`BLE adapter state: ${state}`);
+    if (state === 'poweredOff' && !waitWhileOff) return new Error(BLUETOOTH_OFF_ERROR);
+    return null;
+  };
+  const current = (noble as unknown as { state: string }).state;
+  if (current === 'poweredOn') return Promise.resolve();
+  const early = failure(current);
+  if (early) return Promise.reject(early);
   return new Promise((resolve, reject) => {
+    let timer: NodeJS.Timeout | null = null;
+    const finish = (err?: Error) => {
+      noble.removeListener('stateChange', onState);
+      if (timer) clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
     const onState = (state: string) => {
-      if (state === 'poweredOn') {
-        noble.removeListener('stateChange', onState);
-        resolve();
-      } else if (state === 'unsupported' || state === 'unauthorized') {
-        noble.removeListener('stateChange', onState);
-        reject(new Error(`BLE adapter state: ${state}`));
+      if (state === 'poweredOn') finish();
+      else {
+        const err = failure(state);
+        if (err) finish(err);
       }
     };
     noble.on('stateChange', onState);
+    if (!waitWhileOff) {
+      timer = setTimeout(() => {
+        const state = (noble as unknown as { state: string }).state;
+        finish(new Error(`Bluetooth adapter not ready (state: ${state})`));
+      }, ADAPTER_READY_TIMEOUT_MS);
+    }
   });
 }
 
@@ -94,6 +139,9 @@ export class BleTransport implements ITransport {
   // Gate so onPeripheralDisconnect can run idempotently even if both noble's
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
+  // Armed by a write, cleared by the next response frame from the radio. See
+  // REPLY_SILENCE_TIMEOUT_MS.
+  private replyTimer: NodeJS.Timeout | null = null;
 
   private libStateCb: ((s: Models.TransportState) => void) | null = null;
   private libDataCb: ((bytes: Uint8Array) => void) | null = null;
@@ -141,7 +189,7 @@ export class BleTransport implements ITransport {
     if (this.peripheral) {
       throw new Error(`Already connected to ${this.peripheral.id} — disconnect before scanning`);
     }
-    await waitForPoweredOn();
+    await waitForPoweredOn({ waitWhileOff: false });
     this.discovered.clear();
     emit.scanResults([]);
     emit.transportState('scanning');
@@ -177,6 +225,10 @@ export class BleTransport implements ITransport {
   }
 
   async connect(deviceId: string): Promise<void> {
+    return this.connectTo(deviceId, { waitWhileOff: false });
+  }
+
+  private async connectTo(deviceId: string, { waitWhileOff }: { waitWhileOff: boolean }): Promise<void> {
     this.userDisconnected = false;
     this.disconnectHandled = false;
     await this.stopScan();
@@ -184,7 +236,7 @@ export class BleTransport implements ITransport {
     emit.transportState('connecting', deviceId);
 
     try {
-      const peripheral = await this.findPeripheral(deviceId);
+      const peripheral = await this.findPeripheral(deviceId, waitWhileOff);
       this.peripheral = peripheral;
 
       await withTimeout(
@@ -228,6 +280,7 @@ export class BleTransport implements ITransport {
     } catch (err) {
       // Connect failed mid-way: tear down any partial state and release the
       // 'connecting' UI state so the user can pick a device and try again.
+      this.clearReplyTimer();
       if (this.txChar) {
         this.txChar.removeListener('data', this.onData);
         this.txChar = null;
@@ -236,9 +289,14 @@ export class BleTransport implements ITransport {
         const p = this.peripheral;
         this.peripheral = null;
         try {
-          await new Promise<void>((resolve) => p.disconnect(() => resolve()));
-        } catch {
-          // best-effort cleanup
+          await withTimeout(
+            new Promise<void>((resolve) => p.disconnect(() => resolve())),
+            GATT_RELEASE_TIMEOUT_MS,
+            'peripheral.disconnect',
+          );
+        } catch (releaseErr) {
+          // Best-effort cleanup: the connect's own error is what we report.
+          logger.debug(`releasing ${deviceId} after failed connect: ${errorMessage(releaseErr)}`);
         }
       }
       emit.transportState('idle');
@@ -250,6 +308,7 @@ export class BleTransport implements ITransport {
     this.userDisconnected = true;
     this.disconnectHandled = true;
     this.reconnectAttempts = 0;
+    this.clearReplyTimer();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -320,11 +379,29 @@ export class BleTransport implements ITransport {
         this.forceLinkDead('write-timeout');
       }, WRITE_TIMEOUT_MS);
       this.abortInFlightWrite = (err) => settle(err);
+      // Armed before the write: the response can arrive before the GATT ack.
+      this.armReplyTimer();
       rxChar.write(bytes, false, (err) => settle(err ?? undefined));
     });
   }
 
-  private findPeripheral(deviceId: string): Promise<Peripheral> {
+  // Start the reply-silence clock for a write unless one is already running
+  // (the oldest unanswered write decides). Any response frame stops it.
+  private armReplyTimer(): void {
+    if (this.replyTimer || !this.peripheral) return;
+    this.replyTimer = setTimeout(() => {
+      this.replyTimer = null;
+      logger.warn(`no reply from the radio for ${REPLY_SILENCE_TIMEOUT_MS}ms after a write; assuming link is dead`);
+      this.forceLinkDead('reply-silence');
+    }, REPLY_SILENCE_TIMEOUT_MS);
+  }
+
+  private clearReplyTimer(): void {
+    if (this.replyTimer) clearTimeout(this.replyTimer);
+    this.replyTimer = null;
+  }
+
+  private findPeripheral(deviceId: string, waitWhileOff: boolean): Promise<Peripheral> {
     // If we already saw this device in the most recent scan, use it directly.
     const existing = this.discovered.get(deviceId);
     if (existing) {
@@ -348,7 +425,7 @@ export class BleTransport implements ITransport {
         noble.removeListener('discover', onDiscover);
         noble.stopScanning();
       };
-      void waitForPoweredOn()
+      void waitForPoweredOn({ waitWhileOff })
         .then(() => {
           noble.on('discover', onDiscover);
           noble.startScanning([normalizeUuid(MESHCORE_SERVICE_UUID)], false, (err) => err && reject(err));
@@ -391,6 +468,9 @@ export class BleTransport implements ITransport {
       return;
     }
     if (parsed.kind === 'companion') {
+      // A response (code < 0x80, as opposed to a 0x80+ push) means the radio is
+      // answering what we write.
+      if (parsed.code < 0x80) this.clearReplyTimer();
       logger.trace(
         `BLE_RX ${data.length}B ${parsed.codeName} (0x${parsed.code.toString(16).padStart(2, '0')}) payload=${parsed.payloadBytes.length}B hex=${fullHex}`,
       );
@@ -409,6 +489,7 @@ export class BleTransport implements ITransport {
     // schedule overlapping reconnects.
     if (this.disconnectHandled) return;
     this.disconnectHandled = true;
+    this.clearReplyTimer();
     logger.warn(`peripheral disconnected ${deviceId} userInitiated=${this.userDisconnected}`);
     this.abortInFlightWrite?.(new Error('Peripheral disconnected'));
     if (this.txChar) {
@@ -436,7 +517,9 @@ export class BleTransport implements ITransport {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.userDisconnected) return;
-      this.connect(deviceId).catch((err) => {
+      // The reconnect loop waits for Bluetooth to come back rather than
+      // failing (and erroring) every attempt while it is off.
+      this.connectTo(deviceId, { waitWhileOff: true }).catch((err) => {
         logger.warn(`reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         emit.error(`Reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         // connect() may have left peripheral set if it failed mid-way; clean
@@ -453,8 +536,8 @@ export class BleTransport implements ITransport {
 
   // noble's 'disconnect' event isn't reliable when the link dies silently
   // (BLE supervision timeout, adapter sleep). When we notice another way —
-  // a write timeout, or no rx traffic for too long — force the disconnect
-  // path so the reconnect timer kicks in.
+  // a write timeout, or no response frame for too long after a write — force
+  // the disconnect path so the reconnect timer kicks in.
   private forceLinkDead(reason: string): void {
     const p = this.peripheral;
     if (!p) return;
