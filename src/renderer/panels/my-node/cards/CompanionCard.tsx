@@ -159,7 +159,8 @@ export function CompanionCard({ className }: { className?: string }) {
           type="button"
           aria-label="Read again from the radio"
           title="Read again from the radio"
-          disabled={!connected || view.loading}
+          // A read racing a write could land after it and show the old value.
+          disabled={!connected || view.loading || saving !== null}
           onClick={view.refresh}
           className="rounded p-1 text-cs-text-muted hover:bg-cs-bg-3 hover:text-cs-text disabled:opacity-50"
         >

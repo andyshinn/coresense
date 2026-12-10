@@ -51,6 +51,15 @@ export function utf8Bytes(s: string): number {
   return new TextEncoder().encode(s).length;
 }
 
+/** A line's own `XX|` reply tag, or null. The library's `tagCommand` rule, in
+ *  UTF-8 bytes: after leading spaces, the 3rd byte is `|` and the line is
+ *  more than 4 bytes (so `é|` is a tag too). A continuation byte is never `|`,
+ *  so the first 3 bytes are always whole characters. */
+export function cliCallerTag(line: string): string | null {
+  const bytes = new TextEncoder().encode(line.replace(/^ +/, ''));
+  return bytes.length > 4 && bytes[2] === 0x7c ? new TextDecoder().decode(bytes.subarray(0, 3)) : null;
+}
+
 /** Refuse a console line the library would throw on before sending. */
 export function validateCliCommand(raw: string): Checked<string> {
   const command = raw.replace(/^ +/, '');
@@ -58,7 +67,7 @@ export function validateCliCommand(raw: string): Checked<string> {
   const bytes = utf8Bytes(command);
   if (bytes < LOCAL_CLI_MIN_COMMAND_BYTES) return { ok: false, error: 'Command is too short' };
   // A caller's own `XX|` prefix is overwritten by the session's tag, so it may use the 3 tag bytes.
-  const max = command.length > 4 && command[2] === '|' ? LOCAL_CLI_MAX_COMMAND_BYTES + 3 : LOCAL_CLI_MAX_COMMAND_BYTES;
+  const max = cliCallerTag(command) ? LOCAL_CLI_MAX_COMMAND_BYTES + 3 : LOCAL_CLI_MAX_COMMAND_BYTES;
   if (bytes > max) return { ok: false, error: `Command must be at most ${max} bytes (it is ${bytes})` };
   return { ok: true, value: command };
 }

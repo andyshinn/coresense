@@ -25,6 +25,7 @@ const refused = (command: string, reply: string) => new Errors.CompanionCliError
 function session119(over: Partial<CompanionCliSession> = {}) {
   return {
     runCli: vi.fn(async (_c: string) => '> 0.0'),
+    requestCustomVars: vi.fn(async (_key?: string) => ({})),
     reboot: vi.fn(async () => ({ ok: true })),
     getCompanionTzOffset: vi.fn(async () => 5.5),
     setCompanionTzOffset: vi.fn(async (_h: number) => {}),
@@ -59,6 +60,32 @@ describe('runLocalCli', () => {
     const s = session119({ runCli: vi.fn(async () => 'Unknown command') });
     await expect(runLocalCli(s, 14, 'get nothing')).resolves.toBe('Unknown command');
     expect(s.runCli).toHaveBeenCalledWith('get nothing', { signal: undefined });
+  });
+
+  it('re-reads the custom vars after a line that can flip the GPS', async () => {
+    const s = session119({ runCli: vi.fn(async () => 'OK') });
+    for (const line of ['gps on', 'gps off', 'gps once -s', 'gps period 600', 'ab|gps period 60']) {
+      await runLocalCli(s, 14, line);
+    }
+    expect(s.requestCustomVars).toHaveBeenCalledTimes(5);
+    // A read, a refusal, or a command the radio didn't know changes nothing.
+    await runLocalCli(s, 14, 'gps period');
+    await runLocalCli(s, 14, 'gps firstfix 60');
+    vi.mocked(s.runCli).mockResolvedValueOnce('Error, gps provider not found');
+    await runLocalCli(s, 14, 'gps on');
+    vi.mocked(s.runCli).mockResolvedValueOnce('Unknown command');
+    await runLocalCli(s, 14, 'gps on');
+    expect(s.requestCustomVars).toHaveBeenCalledTimes(5);
+    // Best effort: a failed re-read still answers the line's reply.
+    vi.mocked(s.requestCustomVars).mockRejectedValueOnce(new Error('timeout'));
+    await expect(runLocalCli(s, 14, 'gps off')).resolves.toBe('OK');
+  });
+
+  it('sends a multibyte-tagged reboot as CMD_REBOOT too', async () => {
+    const s = session119();
+    await runLocalCli(s, 14, 'é|reboot');
+    expect(s.reboot).toHaveBeenCalledTimes(1);
+    expect(s.runCli).not.toHaveBeenCalled();
   });
 
   it('refuses before sending on firmware older than 1.18', async () => {

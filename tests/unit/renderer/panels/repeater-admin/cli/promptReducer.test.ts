@@ -147,6 +147,11 @@ describe('Enter', () => {
     expect(accepted.effect).toEqual({ kind: 'submit', text: 'poweroff' });
     expect(accepted.state.confirmPending).toBeNull();
     expect(accepted.state.value).toBe('');
+    // A line typed while the confirm was open is a new draft: kept.
+    const edited = run(state, { kind: 'value/change', value: 'get name', caret: 8 }).state;
+    const kept = run(edited, { kind: 'confirm/accept' });
+    expect(kept.effect).toEqual({ kind: 'submit', text: 'poweroff' });
+    expect(kept.state.value).toBe('get name');
   });
 
   it('a plain command submits and clears the line', () => {

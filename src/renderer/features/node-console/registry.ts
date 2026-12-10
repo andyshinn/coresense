@@ -306,8 +306,10 @@ export async function runConsoleLine(
     return { kind: 'ok', cmd, lines: result.lines };
   } catch (err) {
     if (err instanceof RadioCliRefusal) {
-      // The radio didn't know a line we couldn't match either: our suggestion helps more.
-      const message = cmd === RAW_RADIO_CLI && parsed.kind === 'unknown' ? parsed.message : err.message;
+      // The radio didn't know a line we couldn't match either: our suggestion
+      // helps more. Any other refusal is the firmware's own words.
+      const message =
+        cmd === RAW_RADIO_CLI && parsed.kind === 'unknown' && err.unknownCommand ? parsed.message : err.message;
       return { kind: 'error', cmd, message, refused: err.unknownCommand };
     }
     const reason = err instanceof Error ? err.message : String(err);

@@ -16,16 +16,22 @@ import {
   type CompanionSetting,
   type CompanionSettingPatch,
   type CompanionSettings,
+  cliCallerTag,
   LOCAL_CLI_MIN_VER_CODE,
+  LOCAL_CLI_UNKNOWN_COMMAND,
   localCliSupported,
   UNSUPPORTED_REASON,
 } from '../../shared/companion';
 import { errorMessage } from '../../shared/errors';
+import { child } from '../log';
+
+const log = child('companion-cli');
 
 /** The session methods this module drives. */
 export type CompanionCliSession = Pick<
   MeshCoreSession,
   | 'runCli'
+  | 'requestCustomVars'
   | 'reboot'
   | 'getCompanionTzOffset'
   | 'setCompanionTzOffset'
@@ -83,7 +89,8 @@ export function classifyCliError(err: unknown): CompanionCliFailure {
 /** The command with any caller `XX|` prefix and leading spaces removed. */
 function bareCommand(command: string): string {
   const c = command.replace(/^ +/, '');
-  return c.length > 4 && c[2] === '|' ? c.slice(3) : c;
+  const tag = cliCallerTag(c);
+  return tag ? c.slice(tag.length) : c;
 }
 
 /**
@@ -108,9 +115,28 @@ export async function runLocalCli(
       if (!r.ok) throw new CompanionCliFailure('transport', r.error ?? 'reboot failed');
       return '';
     }
-    return await session.runCli(command, { signal: opts.signal });
+    const reply = await session.runCli(command, { signal: opts.signal });
+    await followGpsSwitch(session, bareCommand(command), reply);
+    return reply;
   } catch (err) {
     throw classifyCliError(err);
+  }
+}
+
+/** `gps on|off|once`, `gps period <n>`: lines that can turn the radio's GPS on
+ *  or off (CommonGpsPrefs.cpp; `period <n>` and `once` turn it on). */
+const GPS_SWITCHING = /^gps\s+(on|off|once\b|period\s+\S)/i;
+
+/** A raw CLI line can flip the GPS, which the library's GpsConfig mirror
+ *  doesn't learn from. Re-read the custom vars, as the typed GPS routes do, so
+ *  every GPS switch follows at once and a click doesn't act on stale state.
+ *  Best effort: the line ran, and its reply is what the caller asked for. */
+async function followGpsSwitch(session: CompanionCliSession, line: string, reply: string): Promise<void> {
+  if (!GPS_SWITCHING.test(line) || reply === LOCAL_CLI_UNKNOWN_COMMAND || /^error\b/i.test(reply)) return;
+  try {
+    await session.requestCustomVars();
+  } catch (err) {
+    log.warn(`custom vars re-read after "${line}" failed: ${errorMessage(err)}`);
   }
 }
 

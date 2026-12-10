@@ -370,7 +370,9 @@ export function cliPromptReducer<C extends ConsoleCommand>(
     case 'confirm/accept': {
       if (!s.confirmPending) return { state: s };
       const { text } = s.confirmPending;
-      return { state: clearLine({ ...s, confirmPending: null }), effect: { kind: 'submit', text } };
+      const next = { ...s, confirmPending: null };
+      // A line typed since the confirm opened is a new draft: keep it.
+      return { state: s.value.trim() === text ? clearLine(next) : next, effect: { kind: 'submit', text } };
     }
   }
 }

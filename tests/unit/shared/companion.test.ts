@@ -25,6 +25,9 @@ describe('companion validators', () => {
     // Its own XX| prefix is overwritten by the session's tag, so 175 fits.
     expect(validateCliCommand(`ab|${'x'.repeat(172)}`).ok).toBe(true);
     expect(validateCliCommand(`ab|${'x'.repeat(173)}`).ok).toBe(false);
+    // The library counts bytes: one 2-byte character and `|` is a tag too.
+    expect(validateCliCommand(`é|${'x'.repeat(171)}`).ok).toBe(true);
+    expect(validateCliCommand(`é|${'x'.repeat(173)}`).ok).toBe(false);
   });
 
   it('BLE name: 31 bytes, none of [ ] \\ : , ? *, no control characters; empty resets', () => {

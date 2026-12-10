@@ -104,6 +104,23 @@ describe('CompanionCard', () => {
     expect(await screen.findByText(/advertises the new name after it reboots/)).toBeTruthy();
   });
 
+  it('holds Read again while a save runs, so an older read cannot land after it', async () => {
+    api.getCompanionSettings.mockResolvedValue(V119);
+    let finish: (v: unknown) => void = () => {};
+    api.putCompanionSetting.mockReturnValue(new Promise((r) => (finish = r)));
+    renderWithClient(<CompanionCard />);
+    const input = await screen.findByLabelText('Bluetooth name');
+    const reread = screen.getByRole('button', { name: 'Read again from the radio' });
+    await waitFor(() => expect(reread).toHaveProperty('disabled', false));
+
+    fireEvent.change(input, { target: { value: 'Field Unit' } });
+    fireEvent.click(within(row('Bluetooth name')).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(reread).toHaveProperty('disabled', true));
+    finish({ ok: true, settings: V119 });
+    await waitFor(() => expect(reread).toHaveProperty('disabled', false));
+  });
+
   it('refuses a bad BLE name before sending', async () => {
     api.getCompanionSettings.mockResolvedValue(V119);
     renderWithClient(<CompanionCard />);

@@ -10,9 +10,10 @@
 // On a radio that reported ver code < 14 the CLI commands stay listed (as
 // unavailable) and refuse before sending.
 
-import { LOCAL_CLI_TIMEOUT_MS, LOCAL_CLI_UNKNOWN_COMMAND, localCliSupported } from '../../../shared/companion';
+import { cliCallerTag, LOCAL_CLI_TIMEOUT_MS, LOCAL_CLI_UNKNOWN_COMMAND, localCliSupported } from '../../../shared/companion';
 import { availabilityNote, COMPANION_CLI_COMMANDS, type CompanionCliCommand } from '../../../shared/companion-cli/catalog';
 import { ApiError } from '../../lib/api';
+import { resolveCommand } from '../../panels/repeater-admin/cli/lib/parse';
 import { type ConsoleOutput, type ConsolePort, type ConsoleState, ConsoleUsageError, type NodeCommand } from './types';
 
 /** Shown by every refused CLI line on firmware before 1.18. */
@@ -38,32 +39,30 @@ export class RadioCliRefusal extends Error {
 
 const isErrorReply = (reply: string) => /^error\b/i.test(reply);
 
-const PIPE = 0x7c;
-
-/** A line's own `XX|` reply tag, which the library restores on the reply.
- *  The library's `tagCommand` rule, in UTF-8 bytes: the 3rd byte is `|` and
- *  the line is more than 4 bytes (so `é|` is a tag too). A continuation byte
- *  is never `|`, so the first 3 bytes are always whole characters. */
-export function callerTag(line: string): string | null {
-  const bytes = new TextEncoder().encode(line.replace(/^ +/, ''));
-  return bytes.length > 4 && bytes[2] === PIPE ? new TextDecoder().decode(bytes.subarray(0, 3)) : null;
-}
+/** A line's own `XX|` reply tag (by UTF-8 bytes, as the library finds it). */
+export const callerTag = cliCallerTag;
 
 // `set pin <pin>`, `set wifi.pwd <password>`: kept out of history and the transcript.
 const CREDENTIAL_LINE = /^(set\s+(?:pin|wifi\.pwd))\s+(\S.*)$/i;
 export const MASK = '••••••';
 
-/** A credential line: its masked text, and the secret to mask in its reply
- *  (`set pin` echoes the PIN). Null when the line carries none. */
-export function redactCredential(line: string): { masked: string; secret: string } | null {
+/** A credential line: its masked text, and how to mask its reply. `set pin`
+ *  echoes the PIN as the firmware stored it (zero-padded, numeric prefix
+ *  only), so every digit run is masked; a Wi-Fi password is masked as typed.
+ *  Null when the line carries none. */
+export function redactCredential(line: string): { masked: string; hide: (reply: string) => string } | null {
   const trimmed = line.trim();
   const tag = callerTag(trimmed) ?? '';
   const m = CREDENTIAL_LINE.exec(trimmed.slice(tag.length));
-  return m ? { masked: `${tag}${m[1]} ${MASK}`, secret: m[2] } : null;
+  if (!m) return null;
+  const secret = m[2];
+  const isPin = /pin$/i.test(m[1]);
+  return {
+    masked: `${tag}${m[1]} ${MASK}`,
+    // Digit runs first, so a padded echo (`001234`) masks whole.
+    hide: (reply) => (isPin ? reply.replace(/\d+/g, MASK) : reply).split(secret).join(MASK),
+  };
 }
-
-/** `text` with every occurrence of `secret` masked. */
-export const maskSecret = (text: string, secret: string) => text.split(secret).join(MASK);
 
 /** A reply as transcript lines, or a refusal for an error reply. A caller's
  *  tag is taken off before the reply is classified (a refusal keeps it). */
@@ -97,6 +96,13 @@ function failureMessage(err: unknown, state: ConsoleState): string {
 async function sendLine(port: ConsolePort, line: string, cmd: CompanionCliCommand | null): Promise<ConsoleOutput> {
   const state = port.getState();
   if (!cliSupported(state)) throw new ConsoleUsageError(needsCliMessage(state));
+  // The prompt asks before a destructive command by name; `XX|poweroff` would
+  // reach the radio without that, so a tagged one is refused.
+  const tag = callerTag(line);
+  const tagged = tag ? resolveCommand(line.trim().slice(tag.length), COMPANION_CLI_COMMANDS) : null;
+  if (tagged?.danger) {
+    throw new ConsoleUsageError(`${tagged.name} asks before it is sent: type it without the ${tag} tag`);
+  }
   let reply: string;
   try {
     reply = await port.runCli(line.trim());

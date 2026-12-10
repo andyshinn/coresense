@@ -397,14 +397,40 @@ describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
     expect(await runConsoleLine('ab|get tz.offset', port)).toMatchObject({ kind: 'ok', lines: ['> 5'] });
   });
 
-  it('masks credential arguments', () => {
-    expect(redactCredential('set wifi.pwd hunter2')).toEqual({ masked: 'set wifi.pwd ••••••', secret: 'hunter2' });
+  it('masks credential arguments, and the PIN as the radio echoes it', () => {
+    const wifi = redactCredential('set wifi.pwd hunter2');
+    expect(wifi?.masked).toBe('set wifi.pwd ••••••');
+    expect(wifi?.hide('OK - hunter2')).toBe('OK - ••••••');
     expect(redactCredential('  SET PIN 123456 ')?.masked).toBe('SET PIN ••••••');
     expect(redactCredential('xy|set pin 123456')?.masked).toBe('xy|set pin ••••••');
     // One 2-byte character and `|` is a tag to the library too.
     expect(redactCredential('é|set pin 123456')?.masked).toBe('é|set pin ••••••');
+    // The firmware zero-pads the PIN it stores and parses only its digits.
+    expect(redactCredential('set pin 1234')?.hide('> 001234')).toBe('> ••••••');
+    expect(redactCredential('set pin 1234extra')?.hide('> 001234')).toBe('> ••••••');
     expect(redactCredential('get wifi.pwd')).toBeNull();
     expect(redactCredential('set wifi.ssid home')).toBeNull();
+  });
+
+  it('refuses a caller-tagged destructive command, which would skip the confirm', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    expect(await runConsoleLine('ab|poweroff', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('type it without the ab| tag'),
+      refused: true,
+    });
+    expect(await runConsoleLine('é|set pin 123456', port)).toMatchObject({ kind: 'error', refused: true });
+    expect(port.runCli).not.toHaveBeenCalled();
+  });
+
+  it('keeps the firmware refusal of an uncatalogued line', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('Error: invalid value');
+    expect(await runConsoleLine('set radio.fem.lna maybe', port)).toMatchObject({
+      kind: 'error',
+      message: 'Error: invalid value',
+      refused: false,
+    });
   });
 
   it('finds a caller tag by UTF-8 bytes, as the library does', async () => {

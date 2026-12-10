@@ -16,7 +16,7 @@ import {
   settle,
 } from '../../panels/repeater-admin/cli/lib/queue';
 import { type CliSuggestCtx, deriveRecent } from '../../panels/repeater-admin/cli/lib/suggest';
-import { maskSecret, redactCredential } from './radioCli';
+import { redactCredential } from './radioCli';
 import { type ConsoleResult, NODE_COMMANDS, runConsoleLine } from './registry';
 import type { ConsolePort, NodeCommand } from './types';
 
@@ -26,10 +26,10 @@ export const nodeConsoleHistory = historyStore('coresense.console.history.');
 export type NodeConsoleEntry = CliEntry<NodeCommand>;
 
 /** The radio may echo a credential (`set pin` answers with the PIN). */
-function hideSecret(result: ConsoleResult, secret: string | undefined): ConsoleResult {
-  if (!secret) return result;
-  if (result.kind === 'ok') return { ...result, lines: result.lines.map((l) => maskSecret(l, secret)) };
-  if (result.kind === 'error') return { ...result, message: maskSecret(result.message, secret) };
+function hideSecret(result: ConsoleResult, hide: ((text: string) => string) | undefined): ConsoleResult {
+  if (!hide) return result;
+  if (result.kind === 'ok') return { ...result, lines: result.lines.map(hide) };
+  if (result.kind === 'error') return { ...result, message: hide(result.message) };
   return result;
 }
 
@@ -63,7 +63,7 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
   const runningRef = useRef(false);
   // A credential line's real text, by entry id, until it runs. The queue and
   // the transcript only ever hold the masked line, and history never sees it.
-  const secretLines = useRef(new Map<string, { line: string; secret: string }>());
+  const secretLines = useRef(new Map<string, { line: string; hide: (text: string) => string }>());
   const mountedRef = useRef(true);
 
   const updateHistory = useCallback(
@@ -83,7 +83,7 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
       if (trimmed === '') return;
       const id = newId();
       const credential = redactCredential(trimmed);
-      if (credential) secretLines.current.set(id, { line: trimmed, secret: credential.secret });
+      if (credential) secretLines.current.set(id, { line: trimmed, hide: credential.hide });
       // Pushed on submit so ↑ recalls it at once; the status is patched when it settles.
       else updateHistory((h) => pushHistory(h, { text: trimmed, status: 'sent', id }));
       setQueue((q) =>
@@ -113,7 +113,7 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
     void (async () => {
       const credential = secretLines.current.get(next.id);
       secretLines.current.delete(next.id);
-      const result = hideSecret(await runConsoleLine(credential?.line ?? next.text, port), credential?.secret);
+      const result = hideSecret(await runConsoleLine(credential?.line ?? next.text, port), credential?.hide);
       runningRef.current = false;
       const status = result.kind === 'error' ? 'error' : 'ok';
       if (!mountedRef.current) {
