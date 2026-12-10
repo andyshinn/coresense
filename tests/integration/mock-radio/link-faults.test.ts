@@ -481,9 +481,21 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
     }
 
     /** A DM from Alice whose drain request (GET_NEXT_MSG) is lost. */
-    async function loseSyncRequest(mesh: Mesh) {
+    /** A DM from Alice whose drain request (GET_NEXT_MSG) is lost. With
+     *  `disconnect`, the link drops the moment the radio logs the lost request,
+     *  before fake time moves on, so a drain retry has no chance to run. */
+    async function loseSyncRequest(mesh: Mesh, { disconnect = false } = {}) {
       const setup = await aliceAndApp(mesh);
       mesh.transport.faults.dropNextIn = 1;
+      if (disconnect) {
+        let armed = true;
+        mesh.radio.frameLog.on('frame', (e) => {
+          if (armed && e.dir === 'in' && e.type === 'SYNC_NEXT_MESSAGE' && e.dropped?.length) {
+            armed = false;
+            mesh.transport.faults.disconnect();
+          }
+        });
+      }
       await mesh.world.play((s) => s.dm({ from: setup.alice, text: 'held' }).wait('5s'));
       return setup;
     }
@@ -534,15 +546,15 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
       transport,
     }) => {
       const mesh = { world, radio, transport };
-      const { app, alice, mark } = await loseSyncRequest(mesh);
+      const { app, alice, mark } = await loseSyncRequest(mesh, { disconnect: true });
       const lostRequests = mesh.radio.frameLog
         .since(mark)
         .filter((e) => e.dir === 'in' && e.type === 'SYNC_NEXT_MESSAGE' && e.dropped?.length);
       expect(lostRequests).toHaveLength(1);
+      expect(mesh.transport.getState()).toBe('idle');
       expect(mesh.radio.state.offlineQueue).toHaveLength(1);
       expect(app.dms(alice)).toEqual([]);
 
-      mesh.transport.faults.disconnect();
       await mesh.world.play((s) => s.dm({ from: alice, text: 'next' }).wait('5s'));
       mesh.transport.reconnect();
       await app.advance(10_000);
