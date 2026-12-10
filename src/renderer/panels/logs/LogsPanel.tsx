@@ -24,12 +24,12 @@ export function LogsPanel() {
       scrollModifier: filter.paused
         ? undefined
         : {
+            // Follow instantly. Since message-list 1.19 each controlled snapshot waits
+            // for the previous scroll to finish, so a smooth follow per log line
+            // queued live updates behind each other and delayed a clear or a
+            // filter change by seconds under steady traffic.
             type: 'auto-scroll-to-bottom',
-            autoScroll: ({ atBottom, scrollInProgress }) => ({
-              index: 'LAST',
-              align: 'end',
-              behavior: atBottom || scrollInProgress ? 'smooth' : 'auto',
-            }),
+            autoScroll: () => ({ index: 'LAST', align: 'end', behavior: 'auto' }),
           },
     }),
     [visible, filter.paused],

@@ -390,12 +390,12 @@ export function MessageList({
   // while the window is backgrounded must stay unread so its notification isn't
   // cleared out from under the user (auto-mark-read → uiState → clear-on-read).
   const maybeMarkRead = useCallback(() => {
-    const ts = computeMarkReadTs(lastRangeRef.current, lastMarkedReadRef.current, windowFocused);
+    const ts = computeMarkReadTs(lastRangeRef.current, lastMarkedReadRef.current, windowFocused, conversationKey);
     if (ts !== null) {
       lastMarkedReadRef.current = ts;
       onMarkRead(ts);
     }
-  }, [onMarkRead, windowFocused]);
+  }, [onMarkRead, windowFocused, conversationKey]);
 
   const handleRenderedDataChange = (range: Item[]) => {
     lastRangeRef.current = range;

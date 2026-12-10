@@ -77,20 +77,32 @@ describe('computeMarkReadTs', () => {
     // The core of the flash-then-vanish fix: a message arriving in the active
     // conversation while the window is in the background must NOT advance the
     // read cursor, or its just-shown notification gets cleared.
-    expect(computeMarkReadTs(range, 0, false)).toBeNull();
+    expect(computeMarkReadTs(range, 0, false, 'k')).toBeNull();
   });
 
   it('returns the max message ts when focused and it advances the cursor', () => {
-    expect(computeMarkReadTs(range, 0, true)).toBe(JUL4);
+    expect(computeMarkReadTs(range, 0, true, 'k')).toBe(JUL4);
   });
 
   it('returns null when focused but nothing is newer than the cursor', () => {
-    expect(computeMarkReadTs(range, JUL4, true)).toBeNull();
+    expect(computeMarkReadTs(range, JUL4, true, 'k')).toBeNull();
   });
 
   it('ignores non-message items when finding the max ts', () => {
     const onlySeparators: Item[] = [{ kind: 'divider', id: '__unread__' }];
-    expect(computeMarkReadTs(onlySeparators, 0, true)).toBeNull();
+    expect(computeMarkReadTs(onlySeparators, 0, true, 'k')).toBeNull();
+  });
+
+  it('ignores rows from another conversation still rendered after a switch', () => {
+    // A replace queued behind an in-flight scroll leaves the previous
+    // conversation's rows on screen for a few frames after the switch. Their
+    // timestamps must not advance the new conversation's read cursor.
+    const stale: Item[] = [
+      { kind: 'msg', m: msg('old', JUL6, { key: 'other' }) },
+      { kind: 'msg', m: msg('b', JUL4) },
+    ];
+    expect(computeMarkReadTs(stale, 0, true, 'k')).toBe(JUL4);
+    expect(computeMarkReadTs(stale.slice(0, 1), 0, true, 'k')).toBeNull();
   });
 });
 

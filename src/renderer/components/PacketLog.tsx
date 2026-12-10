@@ -214,8 +214,6 @@ export function PacketLog({ packets }: Props) {
     return view && index >= 0 ? { index, align: 'end', offset: view.anchorBottomOffset } : null;
   });
   const restoreDone = useRef(false);
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
   const viewRef = useRef<PacketLogView | null>(useStore.getState().packetLogView);
   const hasRows = visible.length > 0;
   useEffect(() => {
@@ -225,8 +223,11 @@ export function PacketLog({ packets }: Props) {
     viewRef.current = null;
   }, [hasRows]);
   const landing = restoreTo && !restoreDone.current ? restoreTo : NEWEST;
-  const onScroll = useCallback((loc: ListScrollLocation) => {
-    const anchor = loc.isAtBottom ? undefined : visibleRef.current[loc.lastVisibleItemIndex];
+  // Read the packet from the location itself, not by index into `visible`: the list
+  // can still be rendering an older snapshot while a controlled update waits behind
+  // a scroll, and the index only matches the snapshot `lastItemBottomOffset` came from.
+  const onScroll = useCallback((loc: ListScrollLocation<LivePacket>) => {
+    const anchor = loc.isAtBottom ? undefined : loc.lastVisibleItem;
     viewRef.current = anchor ? { anchorId: anchor.id, anchorBottomOffset: loc.lastItemBottomOffset } : null;
   }, []);
   // A selection that has rolled out of the log (while away, or evicted from the head
