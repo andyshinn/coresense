@@ -212,13 +212,23 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
     }
 
     test('a channel whose slot was emptied while disconnected is kept but no longer on the radio', async ({ world }) => {
-      const { app } = await sendToEmptiedSlot({ world });
+      const { radio, app, mark, res } = await sendToEmptiedSlot({ world });
+      const outcome = {
+        status: res.status,
+        states: app.channelMessages('#ops').map((m) => m.state),
+        sentToRadio: radio.frameLog.since(mark).some((e) => e.kind === 'command' && e.type === 'SEND_CHANNEL_TXT_MSG'),
+      };
 
       expect(appChannel('ch:#ops')).toBeDefined();
       expect(app.adapter.getDevicePresence().sort()).toEqual(['ch:#old', 'ch:Public']);
       expect(app.adapter.getSyncProgress()).toMatchObject({ phase: 'done' });
-      // Today's answer, which the pin below says is wrong: one row, sent.
-      expect(app.channelMessages('#ops').map((m) => m.body)).toEqual(['into the void']);
+      // The send ends one of exactly two ways, so the pin below can only be
+      // failing on the stale slot: today's bug, or the fixed behaviour (at
+      // which point the pin starts passing and must be turned into a test).
+      expect([
+        { status: 200, states: ['sent'], sentToRadio: true },
+        { status: 503, states: ['failed'], sentToRadio: false },
+      ]).toContainEqual(outcome);
     });
 
     // BUG (meshcore-ts 0.12.0): when a slot comes back empty on the next
