@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type LivePacket, useStore } from '@/lib/store';
 import { PacketLogSection } from '@/panels/settings/PacketLogSection';
@@ -49,7 +49,7 @@ describe('PacketLogSection', () => {
     fireEvent.change(storedInput(), { target: { value: '5000' } });
     fireEvent.click(saveButton());
 
-    expect(useStore.getState().ui.packetLog).toEqual({ liveBufferSize: 500, storedHistorySize: 5000 });
+    expect(useStore.getState().ui.packetLog).toEqual({ liveBufferSize: 500, storedHistorySize: 5000, hideSensitive: false });
   });
 
   it('floors fractional values on Save, the same way main normalises them', () => {
@@ -58,9 +58,9 @@ describe('PacketLogSection', () => {
     fireEvent.change(storedInput(), { target: { value: '5000.9' } });
     fireEvent.click(saveButton());
 
-    // clampRetention floors. This section used to Math.round (501 / 5001), a
+    // normalizePacketLog floors. This section used to Math.round (501 / 5001), a
     // different rule from the one main applies to persisted retention values.
-    expect(useStore.getState().ui.packetLog).toEqual({ liveBufferSize: 500, storedHistorySize: 5000 });
+    expect(useStore.getState().ui.packetLog).toEqual({ liveBufferSize: 500, storedHistorySize: 5000, hideSensitive: false });
     expect((liveInput() as HTMLInputElement).value).toBe('500');
   });
 
@@ -73,6 +73,7 @@ describe('PacketLogSection', () => {
     expect(useStore.getState().ui.packetLog).toEqual({
       liveBufferSize: PACKET_LOG_BOUNDS.liveBufferSize.min,
       storedHistorySize: PACKET_LOG_BOUNDS.storedHistorySize.max,
+      hideSensitive: false,
     });
     // The inputs show what was applied, and the section is clean — not stuck
     // "Unsaved" against a clamped value the draft never held.
@@ -81,5 +82,50 @@ describe('PacketLogSection', () => {
     expect(screen.queryByText('Unsaved')).toBeNull();
     // save() clears its `saving` flag a microtask after onSave resolves.
     expect(((await screen.findByText('Save')) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  describe('Hide sensitive packets', () => {
+    const toggle = () => screen.getByRole('checkbox') as HTMLInputElement;
+
+    it('is off by default', () => {
+      render(<PacketLogSection />);
+      expect(screen.getByText('Hide sensitive packets')).toBeTruthy();
+      expect(toggle().checked).toBe(false);
+    });
+
+    it('commits only on Save, like the rest of the section', () => {
+      render(<PacketLogSection />);
+      fireEvent.click(toggle());
+
+      expect(toggle().checked).toBe(true);
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(false);
+      expect(screen.getByText('Unsaved')).toBeTruthy();
+
+      fireEvent.click(saveButton());
+      expect(useStore.getState().ui.packetLog).toEqual({ ...DEFAULT_UI_STATE.packetLog, hideSensitive: true });
+    });
+
+    it('turns back off', () => {
+      useStore.setState({
+        ui: { ...structuredClone(DEFAULT_UI_STATE), packetLog: { ...DEFAULT_UI_STATE.packetLog, hideSensitive: true } },
+      });
+      render(<PacketLogSection />);
+      expect(toggle().checked).toBe(true);
+
+      fireEvent.click(toggle());
+      fireEvent.click(saveButton());
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(false);
+    });
+
+    it('follows another client’s change while the section is clean', () => {
+      render(<PacketLogSection />);
+      act(() => {
+        useStore.getState().applyUiState({
+          ...DEFAULT_UI_STATE,
+          packetLog: { ...DEFAULT_UI_STATE.packetLog, hideSensitive: true },
+        });
+      });
+      expect(toggle().checked).toBe(true);
+    });
   });
 });

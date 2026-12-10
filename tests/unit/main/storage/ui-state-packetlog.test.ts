@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { setUserDataDir } from '../../../../src/main/runtime/userData';
 import { flushSettings, settingsStore } from '../../../../src/main/storage/settings';
-import { DEFAULT_PACKET_LOG_SETTINGS, PACKET_LOG_BOUNDS } from '../../../../src/shared/types';
+import { DEFAULT_PACKET_LOG_SETTINGS, DEFAULT_UI_STATE, PACKET_LOG_BOUNDS } from '../../../../src/shared/types';
 
 let dir: string;
 
@@ -35,6 +35,24 @@ describe('loadUiState normalises packetLog', () => {
     expect(load({ packetLog: { liveBufferSize: 5, storedHistorySize: 9e9 } }).packetLog).toEqual({
       liveBufferSize: PACKET_LOG_BOUNDS.liveBufferSize.min,
       storedHistorySize: PACKET_LOG_BOUNDS.storedHistorySize.max,
+      hideSensitive: false,
     });
+  });
+
+  test('a stored hideSensitive survives a reload, and a file that predates it loads with it off', () => {
+    const on = { ...DEFAULT_PACKET_LOG_SETTINGS, hideSensitive: true };
+    expect(load({ packetLog: on }).packetLog).toEqual(on);
+    expect(load({ packetLog: { liveBufferSize: 3000, storedHistorySize: 4000 } }).packetLog).toEqual({
+      liveBufferSize: 3000,
+      storedHistorySize: 4000,
+      hideSensitive: false,
+    });
+  });
+
+  test('hideSensitive round-trips through ui-state.json', async () => {
+    const on = { ...DEFAULT_PACKET_LOG_SETTINGS, hideSensitive: true };
+    settingsStore.saveUiState({ ...DEFAULT_UI_STATE, packetLog: on });
+    await flushSettings();
+    expect(settingsStore.loadUiState().packetLog).toEqual(on);
   });
 });

@@ -1,7 +1,7 @@
 import { ScrollText } from 'lucide-react';
-import { clampRetention } from '../../../shared/packetLog';
+import { normalizePacketLog } from '../../../shared/packetLog';
 import { PACKET_LOG_BOUNDS, type UiState } from '../../../shared/types';
-import { NumberInput, Row } from '../../components/settings/Field';
+import { NumberInput, Row, Toggle } from '../../components/settings/Field';
 import { SettingsSection } from '../../components/settings/SettingsSection';
 import { useStore } from '../../lib/store';
 import { useSettingsSection } from './useSectionDraft';
@@ -9,7 +9,9 @@ import { useSettingsSection } from './useSectionDraft';
 type PacketLogSettings = UiState['packetLog'];
 
 const eqPacketLog = (a: PacketLogSettings, b: PacketLogSettings) =>
-  a.liveBufferSize === b.liveBufferSize && a.storedHistorySize === b.storedHistorySize;
+  a.liveBufferSize === b.liveBufferSize &&
+  a.storedHistorySize === b.storedHistorySize &&
+  a.hideSensitive === b.hideSensitive;
 
 // Draft + Save, like every other section — NOT live-update. A live input commits
 // each keystroke, so typing 50000 first commits 5: the live buffer is trimmed in
@@ -27,7 +29,7 @@ export function PacketLogSection() {
     onSave: async (d) => {
       // The same normalisation main applies where UiState enters (floor, then
       // clamp into PACKET_LOG_BOUNDS), so what the draft shows is what main keeps.
-      const next = clampRetention(d);
+      const next = normalizePacketLog(d);
       setPacketLogSettings(next);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
@@ -42,7 +44,7 @@ export function PacketLogSection() {
       {...sectionProps}
       icon={ScrollText}
       title="Packet Log"
-      description="How many packets the Packet Log keeps in memory and on disk."
+      description="How many packets the Packet Log keeps in memory and on disk, and which it leaves out."
     >
       <Row
         label="Live buffer"
@@ -71,6 +73,12 @@ export function PacketLogSection() {
             onChange={(v) => setDraft((s) => ({ ...s, storedHistorySize: v }))}
           />
         }
+      />
+      <Row
+        label="Hide sensitive packets"
+        description="Leave the radio's private key, direct messages and private-channel traffic out of the log, on screen and on disk. Applies to packets received from now on; clear the log to remove earlier ones."
+        changed={draft.hideSensitive !== saved.hideSensitive}
+        control={<Toggle checked={draft.hideSensitive} onChange={(v) => setDraft((s) => ({ ...s, hideSensitive: v }))} />}
       />
     </SettingsSection>
   );

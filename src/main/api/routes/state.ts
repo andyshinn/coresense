@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { draftBodySchema, uiStateBodySchema } from '../../../shared/api/schemas';
-import { clampRetention } from '../../../shared/packetLog';
+import { normalizePacketLog } from '../../../shared/packetLog';
 import type { StateSnapshot, UiState } from '../../../shared/types';
 import { macrosStore } from '../../macros/store';
 import { nodeCacheSnapshot } from '../../node/nodeCache';
@@ -24,7 +24,7 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
   api.get('/api/state/snapshot', async (c) => {
     const t = transportManager.getState();
     const holder = stateHolder();
-    const retention = clampRetention(holder.getUiState().packetLog);
+    const retention = normalizePacketLog(holder.getUiState().packetLog);
     const payload: StateSnapshot = {
       capabilities: buildCapabilities(deps),
       bridge: bridgeStatus(),
@@ -70,7 +70,12 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
     // than resetting it to defaults (an explicit null still normalises to defaults).
     const holder = stateHolder();
     const current = holder.getUiState().packetLog;
-    const packetLog = body.packetLog === undefined ? current : clampRetention(body.packetLog);
+    // A client that predates hideSensitive omits it: keep the user's choice
+    // rather than letting that client switch the privacy setting off.
+    const packetLog =
+      body.packetLog === undefined
+        ? current
+        : normalizePacketLog(body.packetLog && { hideSensitive: current.hideSensitive, ...body.packetLog });
     const next: UiState = { ...body, packetLog };
     commit.uiState(next);
     // A smaller stored history takes effect now. At 0 nothing is inserted, so

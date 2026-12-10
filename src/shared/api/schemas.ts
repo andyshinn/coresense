@@ -144,7 +144,7 @@ export const uiStateSchema = exactly<UiState>()(
     openRailSections: z.record(z.string(), z.boolean()),
     leftNavOpen: z.object({ channels: z.boolean(), contacts: z.boolean(), ...kindFlags }),
     packetLogFilter: z.object({ source: z.enum(['both', 'rf', 'ble']) }),
-    packetLog: z.object({ liveBufferSize: z.number(), storedHistorySize: z.number() }),
+    packetLog: z.object({ liveBufferSize: z.number(), storedHistorySize: z.number(), hideSensitive: z.boolean() }),
     channelActivityWindow: z.enum(['24h', '7d', '30d']),
     logsFilter: z.object({
       minLevel: z.enum(LOG_LEVELS),
@@ -298,9 +298,14 @@ export const searchOptionsSchema = exactly<SearchOptions>()(
 // ---- Request bodies ---------------------------------------------------------
 
 /** PUT /api/ui-state. `packetLog` may be absent (a client that predates it) or
- *  null (normalised to defaults); the route clamps whatever arrives. */
+ *  null (normalised to defaults), and a client that predates `hideSensitive`
+ *  omits that; the route normalises whatever arrives. */
 export const uiStateBodySchema = uiStateSchema.extend({
-  packetLog: z.object({ liveBufferSize: z.number(), storedHistorySize: z.number() }).partial().nullable().optional(),
+  packetLog: z
+    .object({ liveBufferSize: z.number(), storedHistorySize: z.number(), hideSensitive: z.boolean() })
+    .partial()
+    .nullable()
+    .optional(),
 });
 
 /** PUT /api/drafts. Empty text deletes the entry. */

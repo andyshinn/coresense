@@ -10,8 +10,6 @@ import {
   type TextMessagePayload,
 } from '@michaelhart/meshcore-decoder';
 import { describe, vi } from 'vitest';
-import WebSocket from 'ws';
-import { getApiKey } from '../../../src/main/api/middleware/auth';
 import { stateHolder } from '../../../src/main/state/holder';
 import { packetStore } from '../../../src/main/storage/packets';
 import { summarizePacket } from '../../../src/renderer/lib/decodePacket';
@@ -29,9 +27,9 @@ import {
   PROFILES,
   repeaterChain,
 } from '../../support/mock-radio';
+import { openPacketLogWindow } from '../../support/packet-log-window';
 import { tapPacketBus } from '../../support/packet-tap';
 import { bootTestServer } from '../../support/server';
-import { deferTeardown } from '../../support/teardown';
 
 // The Packet Log end to end, from real on-air bytes: the mock radio pushes a
 // LOG_RX_DATA (0x88) for every copy of every packet it hears, carrying the
@@ -78,23 +76,6 @@ function appKeyStore() {
 
 const decode = (row: RawPacket) =>
   MeshCoreDecoder.decode(row.payloadHex, { keyStore: appKeyStore(), attemptDecryption: true });
-
-/** A Packet Log window: a WebSocket client on the server, collecting every
- *  `packet` message it is sent, in arrival order. */
-async function openPacketLogWindow(port: number): Promise<RawPacket[]> {
-  const received: RawPacket[] = [];
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?key=${getApiKey()}`);
-  deferTeardown(() => ws.terminate());
-  ws.on('message', (data) => {
-    const msg = JSON.parse(data.toString()) as { type: string; payload: unknown };
-    if (msg.type === 'packet') received.push(msg.payload as RawPacket);
-  });
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-  });
-  return received;
-}
 
 /** Boot the server (it owns the packet-bus subscriber that stores and
  *  broadcasts), open a Packet Log window on it, put the transport on the
