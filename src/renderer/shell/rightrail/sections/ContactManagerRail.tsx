@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Settings,
   Star,
-  Trash2,
+  Trash,
   Upload,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -272,7 +272,7 @@ function ListActions() {
               onClick={() => prune(opt.ms, opt.label)}
               className="flex items-center gap-1.5 rounded-md border border-cs-border px-2 py-2 text-[11.5px] hover:border-cs-warn hover:bg-cs-bg-3 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Trash2 className="size-3.5 shrink-0 text-cs-text-muted" />
+              <Trash className="size-3.5 shrink-0 text-cs-text-muted" />
               {opt.label}
             </button>
           ))}
@@ -285,7 +285,7 @@ function ListActions() {
           <RailActionButton icon={Download} label="Export" onClick={() => notify.info('Export JSON — coming soon')} />
         </div>
         <RailActionButton
-          icon={Trash2}
+          icon={Trash}
           label="Clear discovered list"
           sub="keeps on-radio contacts"
           tone="danger"

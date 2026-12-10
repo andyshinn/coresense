@@ -1,4 +1,4 @@
-import { Copy, Info, MoreHorizontal, Plus, Reply } from 'lucide-react';
+import { Copy, Ellipsis, Info, Plus, Reply } from 'lucide-react';
 import { useState } from 'react';
 import type { MacroTemplate } from '../../../shared/macros/types';
 import type { Message } from '../../../shared/types';
@@ -128,7 +128,7 @@ export function MessageQuickBar({ message, isSelf, senderName, onReact, onReply,
                   onPick={(macro, text) => void pickMacro(macro, text)}
                 >
                   <button type="button" aria-label="All macros" className={ICON_BTN_SM}>
-                    <MoreHorizontal size={14} aria-hidden="true" />
+                    <Ellipsis size={14} aria-hidden="true" />
                   </button>
                 </MacroPanel>
               </div>
@@ -159,7 +159,7 @@ export function MessageQuickBar({ message, isSelf, senderName, onReact, onReply,
           {...popoverProps('more')}
         >
           <button type="button" aria-label="More" className={ICON_BTN}>
-            <MoreHorizontal size={16} aria-hidden="true" />
+            <Ellipsis size={16} aria-hidden="true" />
           </button>
         </OverflowMenu>
       </div>

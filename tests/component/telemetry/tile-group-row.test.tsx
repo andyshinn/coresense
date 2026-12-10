@@ -179,6 +179,6 @@ describe('TelemetryRow', () => {
 describe('telemetry icons', () => {
   it('maps every registry icon and the describe overrides', () => {
     for (const t of Object.values(LPP_TYPES)) expect(hasTelemetryIcon(t.icon), t.icon).toBe(true);
-    for (const name of ['Battery', 'Cpu', 'Target', 'CircleHelp']) expect(hasTelemetryIcon(name)).toBe(true);
+    for (const name of ['Battery', 'Cpu', 'Target', 'CircleQuestionMark']) expect(hasTelemetryIcon(name)).toBe(true);
   });
 });

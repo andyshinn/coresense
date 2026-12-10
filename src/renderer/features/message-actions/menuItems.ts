@@ -1,4 +1,4 @@
-import { Copy, KeyRound, Radio, RotateCw, ShieldOff, Trash2, User, Waypoints } from 'lucide-react';
+import { Copy, KeyRound, Radio, RotateCw, ShieldOff, Trash, User, Waypoints } from 'lucide-react';
 import type { ContactKey } from '../../../shared/conversationKey';
 import { contactKey } from '../../../shared/conversationKey';
 import { parseSender } from '../../../shared/sender';
@@ -83,7 +83,7 @@ export function buildMessageMenuItems({
   pushSeparator(items);
   items.push(
     menuItem('Delete message', () => onDelete(message), {
-      icon: Trash2,
+      icon: Trash,
       danger: true,
       testid: 'delete-message-menu-item',
     }),

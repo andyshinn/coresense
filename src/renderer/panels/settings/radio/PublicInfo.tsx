@@ -1,4 +1,4 @@
-import { UserCircle } from 'lucide-react';
+import { CircleUser } from 'lucide-react';
 import { useMemo } from 'react';
 import { parseCoord } from '../../../../shared/geo';
 import { validateNodeName } from '../../../../shared/radio';
@@ -70,7 +70,7 @@ export function PublicInfoSection() {
   return (
     <SettingsSection
       {...sectionProps}
-      icon={UserCircle}
+      icon={CircleUser}
       title="Public Info"
       description="What the radio advertises about itself — name and position."
       canSave={!!client}

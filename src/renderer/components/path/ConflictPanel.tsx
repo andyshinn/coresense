@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { TriangleExclamationPoint } from 'lucide-react';
 import type { Contact, MessageHop } from '../../../shared/types';
 import { fmtSnr, snrTokenVar } from '../../lib/signal';
 import { fmtAgoShort } from '../../lib/time';
@@ -8,7 +8,7 @@ export function ConflictPanel({ hop, candidates }: { hop: MessageHop; candidates
   return (
     <div className="mt-2 rounded border border-cs-warn/40 bg-cs-warn/5 px-2.5 py-2">
       <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-cs-warn">
-        <AlertTriangle size={11} aria-hidden />
+        <TriangleExclamationPoint size={11} aria-hidden />
         <span>
           {candidates.length} Prefix <code className="rounded bg-cs-bg-3 px-1 text-cs-text">{hop.shortId}</code> conflicts
         </span>

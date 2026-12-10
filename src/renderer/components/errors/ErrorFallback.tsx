@@ -1,4 +1,4 @@
-import { MapIcon, RotateCcw, TriangleAlert } from 'lucide-react';
+import { MapIcon, RotateCcw, TriangleExclamationPoint } from 'lucide-react';
 import type { ErrorInfo } from 'react';
 import type { FallbackProps } from 'react-error-boundary';
 import { errorMessage } from '../../../shared/errors';
@@ -67,7 +67,7 @@ function ErrorFallbackBase({ icon: Icon, title, description, error, actionLabel,
 export function AppErrorFallback({ error }: FallbackProps) {
   return (
     <ErrorFallbackBase
-      icon={TriangleAlert}
+      icon={TriangleExclamationPoint}
       title="CoreSense hit an unexpected error"
       description="The app couldn't recover this view. Reloading usually clears it."
       error={error}
@@ -85,7 +85,7 @@ export function AppErrorFallback({ error }: FallbackProps) {
 export function PanelErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
   return (
     <ErrorFallbackBase
-      icon={TriangleAlert}
+      icon={TriangleExclamationPoint}
       title="This view crashed"
       description="Something went wrong rendering this panel. Try again, or switch to another view from the left."
       error={error}

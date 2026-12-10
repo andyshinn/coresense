@@ -299,7 +299,7 @@ function describeWith(reading: Reading, a: Analysis): DescribedReading {
     reading,
     kind: 'reading',
     label: type?.name ?? `Type ${reading.typeId}`,
-    icon: type?.icon ?? 'CircleHelp',
+    icon: type?.icon ?? 'CircleQuestionMark',
     typeName: type?.short ?? String(reading.typeId),
     value: formatNumber(v, decimals),
     unit: type?.unit ?? '',

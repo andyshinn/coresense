@@ -1,4 +1,4 @@
-import { Cpu, TriangleAlert } from 'lucide-react';
+import { Cpu, TriangleExclamationPoint } from 'lucide-react';
 import { KeyValueRow } from '../../../components/ui/KeyValueRow';
 import { useStore } from '../../../lib/store';
 import { cn } from '../../../lib/utils';
@@ -89,7 +89,7 @@ export function DeviceCard({ className }: { className?: string }) {
           role="status"
           className="flex items-start gap-2 rounded-md border border-cs-warn/40 bg-cs-warn/10 px-2.5 py-2 text-[12px] text-cs-text"
         >
-          <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-cs-warn" />
+          <TriangleExclamationPoint aria-hidden="true" className="mt-px size-3.5 shrink-0 text-cs-warn" />
           <span className="flex-1">Contacts full — new adverts won't be added.</span>
           <CardLink onClick={() => setActiveKey('tool:contacts')}>Manage</CardLink>
         </div>

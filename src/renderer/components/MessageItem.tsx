@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Clock, Send } from 'lucide-react';
+import { Check, CircleExclamationPoint, Clock, Send } from 'lucide-react';
 import { firstPathStats, type PathStats } from '../../shared/messagePath';
 import type { Message, MessageStyle, TimeFormatPref } from '../../shared/types';
 import { DeleteConfirmPopover } from '../features/message-actions/DeleteConfirmPopover';
@@ -240,7 +240,7 @@ function StateChip({ message }: { message: Message }) {
         ? Send
         : state === 'ack'
           ? Check
-          : AlertCircle;
+          : CircleExclamationPoint;
   const label = STATE_LABEL[state];
   return (
     <span

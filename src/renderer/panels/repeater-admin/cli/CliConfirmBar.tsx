@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { TriangleExclamationPoint } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ConsoleCommand } from '../../../../shared/repeater-cli/catalog';
 
@@ -57,7 +57,7 @@ function HoldToSend({ label, onComplete }: { label: string; onComplete: () => vo
 export function CliConfirmBar({ text, cmd, onConfirm, onCancel }: CliConfirmBarProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-cs-danger/30 bg-cs-danger/10 px-4 py-2">
-      <AlertTriangle size={14} aria-hidden="true" className="shrink-0 text-cs-danger" />
+      <TriangleExclamationPoint size={14} aria-hidden="true" className="shrink-0 text-cs-danger" />
       <span className="text-[12px] leading-snug text-cs-text" style={{ textWrap: 'pretty', flex: '1 1 220px', minWidth: 0 }}>
         <span className="font-mono text-cs-danger">{text}</span>
         <span className="text-cs-text-muted"> — {cmd.note ?? 'This cannot be undone from here.'}</span>

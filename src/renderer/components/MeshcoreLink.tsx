@@ -8,8 +8,8 @@ import {
   MessageCircle,
   Radio,
   Router,
-  ShieldAlert,
   ShieldCheck,
+  ShieldExclamationPoint,
 } from 'lucide-react';
 import { decodeMeshcoreUri, type MeshcoreAdvert } from '../lib/meshcoreUri';
 import { CopyButton } from './CopyButton';
@@ -118,7 +118,7 @@ function AdvertDetails({ advert, Icon }: { advert: MeshcoreAdvert; Icon: LucideI
           {advert.signatureValid ? (
             <ShieldCheck size={12} aria-hidden="true" />
           ) : (
-            <ShieldAlert size={12} aria-hidden="true" />
+            <ShieldExclamationPoint size={12} aria-hidden="true" />
           )}
           {advert.signatureValid ? 'Signature verified' : 'Signature invalid'}
         </div>

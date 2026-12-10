@@ -2,7 +2,7 @@ import {
   Battery,
   Binary,
   CircleGauge,
-  CircleHelp,
+  CircleQuestionMark,
   Cloud,
   Cpu,
   Droplet,
@@ -18,7 +18,7 @@ import {
   Target,
   Thermometer,
   ToggleLeft,
-  Waves,
+  WavesHorizontal,
   Wind,
   Zap,
 } from 'lucide-react';
@@ -30,7 +30,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Battery,
   Binary,
   CircleGauge,
-  CircleHelp,
+  CircleQuestionMark,
   Cloud,
   Cpu,
   Droplet,
@@ -45,14 +45,14 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Target,
   Thermometer,
   ToggleLeft,
-  Waves,
+  WavesHorizontal,
   Wind,
   Zap,
 };
 
-/** The lucide component for a registry/describe icon name; an unknown name gets `CircleHelp`. */
+/** The lucide component for a registry/describe icon name; an unknown name gets `CircleQuestionMark`. */
 export function telemetryIcon(name: string): LucideIcon {
-  return ICONS[name] ?? CircleHelp;
+  return ICONS[name] ?? CircleQuestionMark;
 }
 
 /** Whether `name` is mapped (tests assert every registry icon is). */

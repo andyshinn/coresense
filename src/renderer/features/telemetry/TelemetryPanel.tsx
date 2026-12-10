@@ -1,4 +1,4 @@
-import { RefreshCw, Send, Trash2 } from 'lucide-react';
+import { RefreshCw, Send, Trash } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type DescribedReading, describeChannels } from '../../../shared/telemetry/describe';
 import { isGpsValue } from '../../../shared/telemetry/lpp';
@@ -299,7 +299,7 @@ function RequestDetail({
             Compare with previous
           </TelemetryButton>
           <TelemetryButton aria-label={deleteLabel} title={deleteLabel} onClick={() => void onDelete()} disabled={!client}>
-            <Trash2 aria-hidden="true" />
+            <Trash aria-hidden="true" />
           </TelemetryButton>
         </div>
       </div>

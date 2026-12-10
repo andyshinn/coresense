@@ -96,7 +96,7 @@ const SPECS: TypeSpec[] = [
   { id: 115, name: 'Pressure', short: 'barometer', len: 2, mult: 10, signed: false, unit: 'hPa', icon: 'Gauge' },
   { id: 116, name: 'Voltage', short: 'voltage', len: 2, mult: 100, signed: true, unit: 'V', icon: 'Zap' },
   { id: 117, name: 'Current', short: 'current', len: 2, mult: 1000, signed: true, unit: 'A', icon: 'Plug' },
-  { id: 118, name: 'Frequency', short: 'frequency', len: 4, mult: 1, signed: false, unit: 'Hz', icon: 'Waves' },
+  { id: 118, name: 'Frequency', short: 'frequency', len: 4, mult: 1, signed: false, unit: 'Hz', icon: 'WavesHorizontal' },
   { id: 120, name: 'Percentage', short: 'percentage', len: 1, mult: 1, signed: false, unit: '%', icon: 'Percent' },
   { id: 121, name: 'Altitude', short: 'altitude', len: 2, mult: 1, signed: true, unit: 'm', icon: 'Mountain' },
   { id: 125, name: 'Concentration', short: 'concentration', len: 2, mult: 1, signed: false, unit: 'ppm', icon: 'Cloud' },

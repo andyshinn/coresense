@@ -1,4 +1,4 @@
-import { Unlock } from 'lucide-react';
+import { LockOpen } from 'lucide-react';
 import type { Secondary } from '../../lib/packetInspect';
 import { PacketBreakdown } from './PacketBreakdown';
 
@@ -19,7 +19,7 @@ export function PacketSecondary({ secondary, hovered, setHovered }: Props) {
         <div className="mt-5 flex items-center gap-2">
           <span className="text-[13.5px] font-bold text-cs-text">Decrypted Plaintext</span>
           <span className="inline-flex items-center gap-1 rounded border border-cs-online/35 bg-cs-online/10 px-1.5 py-0.5 font-mono text-[9.5px] text-cs-online">
-            <Unlock size={11} /> key held
+            <LockOpen size={11} /> key held
           </span>
         </div>
         <div className="mt-2.5">

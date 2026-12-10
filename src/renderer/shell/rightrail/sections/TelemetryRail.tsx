@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react';
+import { TriangleExclamationPoint } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { type ChannelGroup, type DescribedReading, describeChannels } from '../../../../shared/telemetry/describe';
 import { fmtAge } from '../../../../shared/telemetry/format';
@@ -219,7 +219,7 @@ export function TelemetryRailSection({ contact }: Props) {
         <>
           {failed && (
             <p className="flex items-start gap-1 text-[11px] leading-4 text-cs-trend-down">
-              <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+              <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
               <span>
                 {TELEMETRY_COPY[source].failed}: {requestDetail(failed)}
               </span>
@@ -236,7 +236,7 @@ export function TelemetryRailSection({ contact }: Props) {
           {shown && isBaseOnlyReply(shown) && <p className="text-[11px] text-cs-text-dim">Base only · guest login</p>}
           {older && (
             <p className="flex items-center gap-1 text-[11px] text-[rgb(var(--cs-hop-far))]">
-              <TriangleAlert aria-hidden="true" className="size-3 shrink-0" />
+              <TriangleExclamationPoint aria-hidden="true" className="size-3 shrink-0" />
               Older request · request telemetry for current values
             </p>
           )}

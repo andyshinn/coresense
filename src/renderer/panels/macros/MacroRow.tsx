@@ -1,4 +1,4 @@
-import { Copy, type LucideIcon, Pencil, Trash2 } from 'lucide-react';
+import { Copy, type LucideIcon, Pencil, Trash } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -58,7 +58,7 @@ function DeleteConfirm({
           onClick={(e) => e.stopPropagation()}
           className="flex size-7 items-center justify-center rounded text-cs-text-dim transition-colors hover:bg-cs-bg-3 hover:text-cs-danger disabled:pointer-events-none disabled:opacity-40"
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          <Trash className="size-3.5" aria-hidden="true" />
         </button>
       </PopoverTrigger>
       <PopoverContent
