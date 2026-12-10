@@ -2,9 +2,8 @@ import type { Hono } from 'hono';
 import type { ApiErrorBody, SendMessageResponse } from '../../../shared/api/contract';
 import { searchOptionsSchema, sendMessageBodySchema } from '../../../shared/api/schemas';
 import { conversationKind, isChannelKey } from '../../../shared/conversationKey';
-import { emit } from '../../events/bus';
+import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { sendMessage } from '../../messaging/sendMessage';
-import { existingProtocolSession } from '../../protocol';
 import { stateHolder } from '../../state/holder';
 import { searchMessages } from '../../storage/search';
 import { readJson } from '../body';
@@ -60,10 +59,8 @@ export function registerMessageRoutes(api: Hono): void {
     if (removed.length === 0) return c.json({ error: 'not found' }, 404);
     // The tombstone keeps the row from coming back through recordLibMessage;
     // this also drops it from the library's in-memory store and suppresses
-    // the id there, so a re-delivery is not even announced. A session built
-    // later seeds the same suppression from the tombstones at start().
-    existingProtocolSession()?.forgetDeletedMessages(removed);
-    emit.messagesDeleted({ key, ids: removed });
+    // the id there.
+    announceDeletedMessages(key, removed);
     return c.json({ ok: true });
   });
 

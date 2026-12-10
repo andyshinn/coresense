@@ -391,6 +391,26 @@ class StateHolder {
   removeMessages(key: string, ids: string[]): string[] {
     return messagesStore.remove(key, ids);
   }
+  /** Rebuild the search index on the next persist tick. For changes outside
+   *  the channel/contact lists that it reads: the discovered pool names
+   *  removed contacts that still have DMs (see rebuildConversationsIndex). */
+  invalidateConversationsIndex(): void {
+    this.indexDirty = true;
+    this.persist.schedule();
+  }
+  /** The keys a conversation's messages are stored under, ignoring case. */
+  conversationKeysIgnoringCase(key: string): string[] {
+    return messagesStore.keysMatchingIgnoringCase(key);
+  }
+  /** Hard-delete and tombstone a whole conversation's history (deleting a
+   *  contact or channel from the app). Returns the ids removed. */
+  clearConversation(key: string): string[] {
+    const removed = messagesStore.removeConversation(key);
+    // The search index lists removed contacts that still have DM history (see
+    // rebuildConversationsIndex); this one no longer does.
+    if (removed.length > 0) this.invalidateConversationsIndex();
+    return removed;
+  }
   /** Append a newly-heard relay path to an outgoing channel message. Dedupes
    *  by MessagePath.id, bumps timesHeard, and (when the message is still in
    *  the 'sent' state) advances it to 'heard'. Returns the message's

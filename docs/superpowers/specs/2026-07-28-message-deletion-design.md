@@ -503,11 +503,12 @@ for them. Rejected: it saves nothing measurable and makes the delete path asymme
 
 Named so they are on the record, not silently inherited:
 
-- **`deleteChannel` / `deleteContact` do not clear history.** `holder.removeChannel` and
-  `holder.removeContact` filter only the JSON-backed arrays; no message row is touched. The menu
-  items are labelled "Delete from app (clears history)" and "Remove (clears history)". Message rows
-  already outlive their conversations, and re-adding a channel with the same name — the key is
-  `ch:<name>` — resurfaces its full history. A real bug, but it belongs to clear-conversation.
+- ~~**`deleteChannel` / `deleteContact` do not clear history.**~~ **Fixed:** `DELETE
+  /api/channels/:key` and `DELETE /api/contacts/:key` now call `holder.clearConversation(key)`
+  (`messagesStore.removeConversation`), which deletes and tombstones every row of the key, then
+  drop the ids from the library and emit `messagesDeleted`, exactly as a single delete does. Before,
+  only the JSON-backed arrays were filtered, so the history stayed stored and searchable, and
+  re-adding a channel with the same name — the key is `ch:<name>` — resurfaced it.
 - **Block-rule `matchCount` inflation.** Bumped once at first sight
   (`src/main/blocking/store.ts:103-113`), never decremented, so deleting a blocked message leaves
   the tally high. Whether it is a historical tally or a live count is undecided.

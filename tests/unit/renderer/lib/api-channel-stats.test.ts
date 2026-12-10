@@ -33,3 +33,18 @@ describe('api.getChannelStats', () => {
     await expect(api.getChannelStats(client, 'ch:x')).rejects.toThrow('boom');
   });
 });
+
+describe('api.deleteChannel', () => {
+  it('DELETEs the encoded channel path, adding keepHistory only when asked', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{"ok":true}', { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.deleteChannel(client, 'ch:#ops');
+    await api.deleteChannel(client, 'ch:#ops', { keepHistory: true });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+      ['http://localhost:9999/api/channels/ch%3A%23ops', 'DELETE'],
+      ['http://localhost:9999/api/channels/ch%3A%23ops?keepHistory=1', 'DELETE'],
+    ]);
+  });
+});

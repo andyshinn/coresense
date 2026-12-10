@@ -78,3 +78,27 @@ describe('messagesStore.remove', () => {
     expect(messagesStore.isDeleted('theirs')).toBe(false);
   });
 });
+
+// The history half of "Remove (clears history)" / "Delete from app (clears
+// history)".
+describe('messagesStore.removeConversation', () => {
+  it('deletes and tombstones every row of the key, and only that key', () => {
+    messagesStore.insert(msg({ id: 'a', body: 'unmistakable one' }));
+    messagesStore.insert(msg({ id: 'b', body: 'unmistakable two' }));
+    messagesStore.insert(msg({ id: 'keep', key: 'ch:Other', body: 'unmistakable three' }));
+
+    expect(messagesStore.removeConversation('ch:General').sort()).toEqual(['a', 'b']);
+
+    expect(messagesStore.byKey('ch:General')).toEqual([]);
+    expect([messagesStore.isDeleted('a'), messagesStore.isDeleted('b')]).toEqual([true, true]);
+    expect(messagesStore.findById('keep')).not.toBeNull();
+    expect(messagesStore.isDeleted('keep')).toBe(false);
+    expect(searchMessages({ query: 'unmistakable', sort: 'relevance' }, searchOpts).messages.map((m) => m.id)).toEqual([
+      'keep',
+    ]);
+  });
+
+  it('returns [] for a conversation with no history', () => {
+    expect(messagesStore.removeConversation('ch:Empty')).toEqual([]);
+  });
+});

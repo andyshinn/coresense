@@ -123,8 +123,10 @@ export function AddChannelPopover({ onClose }: Props) {
       setActiveKey(channel.key);
       onClose();
     } catch (pushErr) {
+      // Undo only the PUT: keep any history stored under this key (a channel
+      // the user removed from the device and is re-adding has some).
       try {
-        await api.deleteChannel(client, channel.key);
+        await api.deleteChannel(client, channel.key, { keepHistory: true });
       } catch {
         // Rollback itself failing is non-fatal — the next radio enumeration
         // will reconcile.
