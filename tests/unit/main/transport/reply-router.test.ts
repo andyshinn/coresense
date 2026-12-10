@@ -33,6 +33,7 @@ function routeAll(router: ReplyRouter, frames: number[][]): (string | null)[] {
 const SELF_KEY = Array.from({ length: 32 }, (_, i) => 0xa0 + (i % 16));
 const OTHER_KEY = Array.from({ length: 32 }, (_, i) => 0x10 + i);
 const selfInfo = [RESP.SELF_INFO, 1, 22, 22, ...SELF_KEY];
+const TIME_REQ = Uint8Array.from([CMD.GET_DEVICE_TIME]);
 
 describe('ReplyRouter', () => {
   it('hands each reply to whoever wrote the command it answers, in write order', () => {
@@ -208,7 +209,7 @@ describe('ReplyRouter', () => {
     it('writes at once with nothing else outstanding, or only its own commands', async () => {
       const router = new ReplyRouter();
       note(router, 'phone', [CMD.GET_DEVICE_TIME]);
-      await expect(router.takeTurn('phone', Date.now() + 1000, () => 'written')).resolves.toBe('written');
+      await expect(router.takeTurn('phone', TIME_REQ, Date.now() + 1000, () => 'written')).resolves.toBe('written');
     });
 
     it('waits until the others’ replies are in', async () => {
@@ -216,7 +217,7 @@ describe('ReplyRouter', () => {
       const router = new ReplyRouter();
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       const write = vi.fn();
-      const waiting = router.takeTurn('phone', Date.now() + 5_000, write);
+      const waiting = router.takeTurn('phone', TIME_REQ, Date.now() + 5_000, write);
       await vi.advanceTimersByTimeAsync(100);
       expect(write).not.toHaveBeenCalled();
       router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
@@ -229,11 +230,11 @@ describe('ReplyRouter', () => {
       const router = new ReplyRouter();
       note(router, 'tablet', [CMD.GET_DEVICE_TIME]);
       const order: string[] = [];
-      const phone = router.takeTurn('phone', Date.now() + 5_000, () => {
+      const phone = router.takeTurn('phone', TIME_REQ, Date.now() + 5_000, () => {
         order.push('phone');
         note(router, 'phone', [CMD.GET_DEVICE_TIME]);
       });
-      const app = router.takeTurn(APP_OWNER, Date.now() + 5_000, () => {
+      const app = router.takeTurn(APP_OWNER, TIME_REQ, Date.now() + 5_000, () => {
         order.push(APP_OWNER);
         note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       });
@@ -252,7 +253,7 @@ describe('ReplyRouter', () => {
       // A write still in progress: its reply clock hasn't started.
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       const write = vi.fn();
-      const turn = router.takeTurn('phone', Date.now() + 2_000, write);
+      const turn = router.takeTurn('phone', TIME_REQ, Date.now() + 2_000, write);
       const outcome = turn.then(
         () => 'written',
         (err: unknown) => (err instanceof LinkBusyError ? 'refused' : 'other'),
@@ -294,6 +295,55 @@ describe('ReplyRouter', () => {
     // A subscription push, or a second push with a spent tag.
     expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 1, 2, 3, 4, 0xaa]))).toBeNull();
     expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]))).toBeNull();
+  });
+
+  it('does not let a non-binary request’s RESP_SENT claim a binary reply with the same tag', () => {
+    const router = new ReplyRouter();
+    note(router, APP_OWNER, [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);
+    router.route(packet([RESP.SENT, 0, 7, 7, 7, 7, 0, 0, 0, 0]));
+    note(router, 'phone', [CMD.SEND_TRACE_PATH, 7, 7, 7, 7, 0, 0, 0, 0, 0, 1]);
+    expect(router.route(packet([RESP.SENT, 0, 7, 7, 7, 7, 0, 0, 0, 0]))).toBe('phone');
+    expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]))).toBe(APP_OWNER);
+  });
+
+  describe('whose commands a write waits for', () => {
+    async function writesNow(router: ReplyRouter, owner: string, frame: number[]): Promise<boolean> {
+      let written = false;
+      const turn = router.takeTurn(owner, Uint8Array.from(frame), Date.now(), () => {
+        written = true;
+      });
+      await turn.catch(() => {});
+      return written;
+    }
+
+    it('lets another owner’s command through while a contacts stream runs, but not a contacts request', async () => {
+      const router = new ReplyRouter();
+      note(router, 'phone', [CMD.GET_CONTACTS]);
+      // Not started yet: its CONTACTS_START is a reply like any other.
+      expect(await writesNow(router, APP_OWNER, [CMD.GET_DEVICE_TIME])).toBe(false);
+      router.route(packet([RESP.CONTACTS_START, 9, 0, 0, 0]));
+      expect(await writesNow(router, APP_OWNER, [CMD.GET_DEVICE_TIME])).toBe(true);
+      expect(await writesNow(router, APP_OWNER, [CMD.GET_CONTACTS])).toBe(false);
+      expect(await writesNow(router, APP_OWNER, [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY])).toBe(false);
+      expect(await writesNow(router, APP_OWNER, [CMD.APP_START, 0, 0, 0, 0, 0, 0, 0])).toBe(false);
+    });
+
+    it('holds a bridge client’s contact lookup while any contacts stream runs, its own included', async () => {
+      const router = new ReplyRouter();
+      note(router, 'phone', [CMD.GET_CONTACTS]);
+      router.route(packet([RESP.CONTACTS_START, 9, 0, 0, 0]));
+      expect(await writesNow(router, 'phone', [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY])).toBe(false);
+      expect(await writesNow(router, 'phone', [CMD.SEND_TXT_MSG, 0, 0])).toBe(true);
+      router.route(packet([RESP.END_OF_CONTACTS, 0, 0, 0, 0]));
+      expect(await writesNow(router, 'phone', [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY])).toBe(true);
+    });
+
+    it('does not hold coresense’s own lookup behind its own stream', async () => {
+      const router = new ReplyRouter();
+      note(router, APP_OWNER, [CMD.GET_CONTACTS]);
+      router.route(packet([RESP.CONTACTS_START, 9, 0, 0, 0]));
+      expect(await writesNow(router, APP_OWNER, [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY])).toBe(true);
+    });
   });
 
   it('gives a claimed push to its owner and withholds it from coresense', () => {

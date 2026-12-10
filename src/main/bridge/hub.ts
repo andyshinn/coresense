@@ -222,7 +222,7 @@ export class BridgeHub extends EventEmitter {
         // a client that hung up meanwhile gets nothing sent on its behalf.
         let write: { noted: NotedCommand | null; sending: Promise<void> } | null;
         try {
-          write = await replyRouter.takeTurn(item.client.id, Date.now() + CLIENT_TURN_WAIT_MS, () => {
+          write = await replyRouter.takeTurn(item.client.id, item.payload, Date.now() + CLIENT_TURN_WAIT_MS, () => {
             const transport = transportManager.getTransport();
             if (this.closed || !transport || !this.clients.has(item.client)) return null;
             const mirrorReply = this.dmMirror.onSend(item.payload);
@@ -248,6 +248,7 @@ export class BridgeHub extends EventEmitter {
           meshHold?.release();
           logger.warn(`dropped ${item.payload.length}B from ${item.client.remoteAddr}: radio link stayed busy`);
           emit.error(`Bridge: dropped a command from ${item.client.remoteAddr} (radio busy)`);
+          this.inboxRouter.commandDropped(item.client, item.payload);
           continue;
         }
         if (!write) {
@@ -273,5 +274,6 @@ export class BridgeHub extends EventEmitter {
   private dropNoRadio(item: QueuedSend): void {
     logger.warn(`no radio attached; dropped ${item.payload.length}B from ${item.client.remoteAddr}`);
     emit.error(`Bridge: dropped ${item.payload.length} bytes from ${item.client.remoteAddr} (no radio)`);
+    this.inboxRouter.commandDropped(item.client, item.payload);
   }
 }

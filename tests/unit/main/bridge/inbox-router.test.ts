@@ -154,6 +154,41 @@ describe('InboxRouter: draining the device queue', () => {
   });
 });
 
+describe('InboxRouter: a forwarded GET_NEXT_MSG the hub dropped', () => {
+  it('lets the leader go and hands the drain to a parked client', () => {
+    const { r, forwardToDevice, fromClient, fromDevice } = router();
+    const a = client('10.0.0.1');
+    const b = client('10.0.0.2');
+    r.addClient(a);
+    r.addClient(b);
+    fromClient(a, GET_NEXT);
+    fromClient(b, GET_NEXT);
+    expect(forwardToDevice).toHaveBeenCalledTimes(1);
+
+    r.commandDropped(a, GET_NEXT);
+
+    expect(forwardToDevice).toHaveBeenCalledTimes(2);
+    expect(forwardToDevice.mock.calls[1][0]).toBe(b);
+    fromDevice(msg(1));
+    expect(b.received).toEqual([msg(1)]);
+  });
+
+  it('ignores a dropped command that isn’t the leader’s GET_NEXT_MSG', () => {
+    const { r, forwardToDevice, fromClient } = router();
+    const a = client('10.0.0.1');
+    const b = client('10.0.0.2');
+    r.addClient(a);
+    r.addClient(b);
+    fromClient(a, GET_NEXT);
+    fromClient(b, GET_NEXT);
+
+    r.commandDropped(a, Buffer.from([CMD.GET_DEVICE_TIME]));
+    r.commandDropped(b, GET_NEXT);
+
+    expect(forwardToDevice).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('InboxRouter: per-client cursors', () => {
   it('replays the whole cached backlog to a client it has never seen', () => {
     const { r, fromClient, fromDevice } = router();

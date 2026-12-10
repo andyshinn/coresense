@@ -4,6 +4,7 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { type MeshCoreSession, type Models, Protocol } from '@andyshinn/meshcore-ts';
 import { describe } from 'vitest';
 import { bus } from '../../../src/main/events/bus';
+import { stateHolder } from '../../../src/main/state/holder';
 import { meshLockHolder, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import { transportManager } from '../../../src/main/transport/manager';
 import { APP_OWNER, replyRouter } from '../../../src/main/transport/replyRouter';
@@ -109,6 +110,33 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(radio).not.toHaveReceivedCommand('GET_DEVICE_TIME', undefined, { since: 'mark' });
       expect(phone.received).toEqual([]);
       expect(errors).toContainEqual(expect.stringMatching(/dropped a command .* \(radio busy\)/));
+    });
+
+    test('coresense’s channel removal that can’t get its turn is refused, and radio and app still agree', async ({
+      radio,
+      transport,
+    }) => {
+      bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      radio.frameLog.mark('before');
+      // A bridge client holds the turn for 3 s — past the library's 2 s wait
+      // for SET_CHANNEL's ack, so sending it once the turn frees would remove
+      // the slot on the radio while coresense reports the removal failed.
+      const theirs = replyRouter.noteCommand('phone', Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+
+      const removed = app.post(`/api/channels/${encodeURIComponent('ch:Public')}/remove-from-device`);
+      await app.advance(3_000);
+      replyRouter.forget(theirs);
+      await app.advance(10_000);
+
+      expect((await removed).status).not.toBe(200);
+      expect(radio).not.toHaveReceivedCommand('SET_CHANNEL', undefined, { since: 'mark' });
+      expect(radio.state.channels.filter((c) => c.name).map((c) => c.name)).toContain('Public');
+      expect(
+        stateHolder()
+          .getChannels()
+          .find((c) => c.name === 'Public')?.idx,
+      ).toBe(0);
     });
 
     test('a bridge client’s handshake is answered by the radio and coresense keeps working', async ({

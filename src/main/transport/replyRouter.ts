@@ -33,7 +33,8 @@
 //
 // Firmware can drop a reply (its outgoing queue full), and a lost reply would
 // shift every later one onto the wrong command. So the owners take turns
-// (takeTurn): a write waits while anyone else is still owed a reply, and only
+// (takeTurn): a write waits while anyone else is still owed a reply (see
+// blockers() for the one exception, a running contacts stream), and only
 // one owner's commands are ever outstanding — a lost reply can then cost only
 // its own owner, as it would without the bridge. An unanswered command gives
 // up its place after REPLY_TTL_MS. A write that can't get its turn in time is
@@ -68,9 +69,9 @@ export const REPLY_TTL_MS = 4_000;
  *  their own writes well inside it (BLE 15 s, the hub 20 s). */
 const WRITE_GRACE_MS = 30_000;
 /** The longest coresense's write waits for its turn before it is refused:
- *  inside the library's 5 s reply waits, so a command whose waiter already
- *  gave up is never sent. */
-export const APP_TURN_WAIT_MS = 4_000;
+ *  inside the library's shortest reply wait (2 s, an ack-only command such as
+ *  CMD_SET_CHANNEL), so a command whose waiter already gave up is never sent. */
+export const APP_TURN_WAIT_MS = 1_500;
 /** The longest a bridge client's command waits for its turn before the hub
  *  drops it. */
 export const CLIENT_TURN_WAIT_MS = 10_000;
@@ -97,6 +98,11 @@ const MESSAGE_REPLIES: ReadonlySet<number> = new Set([
   RESP.CHANNEL_MSG_RECV_V3,
   RESP.CHANNEL_DATA_RECV,
 ]);
+
+/** Requests whose RESP_SENT tag a PUSH_BINARY_RESPONSE echoes. Other
+ *  RESP_SENTs carry an ack code or another request's tag, which must not
+ *  claim a binary reply. */
+const BINARY_REPLY_CMDS: ReadonlySet<number> = new Set([CMD.SEND_BINARY_REQ, CMD.SEND_ANON_REQ]);
 
 type ReplyShape = 'single' | 'contacts' | 'selfTelemetry';
 
@@ -223,6 +229,29 @@ export class ReplyRouter {
     return this.expectations.some((e) => e.owner !== owner);
   }
 
+  /** The noted commands a write of `frame` by `owner` must wait out:
+   *  - every other owner's, except a running contacts stream: its records
+   *    are told apart by code, so a command whose reply can't be mistaken for
+   *    one (anything but a contacts request or APP_START, which stops the
+   *    stream) can go out meanwhile;
+   *  - for a bridge client's CMD_GET_CONTACT_BY_KEY, any contacts stream, its
+   *    own included: the lookup's RESP_CONTACT can't be told from a streamed
+   *    record, and a lookup left waiting would take the reply of the client's
+   *    next command (and that command's reply hooks with it). coresense's own
+   *    lookups aren't held: its replies have no hooks, so a mix-up within its
+   *    own commands costs nothing here. */
+  private blockers(owner: string, frame: Uint8Array): Expectation[] {
+    this.prune();
+    const cmd = frame[0];
+    const streamSafe = cmd !== CMD.GET_CONTACTS && cmd !== CMD.GET_CONTACT_BY_KEY && cmd !== CMD.APP_START;
+    const lookupWaitsForStreams = owner !== APP_OWNER && cmd === CMD.GET_CONTACT_BY_KEY;
+    return this.expectations.filter((e) => {
+      if (lookupWaitsForStreams && e.shape === 'contacts') return true;
+      if (e.owner === owner) return false;
+      return !(streamSafe && e.shape === 'contacts' && e.started);
+    });
+  }
+
   /** Wait until no owner other than `owner` waits for a reply, then run
    *  `write` in that same turn, so nobody else can write in between. Rejects
    *  with LinkBusyError, without running `write`, if that hasn't happened by
@@ -230,10 +259,12 @@ export class ReplyRouter {
    *  replies owed to different owners are never outstanding at once: a reply
    *  the radio dropped can then only cost its own owner, never shift another
    *  owner's reply onto it. */
-  async takeTurn<T>(owner: string, deadline: number, write: () => T): Promise<T> {
-    while (this.othersWaiting(owner)) {
+  async takeTurn<T>(owner: string, frame: Uint8Array, deadline: number, write: () => T): Promise<T> {
+    for (;;) {
+      const blockers = this.blockers(owner, frame);
+      if (blockers.length === 0) break;
       if (this.now() >= deadline) throw new LinkBusyError();
-      const nextExpiry = Math.min(...this.expectations.filter((e) => e.owner !== owner).map((e) => e.expiresAt));
+      const nextExpiry = Math.min(...blockers.map((e) => e.expiresAt));
       const waitMs = Math.max(1, Math.min(nextExpiry, deadline) - this.now());
       await new Promise<void>((resolve) => {
         const timer = setTimeout(done, waitMs);
@@ -289,14 +320,14 @@ export class ReplyRouter {
     };
     const link: Ports.Transport = {
       send: (bytes) => {
-        if (waiting === 0 && !this.othersWaiting(APP_OWNER)) return write(bytes);
+        if (waiting === 0 && this.blockers(APP_OWNER, bytes).length === 0) return write(bytes);
         waiting += 1;
         // The library started its reply wait when it called us.
         const deadline = this.now() + APP_TURN_WAIT_MS;
         // `turn` settles once the frame is handed to the transport, not once
         // it is written, so later frames can follow it as they always could.
         const turn = queue
-          .then(() => this.takeTurn(APP_OWNER, deadline, () => ({ sent: write(bytes) })))
+          .then(() => this.takeTurn(APP_OWNER, bytes, deadline, () => ({ sent: write(bytes) })))
           .finally(() => {
             waiting -= 1;
           });
@@ -393,7 +424,9 @@ export class ReplyRouter {
     }
     if (done) this.remove(entry);
     else entry.expiresAt = refreshed;
-    if (frame[0] === RESP.SENT && frame.length >= 6) this.rememberTag(frame.subarray(2, 6), entry.owner);
+    if (frame[0] === RESP.SENT && frame.length >= 6 && BINARY_REPLY_CMDS.has(entry.cmd)) {
+      this.rememberTag(frame.subarray(2, 6), entry.owner);
+    }
     if (entry.onReply) {
       try {
         entry.onReply(frame);
