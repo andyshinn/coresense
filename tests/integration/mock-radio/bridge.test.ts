@@ -6,6 +6,7 @@ import { describe } from 'vitest';
 import { bus } from '../../../src/main/events/bus';
 import { meshLockHolder, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import { transportManager } from '../../../src/main/transport/manager';
+import { APP_OWNER, replyRouter } from '../../../src/main/transport/replyRouter';
 import { attachBridgeClient, type BridgeLink, bridgeHub, connectBridgeSession, tapRadio } from '../../support/bridge';
 import { connectApp, DEFAULT_LINK, keyOf, type Mesh, mockRadioTest, PROFILES } from '../../support/mock-radio';
 
@@ -87,6 +88,27 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       // …and the phone is not handed coresense's RESP_SENT in place of its
       // lost reply (pushes still reach it, as they reach everyone).
       expect(phone.received.filter((f) => f[0] < 0x80)).toEqual([]);
+    });
+
+    test('a bridge client’s command that can’t get its turn is dropped, not sent among coresense’s replies', async ({
+      radio,
+      transport,
+    }) => {
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const errors = collectErrors();
+      radio.frameLog.mark('before');
+      // coresense's write still in progress (a slow BLE write): its reply is
+      // due once it lands.
+      replyRouter.noteCommand(APP_OWNER, Uint8Array.from([CMD.GET_BATT_AND_STORAGE]));
+
+      phone.write([CMD.GET_DEVICE_TIME]);
+      await app.advance(11_000);
+
+      expect(radio).not.toHaveReceivedCommand('GET_DEVICE_TIME', undefined, { since: 'mark' });
+      expect(phone.received).toEqual([]);
+      expect(errors).toContainEqual(expect.stringMatching(/dropped a command .* \(radio busy\)/));
     });
 
     test('a bridge client’s handshake is answered by the radio and coresense keeps working', async ({
@@ -419,6 +441,41 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
 
       expect(radio).toHavePushed('SEND_CONFIRMED');
       expect(app.dms(alice).map((m) => [m.body, m.state])).toEqual([['from the phone', 'ack']]);
+    });
+
+    test('a bridge client’s DM to a contact coresense has not synced yet shows once it has', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      // The radio learns Alice after coresense's contact sync, as when a
+      // bridge client adds her.
+      radio.knows(alice);
+      const phone = attachBridgeClient(hub);
+      const text = Buffer.from('hi new friend', 'utf8');
+      const frame = Buffer.alloc(13 + text.length);
+      frame[0] = CMD.SEND_TXT_MSG;
+      frame.writeUInt32LE(1_700_000_000, 3);
+      Buffer.from(alice.publicKey).copy(frame, 7, 0, 6);
+      text.copy(frame, 13);
+
+      phone.write(frame);
+      await app.advance(10_000);
+      expect(phone.receivedOf(RESP.SENT)).toHaveLength(1);
+      expect(alice.messages.map((m) => m.text)).toEqual(['hi new friend']);
+      expect(app.dms(alice)).toEqual([]);
+
+      const refresh = app.post('/api/contacts/refresh');
+      await app.advance(10_000);
+      expect(await refresh).toMatchObject({ status: 200 });
+
+      expect(app.dms(alice).map((m) => [m.body, m.state, m.fromPublicKeyHex ?? 'outgoing'])).toEqual([
+        ['hi new friend', 'ack', 'outgoing'],
+      ]);
     });
 
     test('a bridge client’s DM the radio never accepts leaves no row in coresense', async ({ world, radio, transport }) => {
@@ -826,6 +883,27 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
 
       expect(radio).not.toHaveReceivedCommand('SEND_LOGIN', undefined, { since: 'mark' });
       expect(meshLockHolder()).toBeNull();
+    });
+
+    test('coresense’s binary request’s reply is not handed to bridge clients', async ({ world, radio, transport }) => {
+      const hill = world.repeater({ name: 'Hilltop', password: ADMIN });
+      world.link(radio, hill, DEFAULT_LINK);
+      radio.knows(hill);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = attachBridgeClient(hub);
+      const key = encodeURIComponent(keyOf(hill));
+      const login = app.post(`/api/repeater/${key}/login`, { password: ADMIN });
+      await app.advance(10_000);
+      expect(await login).toMatchObject({ status: 200 });
+
+      const acl = app.post(`/api/repeater/${key}/acl`);
+      await app.advance(10_000);
+
+      expect(await acl).toMatchObject({ status: 200 });
+      expect(radio).toHavePushed('BINARY_RESPONSE');
+      expect(phone.receivedOf(PUSH.BINARY_RESPONSE)).toEqual([]);
+      expect(phone.receivedOf(PUSH.LOGIN_SUCCESS)).toEqual([]);
     });
 
     /** coresense logs in to Hilltop; 50 ms later, before Hilltop answers, a

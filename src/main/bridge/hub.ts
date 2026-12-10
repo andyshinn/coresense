@@ -4,7 +4,7 @@ import type { BridgeStatus, RawPacket, TransportState } from '../../shared/types
 import { bus, emit } from '../events/bus';
 import { child } from '../log';
 import { transportManager } from '../transport/manager';
-import { APP_OWNER, replyRouter, TURN_WAIT_MAX_MS } from '../transport/replyRouter';
+import { APP_OWNER, CLIENT_TURN_WAIT_MS, LinkBusyError, type NotedCommand, replyRouter } from '../transport/replyRouter';
 import { withTimeout } from '../util/async';
 import { BridgeDmMirror } from './dmMirror';
 import { InboxRouter } from './drain';
@@ -63,6 +63,7 @@ export class BridgeHub extends EventEmitter {
     });
     bus.on('packet', this.onPacket);
     bus.on('transportState', this.onTransportState);
+    bus.on('contacts', this.onContacts);
   }
 
   setListeners(opts: {
@@ -137,6 +138,7 @@ export class BridgeHub extends EventEmitter {
     this.meshRequests.close();
     bus.off('packet', this.onPacket);
     bus.off('transportState', this.onTransportState);
+    bus.off('contacts', this.onContacts);
     this.sendQueue = [];
     for (const c of this.clients) {
       try {
@@ -186,6 +188,10 @@ export class BridgeHub extends EventEmitter {
     }
   };
 
+  private onContacts = () => {
+    this.dmMirror.onContacts();
+  };
+
   private onTransportState = (state: TransportState) => {
     const next = state === 'connected';
     if (next !== this.radioConnected) {
@@ -214,26 +220,36 @@ export class BridgeHub extends EventEmitter {
         // …and every command waits until nobody else is owed a reply, so its
         // own reply can't land among theirs. Checked again after the waits:
         // a client that hung up meanwhile gets nothing sent on its behalf.
-        const write = await replyRouter.takeTurn(item.client.id, TURN_WAIT_MAX_MS, () => {
-          const transport = transportManager.getTransport();
-          if (this.closed || !transport || !this.clients.has(item.client)) return null;
-          const mirrorReply = this.dmMirror.onSend(item.payload);
-          const noted = replyRouter.noteCommand(item.client.id, item.payload, (reply) => {
-            meshHold?.onReply(reply);
-            mirrorReply?.(reply);
+        let write: { noted: NotedCommand | null; sending: Promise<void> } | null;
+        try {
+          write = await replyRouter.takeTurn(item.client.id, Date.now() + CLIENT_TURN_WAIT_MS, () => {
+            const transport = transportManager.getTransport();
+            if (this.closed || !transport || !this.clients.has(item.client)) return null;
+            const mirrorReply = this.dmMirror.onSend(item.payload);
+            const noted = replyRouter.noteCommand(item.client.id, item.payload, (reply) => {
+              meshHold?.onReply(reply);
+              mirrorReply?.(reply);
+            });
+            meshHold?.writing();
+            logger.trace(
+              `→ radio ${item.payload.length}B from ${item.client.remoteAddr} cmd=0x${(item.payload[0] ?? 0).toString(16).padStart(2, '0')}`,
+            );
+            let sending: Promise<void>;
+            try {
+              sending = transport.sendBytes(item.payload);
+            } catch (err) {
+              sending = Promise.reject(err);
+            }
+            return { noted, sending };
           });
-          meshHold?.writing();
-          logger.trace(
-            `→ radio ${item.payload.length}B from ${item.client.remoteAddr} cmd=0x${(item.payload[0] ?? 0).toString(16).padStart(2, '0')}`,
-          );
-          let sending: Promise<void>;
-          try {
-            sending = transport.sendBytes(item.payload);
-          } catch (err) {
-            sending = Promise.reject(err);
-          }
-          return { noted, sending };
-        });
+        } catch (err) {
+          if (!(err instanceof LinkBusyError)) throw err;
+          // Sending it now could put its reply among someone else's.
+          meshHold?.release();
+          logger.warn(`dropped ${item.payload.length}B from ${item.client.remoteAddr}: radio link stayed busy`);
+          emit.error(`Bridge: dropped a command from ${item.client.remoteAddr} (radio busy)`);
+          continue;
+        }
         if (!write) {
           meshHold?.release();
           if (!this.closed && this.clients.has(item.client)) this.dropNoRadio(item);

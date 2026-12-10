@@ -1,7 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { type Ports, Protocol, Transports } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APP_OWNER, REPLY_TTL_MS, ReplyRouter } from '../../../../src/main/transport/replyRouter';
+import {
+  APP_OWNER,
+  APP_TURN_WAIT_MS,
+  LinkBusyError,
+  REPLY_TTL_MS,
+  ReplyRouter,
+} from '../../../../src/main/transport/replyRouter';
 import type { RawPacket } from '../../../../src/shared/types';
 
 const { CMD, RESP, PUSH } = Protocol;
@@ -202,7 +208,7 @@ describe('ReplyRouter', () => {
     it('writes at once with nothing else outstanding, or only its own commands', async () => {
       const router = new ReplyRouter();
       note(router, 'phone', [CMD.GET_DEVICE_TIME]);
-      await expect(router.takeTurn('phone', 1000, () => 'written')).resolves.toBe('written');
+      await expect(router.takeTurn('phone', Date.now() + 1000, () => 'written')).resolves.toBe('written');
     });
 
     it('waits until the others’ replies are in', async () => {
@@ -210,7 +216,7 @@ describe('ReplyRouter', () => {
       const router = new ReplyRouter();
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       const write = vi.fn();
-      const waiting = router.takeTurn('phone', 5_000, write);
+      const waiting = router.takeTurn('phone', Date.now() + 5_000, write);
       await vi.advanceTimersByTimeAsync(100);
       expect(write).not.toHaveBeenCalled();
       router.route(packet([RESP.CURR_TIME, 1, 2, 3, 4]));
@@ -223,11 +229,11 @@ describe('ReplyRouter', () => {
       const router = new ReplyRouter();
       note(router, 'tablet', [CMD.GET_DEVICE_TIME]);
       const order: string[] = [];
-      const phone = router.takeTurn('phone', 5_000, () => {
+      const phone = router.takeTurn('phone', Date.now() + 5_000, () => {
         order.push('phone');
         note(router, 'phone', [CMD.GET_DEVICE_TIME]);
       });
-      const app = router.takeTurn(APP_OWNER, 5_000, () => {
+      const app = router.takeTurn(APP_OWNER, Date.now() + 5_000, () => {
         order.push(APP_OWNER);
         note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       });
@@ -240,28 +246,54 @@ describe('ReplyRouter', () => {
       expect(order).toEqual(['phone', APP_OWNER]);
     });
 
-    it('stops waiting after its bound', async () => {
+    it('refuses the write, unwritten, if the others are still owed a reply by its deadline', async () => {
       vi.useFakeTimers();
       const router = new ReplyRouter();
+      // A write still in progress: its reply clock hasn't started.
       note(router, APP_OWNER, [CMD.GET_DEVICE_TIME]);
       const write = vi.fn();
-      void router.takeTurn('phone', 2_000, write);
+      const turn = router.takeTurn('phone', Date.now() + 2_000, write);
+      const outcome = turn.then(
+        () => 'written',
+        (err: unknown) => (err instanceof LinkBusyError ? 'refused' : 'other'),
+      );
       await vi.advanceTimersByTimeAsync(1_999);
       expect(write).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(write).toHaveBeenCalledOnce();
+      expect(await outcome).toBe('refused');
+      expect(write).not.toHaveBeenCalled();
     });
   });
 
-  it('matches a contact lookup’s reply by its key, even in the middle of a stream', () => {
+  it('keeps a lookup in place when a streamed record for the same contact arrives first', () => {
     const router = new ReplyRouter();
     note(router, 'phone', [CMD.GET_CONTACTS]);
-    expect(router.route(packet([RESP.CONTACTS_START, 2, 0, 0, 0]))).toBe('phone');
+    expect(router.route(packet([RESP.CONTACTS_START, 1, 0, 0, 0]))).toBe('phone');
     note(router, 'phone', [CMD.GET_CONTACT_BY_KEY, ...OTHER_KEY]);
-    expect(router.route(packet([RESP.CONTACT, ...SELF_KEY]))).toBe('phone');
+    // The streamed record for that contact, then the end of the stream.
     expect(router.route(packet([RESP.CONTACT, ...OTHER_KEY]))).toBe('phone');
     expect(router.route(packet([RESP.END_OF_CONTACTS, 0, 0, 0, 0]))).toBe('phone');
+    // The lookup's own reply is still due, so the phone keeps the turn…
+    expect(router.othersWaiting(APP_OWNER)).toBe(true);
+    // …and gets it.
+    expect(router.route(packet([RESP.CONTACT, ...OTHER_KEY]))).toBe('phone');
     expect(router.othersWaiting(APP_OWNER)).toBe(false);
+  });
+
+  it('gives a binary response to whoever’s RESP_SENT carried its tag, and an unknown tag to everyone', () => {
+    const router = new ReplyRouter();
+    note(router, APP_OWNER, [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);
+    expect(router.route(packet([RESP.SENT, 0, 7, 7, 7, 7, 0, 0, 0, 0]))).toBe(APP_OWNER);
+    note(router, 'phone', [CMD.SEND_BINARY_REQ, ...OTHER_KEY, 3]);
+    expect(router.route(packet([RESP.SENT, 0, 8, 8, 8, 8, 0, 0, 0, 0]))).toBe('phone');
+
+    expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]))).toBe(APP_OWNER);
+    const theirs = packet([PUSH.BINARY_RESPONSE, 0, 8, 8, 8, 8, 0xaa]);
+    expect(router.route(theirs)).toBe('phone');
+    expect(router.takeWithheld(Uint8Array.from(theirs.bytes))).toBe(true);
+    // A subscription push, or a second push with a spent tag.
+    expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 1, 2, 3, 4, 0xaa]))).toBeNull();
+    expect(router.route(packet([PUSH.BINARY_RESPONSE, 0, 7, 7, 7, 7, 0xaa]))).toBeNull();
   });
 
   it('gives a claimed push to its owner and withholds it from coresense', () => {
@@ -333,6 +365,25 @@ describe('ReplyRouter', () => {
     it('writes in the caller’s turn when nobody else is owed a reply', () => {
       const { inner, outer } = link();
       void outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME]));
+      expect(inner.sent).toHaveLength(1);
+    });
+
+    it('refuses coresense’s write rather than send it once the library has stopped waiting for its reply', async () => {
+      vi.useFakeTimers();
+      const { router, inner, outer } = link();
+      // A bridge client's write still in progress (a slow BLE write).
+      note(router, 'phone', [CMD.GET_CONTACTS]);
+      const outcome = outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME])).then(
+        () => 'sent',
+        (err: unknown) => (err instanceof LinkBusyError ? 'refused' : 'other'),
+      );
+      await vi.advanceTimersByTimeAsync(APP_TURN_WAIT_MS);
+      expect(await outcome).toBe('refused');
+      expect(inner.sent).toEqual([]);
+      expect(router.othersWaiting('phone')).toBe(false);
+      // The next write isn't stuck behind the refused one.
+      router.reset();
+      await outer.send(Uint8Array.from([CMD.GET_DEVICE_TIME]));
       expect(inner.sent).toHaveLength(1);
     });
 

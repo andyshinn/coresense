@@ -18,13 +18,17 @@
 // - CMD_GET_CONTACTS streams RESP_CONTACTS_START, one RESP_CONTACT per contact
 //   and RESP_END_OF_CONTACTS. Firmware writes the contacts from its main loop,
 //   between other commands' replies, so the stream is matched by code rather
-//   than position (a CMD_GET_CONTACT_BY_KEY reply by the key it carries).
+//   than position. A RESP_CONTACT that could be either a streamed record or
+//   the reply to its owner's CMD_GET_CONTACT_BY_KEY is taken as the stream's,
+//   so the lookup keeps its place (until its own reply or its clock runs
+//   out) rather than letting the turn go while a reply is still due.
 //   CMD_APP_START stops a running stream without its END.
 // - CMD_REBOOT / CMD_FACTORY_RESET get no reply (the radio goes away).
 // - The self-telemetry request (CMD_SEND_TELEMETRY_REQ with no pubkey) is
 //   answered with PUSH_TELEMETRY_RESPONSE, the only push that is a reply.
 //
-// Pushes (0x80 and up) are everyone's (but see claim()). A reply with no
+// Pushes (0x80 and up) are everyone's, except a PUSH_BINARY_RESPONSE echoing
+// a RESP_SENT tag, which goes to that request's owner (and see claim()). A reply with no
 // command waiting is everyone's too, as before (fail open).
 //
 // Firmware can drop a reply (its outgoing queue full), and a lost reply would
@@ -32,7 +36,8 @@
 // (takeTurn): a write waits while anyone else is still owed a reply, and only
 // one owner's commands are ever outstanding — a lost reply can then cost only
 // its own owner, as it would without the bridge. An unanswered command gives
-// up its place after REPLY_TTL_MS, which also bounds that wait.
+// up its place after REPLY_TTL_MS. A write that can't get its turn in time is
+// refused (LinkBusyError), never sent late or alongside another owner's.
 //
 // Two consumers read one verdict per frame: the bridge hub (on the packet bus,
 // which every transport publishes a frame on BEFORE handing it to the session)
@@ -62,8 +67,26 @@ export const REPLY_TTL_MS = 4_000;
 /** The clock for a command whose write hasn't completed yet. Transports bound
  *  their own writes well inside it (BLE 15 s, the hub 20 s). */
 const WRITE_GRACE_MS = 30_000;
-/** The longest a write waits for its turn, whatever the others' clocks say. */
-export const TURN_WAIT_MAX_MS = 10_000;
+/** The longest coresense's write waits for its turn before it is refused:
+ *  inside the library's 5 s reply waits, so a command whose waiter already
+ *  gave up is never sent. */
+export const APP_TURN_WAIT_MS = 4_000;
+/** The longest a bridge client's command waits for its turn before the hub
+ *  drops it. */
+export const CLIENT_TURN_WAIT_MS = 10_000;
+/** How long a RESP_SENT's tag is remembered, to give the PUSH_BINARY_RESPONSE
+ *  that echoes it to whoever sent the request. */
+const TAG_TTL_MS = 60_000;
+const TAG_MAX = 64;
+
+/** takeTurn() gave up: another owner was still owed a reply. Nothing was
+ *  written. */
+export class LinkBusyError extends Error {
+  constructor() {
+    super('radio link busy: another client is still owed a reply');
+    this.name = 'LinkBusyError';
+  }
+}
 
 /** Replies that carry a message popped off the radio's queue. coresense
  *  records every message whoever popped it, so these are never withheld. */
@@ -83,16 +106,11 @@ interface Expectation {
   shape: ReplyShape;
   /** A contacts stream whose RESP_CONTACTS_START has arrived. */
   started: boolean;
-  /** CMD_GET_CONTACT_BY_KEY's key: its RESP_CONTACT is told apart from a
-   *  streamed one by the pubkey it carries. */
-  lookupKey: Buffer | null;
   /** The write completed: the reply clock is running. */
   written: boolean;
   expiresAt: number;
   onReply?: (frame: Buffer) => void;
 }
-
-const PUB_KEY_SIZE = 32;
 
 /** A noted command, for `forget` when its write fails. */
 export type NotedCommand = object;
@@ -130,6 +148,8 @@ export class ReplyRouter {
    *  telemetry push from a remote node's. */
   private selfPrefix: Buffer | null = null;
   private waiters = new Set<() => void>();
+  /** RESP_SENT tag (hex) → the owner whose request it answered. */
+  private tags = new Map<string, { owner: string; expiresAt: number }>();
 
   // Looked up per call (not bound once), so a faked clock applies.
   constructor(private readonly now: () => number = () => Date.now()) {}
@@ -145,10 +165,6 @@ export class ReplyRouter {
       cmd: frame[0],
       shape,
       started: false,
-      lookupKey:
-        frame[0] === CMD.GET_CONTACT_BY_KEY && frame.length >= 1 + PUB_KEY_SIZE
-          ? Buffer.from(frame.subarray(1, 1 + PUB_KEY_SIZE))
-          : null,
       written: false,
       expiresAt: this.now() + WRITE_GRACE_MS,
       onReply,
@@ -207,15 +223,16 @@ export class ReplyRouter {
     return this.expectations.some((e) => e.owner !== owner);
   }
 
-  /** Wait until no owner other than `owner` waits for a reply (or
-   *  `maxWaitMs` passed), then run `write` in that same turn, so nobody else
-   *  can write in between. Both sides of the link take turns through it, so
+  /** Wait until no owner other than `owner` waits for a reply, then run
+   *  `write` in that same turn, so nobody else can write in between. Rejects
+   *  with LinkBusyError, without running `write`, if that hasn't happened by
+   *  `deadline` (epoch ms). Both sides of the link take turns through it, so
    *  replies owed to different owners are never outstanding at once: a reply
    *  the radio dropped can then only cost its own owner, never shift another
    *  owner's reply onto it. */
-  async takeTurn<T>(owner: string, maxWaitMs: number, write: () => T): Promise<T> {
-    const deadline = this.now() + maxWaitMs;
-    while (this.othersWaiting(owner) && this.now() < deadline) {
+  async takeTurn<T>(owner: string, deadline: number, write: () => T): Promise<T> {
+    while (this.othersWaiting(owner)) {
+      if (this.now() >= deadline) throw new LinkBusyError();
       const nextExpiry = Math.min(...this.expectations.filter((e) => e.owner !== owner).map((e) => e.expiresAt));
       const waitMs = Math.max(1, Math.min(nextExpiry, deadline) - this.now());
       await new Promise<void>((resolve) => {
@@ -236,6 +253,7 @@ export class ReplyRouter {
    *  nothing written before it will be answered. */
   reset(): void {
     this.expectations = [];
+    this.tags.clear();
     this.lastPacket = null;
     this.lastOwner = null;
     this.withheld = null;
@@ -273,14 +291,15 @@ export class ReplyRouter {
       send: (bytes) => {
         if (waiting === 0 && !this.othersWaiting(APP_OWNER)) return write(bytes);
         waiting += 1;
+        // The library started its reply wait when it called us.
+        const deadline = this.now() + APP_TURN_WAIT_MS;
         // `turn` settles once the frame is handed to the transport, not once
         // it is written, so later frames can follow it as they always could.
-        const turn = queue.then(() =>
-          this.takeTurn(APP_OWNER, TURN_WAIT_MAX_MS, () => {
+        const turn = queue
+          .then(() => this.takeTurn(APP_OWNER, deadline, () => ({ sent: write(bytes) })))
+          .finally(() => {
             waiting -= 1;
-            return { sent: write(bytes) };
-          }),
-        );
+          });
         queue = turn.catch(() => {});
         return turn.then(({ sent }) => sent);
       },
@@ -310,6 +329,16 @@ export class ReplyRouter {
     if (code === undefined) return null;
     if (code === RESP.SELF_INFO && frame.length >= 10) this.selfPrefix = Buffer.from(frame.subarray(4, 10));
     if (code >= 0x80) {
+      if (code === PUSH.BINARY_RESPONSE) {
+        // Echoes its request's RESP_SENT tag; a node's unsolicited push
+        // (telemetry subscriptions) carries none we handed out.
+        if (frame.length < 6) return null;
+        const tag = frame.subarray(2, 6).toString('hex');
+        const sentBy = this.tags.get(tag);
+        if (!sentBy || sentBy.expiresAt <= this.now()) return null;
+        this.tags.delete(tag);
+        return sentBy.owner;
+      }
       if (code !== PUSH.TELEMETRY_RESPONSE) return null;
       // A self-telemetry reply carries this radio's own prefix; a remote
       // node's telemetry is everyone's, like any push.
@@ -327,11 +356,6 @@ export class ReplyRouter {
       return this.answer(stream, frame, false);
     }
     if (code === RESP.CONTACT) {
-      // A lookup's reply carries the key it asked for; firmware writes it
-      // straight away, between a running stream's records.
-      const key = frame.subarray(1, 1 + PUB_KEY_SIZE);
-      const lookup = this.expectations.find((e) => e.lookupKey?.equals(key));
-      if (lookup) return this.answer(lookup, frame, true);
       const stream = this.expectations.find((e) => e.shape === 'contacts' && e.started);
       // Not streaming: the single reply to CMD_GET_CONTACT_BY_KEY.
       if (!stream) return this.answerHead(frame);
@@ -369,6 +393,7 @@ export class ReplyRouter {
     }
     if (done) this.remove(entry);
     else entry.expiresAt = refreshed;
+    if (frame[0] === RESP.SENT && frame.length >= 6) this.rememberTag(frame.subarray(2, 6), entry.owner);
     if (entry.onReply) {
       try {
         entry.onReply(frame);
@@ -377,6 +402,17 @@ export class ReplyRouter {
       }
     }
     return entry.owner;
+  }
+
+  private rememberTag(tag: Buffer, owner: string): void {
+    const now = this.now();
+    for (const [key, t] of this.tags) if (t.expiresAt <= now) this.tags.delete(key);
+    this.tags.set(tag.toString('hex'), { owner, expiresAt: now + TAG_TTL_MS });
+    while (this.tags.size > TAG_MAX) {
+      const oldest = this.tags.keys().next().value;
+      if (oldest === undefined) break;
+      this.tags.delete(oldest);
+    }
   }
 
   private remove(entry: Expectation): void {
