@@ -135,6 +135,11 @@ import { useStore } from '../../src/renderer/lib/store';
 import { DEFAULT_MAP_SETTINGS, type LogEntry, type MapSettings, type TileManifest } from '../../src/shared/types';
 import { TEST_CLIENT as client } from '../support/apiClient';
 
+// MapCanvas registers the worker once, as a side effect of being imported. The
+// imports above already ran it; Vitest clears mock calls before each test, so
+// copy the calls now, before any test starts.
+const workerUrlCallsAtImport = [...setWorkerUrl.mock.calls];
+
 const manifest: TileManifest = {
   missing: false,
   basemap: {
@@ -191,8 +196,8 @@ afterEach(() => {
 describe('MapCanvas on maplibre-gl 6', () => {
   it('registers the Vite-bundled worker when MapCanvas is imported', () => {
     // Without this call the v6 worker 404s and the map stays blank, silently.
-    expect(setWorkerUrl).toHaveBeenCalledTimes(1);
-    const [url] = setWorkerUrl.mock.calls[0];
+    expect(workerUrlCallsAtImport).toHaveLength(1);
+    const [url] = workerUrlCallsAtImport[0];
     expect(url).toContain('maplibre-gl-worker');
     // `?worker&url` goes through Vite's worker pipeline (…?worker_file…); a
     // plain `?url` would ship a worker missing its shared chunk in production.
