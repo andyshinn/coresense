@@ -280,7 +280,7 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
   });
 
   describe('outbound messages', () => {
-    test('a DM sent by a bridge client goes on air and only that client sees it acknowledged', async ({
+    test('a DM sent by a bridge client goes on air and is acknowledged to that client', async ({
       world,
       radio,
       transport,
@@ -301,9 +301,71 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(alice.messages.map((m) => m.text)).toEqual(['from the phone']);
       expect(states).toEqual(['phone-1:sent', 'phone-1:ack']);
       expect(radio).toHavePushed('SEND_CONFIRMED');
-      // The bridge mirrors only channel sends into coresense; a client's DM is
-      // not shown there.
-      expect(app.dms(alice)).toEqual([]);
+    });
+
+    // coresense gap (intended behaviour decided by the user): a DM a bridge
+    // client sends should show in coresense's conversation with that contact,
+    // as one of this radio's own outgoing messages — coresense controls how it
+    // displays data, and bridge clients' channel posts already show there (see
+    // below). Today the hub mirrors only SEND_CHAN_TXT_MSG into coresense
+    // (drain.ts synthesizeChannelSend / emitLocalEcho); a client's
+    // SEND_TXT_MSG goes on air but coresense stores nothing.
+    test.fails('a DM sent by a bridge client shows in coresense’s conversation with that contact', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = await connectBridgeSession(hub);
+
+      await phone.session.sendDmText(keyOf(alice), 'from the phone', 'phone-1');
+      await app.advance(10_000);
+
+      expect(alice.messages.map((m) => m.text)).toEqual(['from the phone']);
+      const rows = app.dms(alice);
+      expect(bodies(rows)).toEqual(['from the phone']);
+      // Outgoing, from this radio — not a message from Alice.
+      expect(rows[0].fromPublicKeyHex).toBeUndefined();
+    });
+
+    // Intended (decided by the user): coresense's own channel posts and DMs are
+    // NOT sent to bridge clients. The official MeshCore client has no good way
+    // to show messages its radio sent on someone else's behalf, so the hub
+    // mirrors nothing of coresense's sends — unlike a bridge client's channel
+    // posts, which are mirrored to coresense and the other clients.
+    test('coresense’s own channel posts and DMs are not sent to bridge clients', async ({ world, radio, transport }) => {
+      const hill = world.repeater({ name: 'Hilltop' });
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, hill, DEFAULT_LINK);
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const hub = bridgeHub();
+      const app = await connectApp(tapRadio(transport));
+      const phone = await connectBridgeSession(hub, { appName: 'phone' });
+      const tablet = await connectBridgeSession(hub, { appName: 'tablet' });
+      const promptsBefore = [phone, tablet].map((c) => c.link.receivedOf(PUSH.MSG_WAITING).length);
+
+      const post = await app.send('ch:Public', 'post from coresense');
+      const dm = await app.send(keyOf(alice), 'dm from coresense');
+      await app.advance(10_000);
+
+      expect([post.status, dm.status]).toEqual([200, 200]);
+      // They went out (and Hilltop relayed the post back within earshot)…
+      expect(alice.channelMessages.map((m) => m.message)).toEqual(['post from coresense']);
+      expect(alice.messages.map((m) => m.text)).toEqual(['dm from coresense']);
+      expect(bodies(app.channelMessages('Public'))).toEqual(['post from coresense']);
+      expect(bodies(app.dms(alice))).toEqual(['dm from coresense']);
+      // …but no bridge client was handed either one, or prompted to drain.
+      for (const [i, client] of [phone, tablet].entries()) {
+        expect(framesOf(client.link, [...DM_FRAMES, ...CHANNEL_FRAMES])).toBe(0);
+        expect(client.link.receivedOf(PUSH.MSG_WAITING)).toHaveLength(promptsBefore[i]);
+        expect(clientRows(client.session, 'ch:Public')).toEqual([]);
+        expect(clientRows(client.session, keyOf(alice))).toEqual([]);
+      }
     });
 
     // coresense bug: the hub writes a bridge client's commands on the same link
@@ -339,6 +401,8 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       expect(app.dms(bob).map((m) => m.state)).not.toContain('ack');
     });
 
+    // Intended: a bridge client's channel post shows in coresense (as this
+    // radio's own outgoing post) and in the other bridge clients.
     test('a channel post from a bridge client goes on air once, shows in coresense once and reaches the other client', async ({
       world,
       radio,
