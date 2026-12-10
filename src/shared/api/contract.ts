@@ -9,6 +9,7 @@ import type {
   RepeaterNeighboursPage,
   RepeaterOwnerInfo,
   RepeaterTrace,
+  UiState,
   UpdateState,
   WifiRadio,
 } from '../types';
@@ -153,6 +154,11 @@ export interface ApiKeyPresenceResponse {
 
 export interface PushChannelResponse extends OkResponse {
   idx: number;
+}
+
+/** PUT /api/settings/packet-log: the settings main now applies. */
+export interface PacketLogSettingsResponse extends OkResponse {
+  packetLog: UiState['packetLog'];
 }
 
 export interface SendMessageResponse extends OkResponse {

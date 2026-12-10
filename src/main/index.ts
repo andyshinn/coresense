@@ -26,6 +26,7 @@ import type { BridgeStatus } from '../shared/types';
 import { applyAboutPanel } from './about';
 import { getApiKey } from './api/middleware/auth';
 import { blockingStore } from './blocking/store';
+import { closeWithin } from './bootstrap/closeWithin';
 import { finishQuit } from './bootstrap/finishQuit';
 import { type BridgeHandle, startBridge } from './bridge';
 import { buildMdnsServices, type MdnsHandle, startMdns } from './bridge/mdns';
@@ -50,12 +51,14 @@ import { transportManager } from './transport/manager';
 import { ownBridgeRefusal } from './transport/ownBridge';
 import { installStartupTransport } from './transport/select';
 import { startUpdates } from './updates/wiring';
-import { withTimeout } from './util/async';
 import { isQuitConfirmed, shouldDeferQuit } from './window/quit';
 import { getMainWindow, setMainWindow } from './window/registry';
 import { flushWindowState, loadWindowState, trackWindow } from './window/state';
 
 const SHUTDOWN_BLE_TIMEOUT_MS = 5000;
+// Per server handle (mDNS, HTTP/WS, bridge). Each normally closes at once; the
+// bound keeps a hung one from eating the time the flushes after it need.
+const SHUTDOWN_CLOSE_TIMEOUT_MS = 3000;
 const SHUTDOWN_LOG_FLUSH_TIMEOUT_MS = 1000;
 // Well above the BLE bound plus the flushes, which normally take milliseconds.
 const SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -590,16 +593,22 @@ function takeClosables(): Array<[label: string, handle: { close(): Promise<unkno
 }
 
 async function shutdown() {
-  const tasks = takeClosables().map(([label, handle]) => settle(`${label} close`, handle.close()));
-
-  // Transport shutdown releases noble's native CBCentralManager so the
-  // Electron process can terminate on macOS. Race against a timeout in case
-  // a flaky peripheral makes disconnect hang.
-  tasks.push(
-    settle('transport shutdown', withTimeout(transportManager.shutdown(), SHUTDOWN_BLE_TIMEOUT_MS, 'transport shutdown')),
+  // Every close is bounded, so the flushes below run even when one hangs
+  // (finishQuit's overall timeout would otherwise abandon them).
+  await closeWithin(
+    [
+      ...takeClosables().map(([label, handle]) => ({
+        label: `${label} close`,
+        close: () => handle.close(),
+        timeoutMs: SHUTDOWN_CLOSE_TIMEOUT_MS,
+      })),
+      // Transport shutdown releases noble's native CBCentralManager so the
+      // Electron process can terminate on macOS. Bounded in case a flaky
+      // peripheral makes disconnect hang.
+      { label: 'transport shutdown', close: () => transportManager.shutdown(), timeoutMs: SHUTDOWN_BLE_TIMEOUT_MS },
+    ],
+    (label, err) => log.warn(`${label} failed: ${errorMessage(err)}`),
   );
-
-  await Promise.all(tasks);
   // Contacts/channels persistence and the search-index rebuild are coalesced,
   // so a quit landing inside a coalesce window would drop the last change.
   // Settle it before the settings queue is drained below.

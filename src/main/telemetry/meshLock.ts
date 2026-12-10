@@ -22,6 +22,12 @@
 // release hands the lock straight to the oldest waiter, so a user's request
 // racing the hand-over still gets its 409 rather than slipping in between.
 //
+// A bridge client's mesh requests take it too, as 'bridge' (bridge/
+// meshRequests.ts): the client shares this radio's one pending slot. Like
+// subscriptions they queue, since the companion protocol has no "busy" answer
+// to give the client, and they hold the lock until the radio pushes the
+// request's reply or its own estimate of the round trip runs out.
+//
 // Not covered: the library's own background traffic. CLI and trace are covered although firmware doesn't clear the
 // pending slot for them: through meshcore-ts 0.8.x every RESP_SENT is offered
 // to the admin FIFO first, so a CLI send or a trace racing a telemetry request
@@ -37,7 +43,8 @@ export type MeshLockOwner =
   | 'owner'
   | 'cli'
   | 'trace'
-  | 'subscribe';
+  | 'subscribe'
+  | 'bridge';
 
 export interface MeshLockHolder {
   owner: MeshLockOwner;

@@ -84,7 +84,9 @@ export function normalizeNodeConsole(v: unknown): UiState['nodeConsole'] {
 }
 
 const packetLogEqual = (a: UiState['packetLog'], b: UiState['packetLog']) =>
-  a.liveBufferSize === b.liveBufferSize && a.storedHistorySize === b.storedHistorySize;
+  a.liveBufferSize === b.liveBufferSize &&
+  a.storedHistorySize === b.storedHistorySize &&
+  a.hideSensitive === b.hideSensitive;
 
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a === b) return true;

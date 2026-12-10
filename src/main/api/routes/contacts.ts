@@ -6,8 +6,9 @@ import {
   favouriteBodySchema,
   telemetryPermsSchema,
 } from '../../../shared/api/schemas';
-import { pubkeyFromKey } from '../../../shared/conversationKey';
+import { contactKey, pubkeyFromKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
+import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { protocolSession } from '../../protocol';
 import { fetchAdvertPath } from '../../state/advertPath';
 import { refreshContacts } from '../../state/contactRefresh';
@@ -29,8 +30,15 @@ export function registerContactRoutes(api: Hono): void {
     return c.json({ ok: true });
   });
   api.delete('/api/contacts/:key', async (c) => {
-    const key = c.req.param('key');
-    const pubkey = pubkeyFromKey(key);
+    // The path may hold `c:<pubkey>` or a bare pubkey, in any case (the radio
+    // command takes either). The radio gets the canonical lowercase pubkey;
+    // locally, every contact and conversation whose KEY names this node
+    // (ignoring case) goes, so the removal and the history clear hit wherever
+    // they are stored. Matched on the key, never on a contact's publicKeyHex,
+    // which a PUT can set independently of it.
+    const pubkey = pubkeyFromKey(c.req.param('key')).toLowerCase();
+    const canonical = contactKey(pubkey);
+    const sameNode = (key: string) => key.toLowerCase() === canonical;
     // Tell the radio to drop the contact first (CMD_REMOVE_CONTACT). Strict: if
     // the radio op fails (disconnected, not on radio) we leave local state alone
     // so the app and radio can't desync — a local-only delete would just resync
@@ -41,8 +49,15 @@ export function registerContactRoutes(api: Hono): void {
       return fail503(c, err);
     }
     const holder = stateHolder();
-    holder.removeContact(key);
+    holder.setContacts(holder.getContacts().filter((x) => !sameNode(x.key)));
     emit.contacts(holder.getContacts());
+    // "Remove (clears history)": the DMs go too, tombstoned so a late
+    // re-delivery can't bring one back. "Remove from radio" below keeps them.
+    // Read from the messages table, not the contact list: the library's
+    // contact update during the radio call may already have replaced that.
+    for (const key of holder.conversationKeysIgnoringCase(canonical)) {
+      announceDeletedMessages(key, holder.clearConversation(key));
+    }
     return c.json({ ok: true });
   });
 
@@ -194,6 +209,8 @@ export function registerContactRoutes(api: Hono): void {
   api.post('/api/discovered-contacts/clear', (c) => {
     discoveredStore.clearDiscoveredOnly();
     const holder = stateHolder();
+    // Removed contacts with kept DMs are indexed under their discovered name.
+    holder.invalidateConversationsIndex();
     emit.discovered(discoveredStore.list(holder.getBlockRules()));
     return c.json({ ok: true });
   });

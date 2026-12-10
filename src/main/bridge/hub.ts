@@ -4,8 +4,11 @@ import type { BridgeStatus, RawPacket, TransportState } from '../../shared/types
 import { bus, emit } from '../events/bus';
 import { child } from '../log';
 import { transportManager } from '../transport/manager';
+import { APP_OWNER, CLIENT_TURN_WAIT_MS, LinkBusyError, type NotedCommand, replyRouter } from '../transport/replyRouter';
 import { withTimeout } from '../util/async';
+import { BridgeDmMirror } from './dmMirror';
 import { InboxRouter } from './drain';
+import { BridgeMeshRequests } from './meshRequests';
 
 const logger = child('bridge:hub');
 const inboxLogger = child('bridge:inbox');
@@ -45,6 +48,9 @@ export class BridgeHub extends EventEmitter {
   private mdnsServiceName: string | null = null;
   private portConflict: string | null = null;
   private readonly inboxRouter: InboxRouter;
+  private readonly meshRequests = new BridgeMeshRequests({ warn: (msg) => logger.warn(msg) });
+  private readonly dmMirror = new BridgeDmMirror({ debug: (msg) => logger.debug(msg) });
+  private closed = false;
 
   constructor() {
     super();
@@ -57,6 +63,7 @@ export class BridgeHub extends EventEmitter {
     });
     bus.on('packet', this.onPacket);
     bus.on('transportState', this.onTransportState);
+    bus.on('contacts', this.onContacts);
   }
 
   setListeners(opts: {
@@ -127,8 +134,11 @@ export class BridgeHub extends EventEmitter {
   }
 
   close(): void {
+    this.closed = true;
+    this.meshRequests.close();
     bus.off('packet', this.onPacket);
     bus.off('transportState', this.onTransportState);
+    bus.off('contacts', this.onContacts);
     this.sendQueue = [];
     for (const c of this.clients) {
       try {
@@ -144,14 +154,31 @@ export class BridgeHub extends EventEmitter {
   private onPacket = (p: RawPacket) => {
     const buf = Buffer.from(p.bytes);
     const code = buf[0] ?? 0;
+    // Whose command this frame answers (null: a push, or nobody's). Routing
+    // also keeps a client's reply away from coresense's session.
+    let owner = replyRouter.route(p);
+    if (owner === null) {
+      // A mesh request's reply push belongs to whoever holds the lock for it.
+      const pushOwner = this.meshRequests.pushOwner(buf);
+      if (pushOwner !== null) {
+        replyRouter.claim(p, pushOwner);
+        owner = pushOwner;
+      }
+    }
+    this.meshRequests.onFrame(buf);
+    this.dmMirror.onFrame(buf);
     if (this.inboxRouter.handleDeviceFrame(code, buf) === 'consumed') {
       return;
     }
-    if (this.clients.size === 0) return;
+    // A reply goes to whoever asked: coresense's own are none of the clients'
+    // business, and one client's would be taken by another as its own.
+    if (owner === APP_OWNER) return;
+    const targets = owner === null ? [...this.clients] : [...this.clients].filter((c) => c.id === owner);
+    if (targets.length === 0) return;
     logger.trace(
-      `radio → fanout ${buf.length}B kind=${p.kind} code=0x${code.toString(16).padStart(2, '0')} clients=${this.clients.size}`,
+      `radio → fanout ${buf.length}B kind=${p.kind} code=0x${code.toString(16).padStart(2, '0')} clients=${targets.length}`,
     );
-    for (const client of this.clients) {
+    for (const client of targets) {
       try {
         client.send(buf);
       } catch (err) {
@@ -161,11 +188,17 @@ export class BridgeHub extends EventEmitter {
     }
   };
 
+  private onContacts = () => {
+    this.dmMirror.onContacts();
+  };
+
   private onTransportState = (state: TransportState) => {
     const next = state === 'connected';
     if (next !== this.radioConnected) {
       this.radioConnected = next;
       if (next) this.inboxRouter.reset();
+      // A request the old link carried will never be answered.
+      this.meshRequests.reset();
       this.emit('statusChanged');
     }
   };
@@ -177,18 +210,58 @@ export class BridgeHub extends EventEmitter {
       while (this.sendQueue.length > 0) {
         const item = this.sendQueue.shift();
         if (!item) break;
-        const transport = transportManager.getTransport();
-        if (!transport) {
-          logger.warn(`no radio attached; dropped ${item.payload.length}B from ${item.client.remoteAddr}`);
-          emit.error(`Bridge: dropped ${item.payload.length} bytes from ${item.client.remoteAddr} (no radio)`);
+        if (!this.clients.has(item.client)) continue;
+        if (!transportManager.getTransport()) {
+          this.dropNoRadio(item);
+          continue;
+        }
+        // A mesh request waits its turn for the radio's one pending slot…
+        const meshHold = await this.meshRequests.acquire(item.payload, item.client.id);
+        // …and every command waits until nobody else is owed a reply, so its
+        // own reply can't land among theirs. Checked again after the waits:
+        // a client that hung up meanwhile gets nothing sent on its behalf.
+        let write: { noted: NotedCommand | null; sending: Promise<void> } | null;
+        try {
+          write = await replyRouter.takeTurn(item.client.id, item.payload, Date.now() + CLIENT_TURN_WAIT_MS, () => {
+            const transport = transportManager.getTransport();
+            if (this.closed || !transport || !this.clients.has(item.client)) return null;
+            const mirrorReply = this.dmMirror.onSend(item.payload);
+            const noted = replyRouter.noteCommand(item.client.id, item.payload, (reply) => {
+              meshHold?.onReply(reply);
+              mirrorReply?.(reply);
+            });
+            meshHold?.writing();
+            logger.trace(
+              `→ radio ${item.payload.length}B from ${item.client.remoteAddr} cmd=0x${(item.payload[0] ?? 0).toString(16).padStart(2, '0')}`,
+            );
+            let sending: Promise<void>;
+            try {
+              sending = transport.sendBytes(item.payload);
+            } catch (err) {
+              sending = Promise.reject(err);
+            }
+            return { noted, sending };
+          });
+        } catch (err) {
+          if (!(err instanceof LinkBusyError)) throw err;
+          // Sending it now could put its reply among someone else's.
+          meshHold?.release();
+          logger.warn(`dropped ${item.payload.length}B from ${item.client.remoteAddr}: radio link stayed busy`);
+          emit.error(`Bridge: dropped a command from ${item.client.remoteAddr} (radio busy)`);
+          this.inboxRouter.commandDropped(item.client, item.payload);
+          continue;
+        }
+        if (!write) {
+          meshHold?.release();
+          if (!this.closed && this.clients.has(item.client)) this.dropNoRadio(item);
           continue;
         }
         try {
-          logger.trace(
-            `→ radio ${item.payload.length}B from ${item.client.remoteAddr} cmd=0x${(item.payload[0] ?? 0).toString(16).padStart(2, '0')}`,
-          );
-          await withTimeout(transport.sendBytes(item.payload), SEND_ITEM_TIMEOUT_MS, 'hub send-worker');
+          await withTimeout(write.sending, SEND_ITEM_TIMEOUT_MS, 'hub send-worker');
+          replyRouter.written(write.noted);
         } catch (err) {
+          replyRouter.forget(write.noted);
+          meshHold?.release();
           logger.warn(`radio send failed for ${item.client.remoteAddr}: ${errorMessage(err)}`);
           emit.error(`Bridge: send to radio failed for ${item.client.remoteAddr}: ${errorMessage(err)}`);
         }
@@ -196,5 +269,11 @@ export class BridgeHub extends EventEmitter {
     } finally {
       this.workerRunning = false;
     }
+  }
+
+  private dropNoRadio(item: QueuedSend): void {
+    logger.warn(`no radio attached; dropped ${item.payload.length}B from ${item.client.remoteAddr}`);
+    emit.error(`Bridge: dropped ${item.payload.length} bytes from ${item.client.remoteAddr} (no radio)`);
+    this.inboxRouter.commandDropped(item.client, item.payload);
   }
 }

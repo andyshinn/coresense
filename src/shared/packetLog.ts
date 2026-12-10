@@ -2,8 +2,9 @@ import { clampFiniteInt } from './math';
 import { DEFAULT_PACKET_LOG_SETTINGS, PACKET_LOG_BOUNDS, type UiState } from './types';
 
 /**
- * Clamp a persisted packetLog retention config into PACKET_LOG_BOUNDS before
- * it's used to size a disk write or a `recent()` read. Settings persist to a
+ * Normalise a persisted packetLog config. The retention sizes are clamped into
+ * PACKET_LOG_BOUNDS before they size a disk write or a `recent()` read, and
+ * `hideSensitive` is coerced to a boolean. Settings persist to a
  * hand-editable ui-state.json — the renderer's slider clamps on the way in,
  * but a corrupted or manually-edited file (e.g. a huge storedHistorySize)
  * would otherwise drive unbounded disk growth or a full-table read into main
@@ -15,7 +16,7 @@ import { DEFAULT_PACKET_LOG_SETTINGS, PACKET_LOG_BOUNDS, type UiState } from './
  * the SQLite packet store. Normalising only at the use sites left main holding,
  * serving and re-broadcasting the raw value, which the renderer then read.
  */
-export function clampRetention(packetLog: Partial<UiState['packetLog']> | null | undefined): UiState['packetLog'] {
+export function normalizePacketLog(packetLog: Partial<UiState['packetLog']> | null | undefined): UiState['packetLog'] {
   // mergeDefaults keeps a stored `"packetLog": null` as null. Tolerate it here
   // rather than throwing: this runs in the snapshot route on every launch.
   return {
@@ -31,5 +32,8 @@ export function clampRetention(packetLog: Partial<UiState['packetLog']> | null |
       PACKET_LOG_BOUNDS.storedHistorySize.max,
       DEFAULT_PACKET_LOG_SETTINGS.storedHistorySize,
     ),
+    // Only a real `true` turns it on: a garbage value can't flip a privacy
+    // setting the user never chose.
+    hideSensitive: packetLog?.hideSensitive === true,
   };
 }

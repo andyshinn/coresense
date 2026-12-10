@@ -89,7 +89,10 @@ interface MessageRow {
 }
 
 interface ConversationRow {
-  kind: 'channel' | 'contact';
+  /** 'dm-history' rows are former contacts that still have DMs (see
+   *  rebuildConversationsIndex): they feed sender expansion only and are never
+   *  returned as conversation hits. */
+  kind: 'channel' | 'contact' | 'dm-history';
   key: string;
   name: string;
   pk_prefix: string;
@@ -117,9 +120,12 @@ export interface SearchBlockContext {
   regexCache: Map<string, RegExp>;
 }
 
-const CONVERSATION_SQL = `SELECT kind, key, name, pk_prefix, contact_kind, bm25(conversations_fts) AS score
+/** Conversation-index rows of the given kinds; each kind set gets its own
+ *  50-row budget, so hidden 'dm-history' rows can't crowd out visible hits. */
+const conversationSql = (kinds: readonly ConversationRow['kind'][]) =>
+  `SELECT kind, key, name, pk_prefix, contact_kind, bm25(conversations_fts) AS score
        FROM conversations_fts
-       WHERE conversations_fts MATCH ?
+       WHERE conversations_fts MATCH ? AND kind IN (${kinds.map((k) => `'${k}'`).join(', ')})
        ORDER BY bm25(conversations_fts) ASC
        LIMIT 50`;
 
@@ -134,10 +140,15 @@ const SNIPPET_END = '\u{1F539}END\u{1F539}';
 /** Conversation hits, keyed by conversation key. Two passes: forward match on
  *  name + pk_prefix, then a separate pass on pk_suffix_rev for hex tokens.
  *  Results are merged by key with the better (more negative) score winning. */
-function searchConversations(db: DatabaseSync, built: MatchExpression): Map<string, ConversationRow> {
+function searchConversations(
+  db: DatabaseSync,
+  built: MatchExpression,
+  kinds: readonly ConversationRow['kind'][],
+): Map<string, ConversationRow> {
   const byKey = new Map<string, ConversationRow>();
+  const sql = conversationSql(kinds);
   const merge = (match: string) => {
-    for (const r of all<ConversationRow>(db.prepare(CONVERSATION_SQL), match)) {
+    for (const r of all<ConversationRow>(db.prepare(sql), match)) {
       const prev = byKey.get(r.key);
       if (!prev || r.score < prev.score) byKey.set(r.key, r);
     }
@@ -286,7 +297,9 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
   const msgKinds = categories.filter((c) => c === 'channel' || c === 'dm');
 
   // ---- Conversation hits (run first; feeds the sender-union) -------------
-  const convoByKey = searchConversations(db, built);
+  const convoByKey = searchConversations(db, built, ['channel', 'contact']);
+  // Searched apart, with a budget of its own, because these are never hits.
+  const historyByKey = searchConversations(db, built, ['dm-history']);
 
   // Pubkeys of matched *contact* conversations — these become the sender
   // expansion. A search for "Alice" pulls every message where she's the
@@ -296,9 +309,12 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
   // category filter below: sender-expansion is part of the message ('dm') leg,
   // not the Contacts section. So searching "Alice" with the dm category on still
   // surfaces her DMs even when the Contacts section itself is hidden.
+  //
+  // A removed contact whose DMs were kept ('dm-history') expands the same way,
+  // so its history stays reachable by name after "Remove from radio".
   const senderPks: string[] = [];
-  for (const r of convoByKey.values()) {
-    if (r.kind === 'contact' && isContactKey(r.key)) senderPks.push(pubkeyFromKey(r.key));
+  for (const r of [...convoByKey.values(), ...historyByKey.values()]) {
+    if (r.kind !== 'channel' && isContactKey(r.key)) senderPks.push(pubkeyFromKey(r.key));
   }
 
   // ---- Message hits + true total (drives Load more) -----------------------
@@ -328,7 +344,9 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
   // ---- Conversation section ------------------------------------------------
   const matchCountByKey = matchCountsByKey(db, built.match);
   const conversations: ConversationHit[] = [...convoByKey.values()]
-    .filter((r) => (r.kind === 'channel' ? showChannels : showContacts))
+    .filter((r): r is ConversationRow & { kind: ConversationHit['kind'] } =>
+      r.kind === 'channel' ? showChannels : r.kind === 'contact' && showContacts,
+    )
     .sort((a, b) => a.score - b.score)
     .map((r) => ({
       key: r.key,
@@ -349,6 +367,13 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
 
 // Wipes and repopulates conversations_fts from the current channel/contact
 // set. Cheap: even hundreds of conversations are a single transaction.
+//
+// Also indexes, as 'dm-history', every node that is no longer a contact but
+// still has DMs stored under its contact key — "Remove from radio" keeps the
+// history, and the node stays in the discovered pool, which is where its name
+// comes from. Those rows only let a name (or key) search pull in the node's
+// DMs; they are not conversation hits. A node "Remove (clears history)"
+// deleted has no DMs left, so it drops out on the next rebuild.
 export function rebuildConversationsIndex(snapshot: { channels: Channel[]; contacts: Contact[] }): void {
   const db = openDb();
   const ins = db.prepare(
@@ -363,9 +388,23 @@ export function rebuildConversationsIndex(snapshot: { channels: Channel[]; conta
     for (const ch of snapshot.channels) {
       ins.run('channel', ch.key, ch.name, '', '', '');
     }
+    const contactKeys = new Set<string>();
     for (const c of snapshot.contacts) {
       const pk = c.publicKeyHex.toLowerCase();
+      contactKeys.add(c.key.toLowerCase());
       ins.run('contact', c.key, c.name, pk.slice(0, 16), reverseStr(pk.slice(-16)), c.kind);
+    }
+    // One messages_by_key_ts probe per discovered node.
+    const formerContacts = all<{ key: string; name: string }>(
+      db.prepare(
+        `SELECT 'c:' || lower(d.pubkey) AS key, d.name AS name FROM discovered_contacts d
+         WHERE EXISTS (SELECT 1 FROM messages m WHERE m.key = 'c:' || lower(d.pubkey))`,
+      ),
+    );
+    for (const f of formerContacts) {
+      if (contactKeys.has(f.key)) continue;
+      const pk = pubkeyFromKey(f.key);
+      ins.run('dm-history', f.key, f.name, pk.slice(0, 16), reverseStr(pk.slice(-16)), '');
     }
   });
 }

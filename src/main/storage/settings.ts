@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import { conversationKind } from '../../shared/conversationKey';
 import { errorMessage } from '../../shared/errors';
 import type { MacroTemplate } from '../../shared/macros/types';
-import { clampRetention } from '../../shared/packetLog';
+import { normalizePacketLog } from '../../shared/packetLog';
 import { normalizeConnectionSettings } from '../../shared/silentRadio';
 import {
   type AppSettings,
@@ -205,7 +205,7 @@ export const settingsStore = {
     const merged = mergeDefaults(readJson(FILES.ui, isPlainObject), DEFAULT_UI_STATE);
     // mergeDefaults passes a stored `"packetLog": null` (or out-of-range numbers
     // from a hand edit) straight through, and the renderer reads it unguarded.
-    merged.packetLog = clampRetention(merged.packetLog);
+    merged.packetLog = normalizePacketLog(merged.packetLog);
     // Retired fields (see stripRetired). Strip them and rewrite the file once.
     //  - drafts: loadDrafts() has already lifted these into drafts.json by now
     //    — holder constructs in that order.

@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
-import { draftBodySchema, uiStateBodySchema } from '../../../shared/api/schemas';
-import { clampRetention } from '../../../shared/packetLog';
+import type { PacketLogSettingsResponse } from '../../../shared/api/contract';
+import { draftBodySchema, packetLogPatchSchema, uiStateBodySchema } from '../../../shared/api/schemas';
+import { normalizePacketLog } from '../../../shared/packetLog';
 import type { StateSnapshot, UiState } from '../../../shared/types';
 import { macrosStore } from '../../macros/store';
 import { nodeCacheSnapshot } from '../../node/nodeCache';
@@ -24,7 +25,7 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
   api.get('/api/state/snapshot', async (c) => {
     const t = transportManager.getState();
     const holder = stateHolder();
-    const retention = clampRetention(holder.getUiState().packetLog);
+    const retention = normalizePacketLog(holder.getUiState().packetLog);
     const payload: StateSnapshot = {
       capabilities: buildCapabilities(deps),
       bridge: bridgeStatus(),
@@ -64,19 +65,31 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
 
   api.put('/api/ui-state', async (c) => {
     const body = await readJson(c, uiStateBodySchema);
-    // Retention sizes main's packets-table prune and is synced to every client,
-    // so never store or fan out a missing/garbage value a client sent. A client
-    // that predates packetLog omits it entirely; keep the current retention rather
-    // than resetting it to defaults (an explicit null still normalises to defaults).
+    // packetLog is main's: it sizes the packets-table prune and decides what the
+    // Packet Log may record at all (hideSensitive). Clients PUT their whole
+    // UiState on any change, often carrying a packetLog that is stale or that
+    // the user never confirmed, so this route keeps main's and only
+    // PUT /api/settings/packet-log changes it.
+    const holder = stateHolder();
+    const next: UiState = { ...body, packetLog: holder.getUiState().packetLog };
+    commit.uiState(next);
+    return c.json({ ok: true });
+  });
+
+  // The Packet Log settings, patched field by field: a client sends only what
+  // its user edited, so a concurrent change to another field from another
+  // window survives. Answers with the normalised result, which is what the
+  // client adopts; every client also gets it in the uiState broadcast.
+  api.put('/api/settings/packet-log', async (c) => {
+    const patch = await readJson(c, packetLogPatchSchema);
     const holder = stateHolder();
     const current = holder.getUiState().packetLog;
-    const packetLog = body.packetLog === undefined ? current : clampRetention(body.packetLog);
-    const next: UiState = { ...body, packetLog };
-    commit.uiState(next);
+    const packetLog = normalizePacketLog({ ...current, ...patch });
+    commit.uiState({ ...holder.getUiState(), packetLog });
     // A smaller stored history takes effect now. At 0 nothing is inserted, so
     // without this the old rows would linger and come back if it's raised again.
     if (packetLog.storedHistorySize < current.storedHistorySize) packetStore.prune(packetLog.storedHistorySize);
-    return c.json({ ok: true });
+    return c.json({ ok: true, packetLog } satisfies PacketLogSettingsResponse);
   });
 
   // Composer drafts, one key at a time. Deliberately NOT part of the UiState

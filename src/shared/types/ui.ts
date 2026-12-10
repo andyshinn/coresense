@@ -67,7 +67,10 @@ export interface UiState {
   packetLogFilter: { source: 'both' | 'rf' | 'ble' };
   // Packet log retention. liveBufferSize = packets kept in memory / shown.
   // storedHistorySize = packets persisted on disk (0 = off).
-  packetLog: { liveBufferSize: number; storedHistorySize: number };
+  // hideSensitive = keep the radio's private-key reply, DMs and private-channel
+  // traffic out of the log entirely: neither stored nor sent to the live list
+  // (see src/main/packetLog/sensitive.ts).
+  packetLog: { liveBufferSize: number; storedHistorySize: number; hideSensitive: boolean };
   /** Selected window in the channel rail's Activity section. Global rather than
    *  per-channel: it is a reading habit, and a per-channel map would grow one
    *  entry per channel ever opened. */
@@ -129,7 +132,7 @@ export const PACKET_LOG_BOUNDS = {
  *  the pane's height so the cards never vanish entirely. */
 export const NODE_CONSOLE_HEIGHT = { min: 160, max: 640, default: 360 } as const;
 
-export const DEFAULT_PACKET_LOG_SETTINGS = { liveBufferSize: 2_000, storedHistorySize: 20_000 };
+export const DEFAULT_PACKET_LOG_SETTINGS = { liveBufferSize: 2_000, storedHistorySize: 20_000, hideSensitive: false };
 
 export const DEFAULT_UI_STATE: UiState = {
   activeKey: 'tool:packetlog',

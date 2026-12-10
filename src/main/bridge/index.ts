@@ -59,8 +59,13 @@ export async function startBridge(opts: BridgeOptions = {}): Promise<BridgeHandl
     on: (ev, fn) => hub.on(ev, fn),
     off: (ev, fn) => hub.off(ev, fn),
     close: async () => {
-      await Promise.allSettled([tcp?.close() ?? Promise.resolve()]);
+      // Hub first: it tells each client why and hangs up on it. net.Server's
+      // close callback waits for every open connection to end, so waiting on
+      // the listener before the clients were let go never resolved while a
+      // client was connected, and the quit that awaited it skipped every
+      // flush after it.
       hub.close();
+      await Promise.allSettled([tcp?.close() ?? Promise.resolve()]);
     },
   };
 }

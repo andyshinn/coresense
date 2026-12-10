@@ -1,48 +1,87 @@
 import { ScrollText } from 'lucide-react';
-import { clampRetention } from '../../../shared/packetLog';
+import { useEffect, useRef } from 'react';
 import { PACKET_LOG_BOUNDS, type UiState } from '../../../shared/types';
-import { NumberInput, Row } from '../../components/settings/Field';
+import { NumberInput, Row, Toggle } from '../../components/settings/Field';
 import { SettingsSection } from '../../components/settings/SettingsSection';
+import { api } from '../../lib/api';
+import { useApiClient } from '../../lib/apiClientContext';
 import { useStore } from '../../lib/store';
 import { useSettingsSection } from './useSectionDraft';
 
 type PacketLogSettings = UiState['packetLog'];
 
 const eqPacketLog = (a: PacketLogSettings, b: PacketLogSettings) =>
-  a.liveBufferSize === b.liveBufferSize && a.storedHistorySize === b.storedHistorySize;
+  a.liveBufferSize === b.liveBufferSize &&
+  a.storedHistorySize === b.storedHistorySize &&
+  a.hideSensitive === b.hideSensitive;
 
 // Draft + Save, like every other section — NOT live-update. A live input commits
-// each keystroke, so typing 50000 first commits 5: the live buffer is trimmed in
-// memory at once, and because ui-state writes are leading-edge coalesced
-// (app/useUiStatePersistence.ts) main receives the 5 immediately and prunes the
-// stored packets table down to it on the very next packet. Clamping happens only
-// on save, so neither side ever sees a half-typed value.
+// each keystroke, so typing 50000 first commits 5: the live buffer would be
+// trimmed to it at once, and main would prune the stored packets table down to
+// it. Clamping happens only on save, so neither side ever sees a half-typed value.
+//
+// Saved through PUT /api/settings/packet-log, not the whole-UiState write every
+// other `ui` field rides on: main owns these settings and the store adopts only
+// the value main answers with. An edit main never confirmed (a failed save, or
+// one the user discards) never reaches the store, so no later ui-state write can
+// carry it to main, and Hide sensitive packets can't be switched off behind the
+// user's back.
 export function PacketLogSection() {
+  const client = useApiClient();
   const saved = useStore((s) => s.ui.packetLog);
   const setPacketLogSettings = useStore((s) => s.setPacketLogSettings);
-  const { draft, setDraft, sectionProps } = useSettingsSection({
+  // What the user has edited since the draft was last clean, field by field.
+  // Only these are sent, and only these come from the draft: every other field
+  // follows `saved`, so another window's change (say, turning Hide sensitive
+  // packets on) is neither shown stale here nor reverted by saving an unrelated
+  // retention edit.
+  const edits = useRef<Partial<PacketLogSettings>>({});
+  const { draft, setDraft, dirty, saving, sectionProps } = useSettingsSection({
     id: 'extra-packetlog',
     saved,
     eq: eqPacketLog,
-    onSave: async (d) => {
-      // The same normalisation main applies where UiState enters (floor, then
-      // clamp into PACKET_LOG_BOUNDS), so what the draft shows is what main keeps.
-      const next = clampRetention(d);
-      setPacketLogSettings(next);
+    onSave: async () => {
+      if (!client) throw new Error('not connected to the app');
+      // Main normalises (floors, then clamps into PACKET_LOG_BOUNDS) and
+      // answers with what it applied. A failure throws before anything changes:
+      // the edit stays pending in the draft, and the caller toasts the error.
+      const { packetLog } = await api.putPacketLogSettings(client, edits.current);
+      // The inputs are disabled while this runs, so nothing was edited since.
+      edits.current = {};
+      setPacketLogSettings(packetLog);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
       // holding the out-of-range number — stuck "Unsaved" against a value it
-      // never had. Runs on click, long after setDraft is initialised.
-      setDraft(next);
+      // never had.
+      setDraft(packetLog);
     },
   });
+
+  // useSectionDraft keeps a dirty draft whole and resets a clean one; either
+  // way, the draft is the saved value with the user's pending edits on top.
+  useEffect(() => {
+    setDraft((d) => {
+      const rebased = { ...saved, ...edits.current };
+      return eqPacketLog(rebased, d) ? d : rebased;
+    });
+  }, [saved, setDraft]);
+  // Clean again (saved, discarded, or edited back): nothing is pending.
+  useEffect(() => {
+    if (!dirty) edits.current = {};
+  }, [dirty]);
+
+  const edit = <K extends keyof PacketLogSettings>(key: K, value: PacketLogSettings[K]) => {
+    edits.current = { ...edits.current, [key]: value };
+    setDraft((s) => ({ ...s, [key]: value }));
+  };
 
   return (
     <SettingsSection
       {...sectionProps}
+      canSave={!!client}
       icon={ScrollText}
       title="Packet Log"
-      description="How many packets the Packet Log keeps in memory and on disk."
+      description="How many packets the Packet Log keeps in memory and on disk, and which it leaves out."
     >
       <Row
         label="Live buffer"
@@ -54,7 +93,8 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.liveBufferSize.min}
             max={PACKET_LOG_BOUNDS.liveBufferSize.max}
             step={100}
-            onChange={(v) => setDraft((s) => ({ ...s, liveBufferSize: v }))}
+            disabled={saving}
+            onChange={(v) => edit('liveBufferSize', v)}
           />
         }
       />
@@ -68,9 +108,16 @@ export function PacketLogSection() {
             min={PACKET_LOG_BOUNDS.storedHistorySize.min}
             max={PACKET_LOG_BOUNDS.storedHistorySize.max}
             step={1000}
-            onChange={(v) => setDraft((s) => ({ ...s, storedHistorySize: v }))}
+            disabled={saving}
+            onChange={(v) => edit('storedHistorySize', v)}
           />
         }
+      />
+      <Row
+        label="Hide sensitive packets"
+        description="Leave the radio's private key, direct messages and private-channel traffic out of the log, on screen and on disk. Applies to packets received from now on; clear the log to remove earlier ones."
+        changed={draft.hideSensitive !== saved.hideSensitive}
+        control={<Toggle checked={draft.hideSensitive} disabled={saving} onChange={(v) => edit('hideSensitive', v)} />}
       />
     </SettingsSection>
   );
