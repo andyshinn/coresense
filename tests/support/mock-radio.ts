@@ -2,6 +2,7 @@ import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { createMockRadioTest, type MockRadioFixtures } from '@andyshinn/meshcore-mock-radio/vitest';
 import { vi } from 'vitest';
 import { adminSessions } from '../../src/main/bridge/adminSession';
+import { emit } from '../../src/main/events/bus';
 import { setProtocolSession } from '../../src/main/protocol';
 import { SessionAdapter } from '../../src/main/protocol/sessionAdapter';
 import { stateHolder } from '../../src/main/state/holder';
@@ -147,6 +148,24 @@ export async function connectApp(
       if (pushed.status !== 200) throw new Error(`push-to-device → ${pushed.status} ${JSON.stringify(pushed.body)}`);
     },
   };
+}
+
+/** Announce the mock link's state changes on coresense's bus, as coresense's
+ *  own transports do: the bus first, with the device id, then the library
+ *  (transport/ble.ts emits `transportState` and then calls the library's
+ *  state callback). Without it nothing on the bus hears a mock disconnect, so
+ *  whatever coresense hangs off that event (server.ts's onTransportState, the
+ *  status route's lock hold) never runs. Call before `connectApp`: the session
+ *  registers its state callback in `start()`, and this wraps that
+ *  registration. Pair it with `bootTestServer()` to have server.ts's
+ *  subscriber write transportManager. */
+export function announceTransportState(transport: MockRadioFixtures['transport'], deviceId = 'mock-radio'): void {
+  const register = transport.onStateChange.bind(transport);
+  transport.onStateChange = (cb) =>
+    register((state) => {
+      emit.transportState(state, deviceId);
+      cb(state);
+    });
 }
 
 /** The fixtures a mock-radio test destructures. */
