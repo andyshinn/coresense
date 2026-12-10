@@ -30,11 +30,13 @@ export function registerContactRoutes(api: Hono): void {
     return c.json({ ok: true });
   });
   api.delete('/api/contacts/:key', async (c) => {
-    // Canonical `c:<lowercase pubkey>`, whatever form the path used (a bare
-    // pubkey works for the radio command), so the local removal and the
-    // history clear below hit the key the contact and its DMs are stored under.
-    const pubkey = pubkeyFromKey(c.req.param('key')).toLowerCase();
-    const key = contactKey(pubkey);
+    // The path may hold `c:<pubkey>` or a bare pubkey, in any case (the radio
+    // command takes either). The radio gets the canonical lowercase pubkey;
+    // locally, every key that names this node goes — the canonical one, the
+    // one as given, and any stored contact's — so the removal and the history
+    // clear hit wherever the contact and its DMs are stored.
+    const givenPk = pubkeyFromKey(c.req.param('key'));
+    const pubkey = givenPk.toLowerCase();
     // Tell the radio to drop the contact first (CMD_REMOVE_CONTACT). Strict: if
     // the radio op fails (disconnected, not on radio) we leave local state alone
     // so the app and radio can't desync — a local-only delete would just resync
@@ -45,11 +47,19 @@ export function registerContactRoutes(api: Hono): void {
       return fail503(c, err);
     }
     const holder = stateHolder();
-    holder.removeContact(key);
+    const keys = new Set([
+      contactKey(pubkey),
+      contactKey(givenPk),
+      ...holder
+        .getContacts()
+        .filter((x) => x.publicKeyHex.toLowerCase() === pubkey)
+        .map((x) => x.key),
+    ]);
+    for (const key of keys) holder.removeContact(key);
     emit.contacts(holder.getContacts());
     // "Remove (clears history)": the DMs go too, tombstoned so a late
     // re-delivery can't bring one back. "Remove from radio" below keeps them.
-    announceDeletedMessages(key, holder.clearConversation(key));
+    for (const key of keys) announceDeletedMessages(key, holder.clearConversation(key));
     return c.json({ ok: true });
   });
 

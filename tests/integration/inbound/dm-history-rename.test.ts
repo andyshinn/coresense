@@ -49,12 +49,18 @@ describe('dm-history index follows the discovered pool', () => {
     expect(dmsFor('Alice')).toEqual([]);
   });
 
-  it('clearing the discovered pool drops the name', async () => {
+  it('clearing the discovered pool drops the name, and rediscovery restores it', async () => {
     await setup();
 
     await testRoutes().request('/api/discovered-contacts/clear', { method: 'POST' });
     await stateHolder().flushPersistence();
 
     expect(dmsFor('Alice')).toEqual([]);
+
+    // She is heard again, still off the radio: the new row names her DMs again.
+    ingestObservedContact(record('Alice'), 'advert');
+    await stateHolder().flushPersistence();
+
+    expect(dmsFor('Alice')).toEqual(['m1']);
   });
 });

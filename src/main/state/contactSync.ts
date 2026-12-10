@@ -96,9 +96,9 @@ export function ingestObservedContact(record: Models.ContactRecord, source: Mode
   // exactly what that tab is for — not advancing it would bury them forever.
   discoveredStore.upsert(record, { onRadio, nowMs: Date.now(), heardLive: source === 'advert' });
   // The search index names a removed contact that still has DMs from this
-  // row, so a rename must reach it (a current contact's rename already does,
-  // through the contact list).
-  if (storedName !== null && storedName !== record.name) stateHolder().invalidateConversationsIndex();
+  // row, so a new row (a rediscovery after the pool was cleared) or a rename
+  // must reach it. Only a flag; the rebuild is coalesced.
+  if (storedName !== record.name) stateHolder().invalidateConversationsIndex();
   // One line per ingested contact. Below the default level (debug) on purpose:
   // a 300-contact sync would otherwise bury everything else. Turn it on with
   // CORESENSE_LOG_LEVEL=trace to literally count what the radio sent.

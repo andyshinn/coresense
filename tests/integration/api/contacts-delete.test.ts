@@ -87,6 +87,26 @@ describe('DELETE /api/contacts/:key', () => {
     expect(deleted.values).toEqual([{ key: 'c:deadbeef', ids: ['d1'] }]);
   });
 
+  it('clears a contact stored under a mixed-case key, and its DMs', async () => {
+    const mixed: Contact = { ...contact, key: 'c:DeadBeef', publicKeyHex: 'DeadBeef' };
+    stateHolder().setContacts([mixed]);
+    messagesStore.insert(dm('upper', 'c:DeadBeef'));
+    messagesStore.insert(dm('lower', 'c:deadbeef'));
+    const remove = spySession(() => Promise.resolve());
+    const deleted = captureBus('messagesDeleted');
+
+    const res = await testRoutes().request('/api/contacts/c%3ADeadBeef', { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(remove).toHaveBeenCalledWith('deadbeef');
+    expect(stateHolder().getContacts()).toEqual([]);
+    expect([messagesStore.findById('upper'), messagesStore.findById('lower')]).toEqual([null, null]);
+    expect(deleted.values).toEqual([
+      { key: 'c:deadbeef', ids: ['lower'] },
+      { key: 'c:DeadBeef', ids: ['upper'] },
+    ]);
+  });
+
   it('keeps the history when the radio op fails', async () => {
     stateHolder().setContacts([contact]);
     messagesStore.insert(dm('d1'));
