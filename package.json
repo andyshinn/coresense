@@ -60,7 +60,7 @@
     "@hono/node-server": "^2.1.11",
     "@maplibre/maplibre-gl-style-spec": "^26.4.2",
     "@michaelhart/meshcore-decoder": "^0.3.0",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.65.2",
     "@protomaps/basemaps": "^5.7.2",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
