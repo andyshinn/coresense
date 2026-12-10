@@ -5,6 +5,7 @@ import { LOG_LEVELS } from '../logLevels';
 import type { MacroTemplate } from '../macros/types';
 import { QUICK_ACTION_IDS } from '../quickActions';
 import { validateNodeName } from '../radio';
+import { SILENT_RADIO_RESET_BOUNDS_MIN } from '../silentRadio';
 import { isTcpDeviceId, parseTcpDeviceId } from '../tcpTarget';
 import type { TelemetrySubscriptionBody } from '../telemetry/subscriptions';
 import {
@@ -71,6 +72,9 @@ export const appSettingsSchema = exactly<AppSettings>()(
     toasts: z.object({ enabled: z.boolean(), durationSec: z.number() }),
     pinUnreadToTop: z.boolean(),
     autoReconnect: z.boolean(),
+    connection: z.object({
+      silentRadioResetMin: z.number().int().min(SILENT_RADIO_RESET_BOUNDS_MIN.min).max(SILENT_RADIO_RESET_BOUNDS_MIN.max),
+    }),
     hideUnsyncedChannels: z.boolean(),
     contactGrouping: z.enum(['nested', 'top-level']),
     leftNavCollapseLists: z.object({ enabled: z.boolean(), limit: z.number() }),

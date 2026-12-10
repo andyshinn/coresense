@@ -3,6 +3,7 @@ import { conversationKind } from '../../shared/conversationKey';
 import { errorMessage } from '../../shared/errors';
 import type { MacroTemplate } from '../../shared/macros/types';
 import { clampRetention } from '../../shared/packetLog';
+import { normalizeConnectionSettings } from '../../shared/silentRadio';
 import {
   type AppSettings,
   type AutoAddConfig,
@@ -172,7 +173,7 @@ export const settingsStore = {
     }
     // mergeDefaults passes a stored `"telemetry": null`, or an out-of-range
     // retention from a hand edit, straight through; it sizes a per-node prune.
-    return normalizeTelemetrySettings(merged);
+    return normalizeConnectionSettings(normalizeTelemetrySettings(merged));
   },
   saveAppSettings: (v: AppSettings): void => writeJson(FILES.app, v),
 

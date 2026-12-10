@@ -1,4 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
+import { SILENT_RADIO_RESET_BOUNDS_MIN, silentRadioResetMinOf } from '../../../../shared/silentRadio';
 import { TELEMETRY_RETENTION_BOUNDS } from '../../../../shared/telemetry/types';
 import type { AppSettings as AppSettingsType } from '../../../../shared/types';
 import { NumberInput, Row, Select, Toggle } from '../../../components/settings/Field';
@@ -22,6 +23,8 @@ const SEARCH_SORT_OPTIONS = [
 const eqBehavior = (a: AppSettingsType, b: AppSettingsType) =>
   a.pinUnreadToTop === b.pinUnreadToTop &&
   a.autoReconnect === b.autoReconnect &&
+  // Raw, not clamped: the draft holds what was typed until the save clamps it.
+  a.connection?.silentRadioResetMin === b.connection?.silentRadioResetMin &&
   a.contactGrouping === b.contactGrouping &&
   a.hideUnsyncedChannels === b.hideUnsyncedChannels &&
   a.search.defaultSort === b.search.defaultSort &&
@@ -41,12 +44,17 @@ export function BehaviorSection() {
     id: 'app-behavior',
     saved,
     eq: eqBehavior,
-    onSave: (d) =>
-      saveApp(
+    onSave: (d) => {
+      // Snap the field to what is saved, so the draft matches the stored value
+      // once it comes back (and the section reads clean).
+      const silentRadioResetMin = silentRadioResetMinOf(d);
+      setGroup('connection', { silentRadioResetMin });
+      return saveApp(
         client,
         {
           pinUnreadToTop: d.pinUnreadToTop,
           autoReconnect: d.autoReconnect,
+          connection: { ...d.connection, silentRadioResetMin },
           contactGrouping: d.contactGrouping,
           hideUnsyncedChannels: d.hideUnsyncedChannels,
           search: d.search,
@@ -59,7 +67,8 @@ export function BehaviorSection() {
           telemetry: withTelemetryRetention(d, telemetryRetentionOf(d)).telemetry,
         },
         'Behavior settings saved',
-      ),
+      );
+    },
   });
 
   return (
@@ -75,6 +84,22 @@ export function BehaviorSection() {
         description="Reconnect to the last device when the app starts."
         changed={draft.autoReconnect !== saved.autoReconnect}
         control={<Toggle checked={draft.autoReconnect} onChange={(v) => setDraft((s) => ({ ...s, autoReconnect: v }))} />}
+      />
+      <Row
+        label="Reset a silent radio after"
+        description="If a Bluetooth radio stops answering while still connected, drop the link after this long and reconnect. Lower notices a hung radio sooner; higher is more patient with a busy one."
+        changed={draft.connection?.silentRadioResetMin !== saved.connection?.silentRadioResetMin}
+        control={
+          // The draft keeps what was typed (clamping each keystroke would turn
+          // the "1" of "10" into the minimum); the save clamps it.
+          <NumberInput
+            value={draft.connection?.silentRadioResetMin ?? silentRadioResetMinOf(draft)}
+            min={SILENT_RADIO_RESET_BOUNDS_MIN.min}
+            max={SILENT_RADIO_RESET_BOUNDS_MIN.max}
+            suffix="min"
+            onChange={(v) => setGroup('connection', { silentRadioResetMin: v })}
+          />
+        }
       />
       <Row
         label="Contact list grouping"

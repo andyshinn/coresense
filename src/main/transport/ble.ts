@@ -2,9 +2,11 @@ import { Buffer } from 'node:buffer';
 import { type Models, type Ports, Transports } from '@andyshinn/meshcore-ts';
 import noble, { type Characteristic, type Peripheral } from '@stoprocent/noble';
 import { errorMessage } from '../../shared/errors';
+import { silentRadioResetMinOf } from '../../shared/silentRadio';
 import type { BleDevice } from '../../shared/types';
 import { emit } from '../events/bus';
 import { child } from '../log';
+import { stateHolder } from '../state/holder';
 import { withTimeout } from '../util/async';
 import { announceTransportState, tapInboundFrame } from './packetTap';
 import type { ITransport } from './types';
@@ -47,8 +49,10 @@ const WRITE_TIMEOUT_MS = 15_000;
 // write with no response frame for this long means the link is dead in
 // practice: force the disconnect path so the reconnect loop can recover it.
 // Any response clears it, so on a healthy link the liveness poll's replies
-// keep it from ever firing; three minutes spans several unanswered polls.
-const REPLY_SILENCE_TIMEOUT_MS = 3 * 60_000;
+// keep it from ever firing. The window is the user's "silent radio" setting
+// (AppSettings.connection.silentRadioResetMin, default 3 minutes, bounds in
+// shared/silentRadio.ts), read live: see armReplyTimer.
+const defaultReplySilenceMs = (): number => silentRadioResetMinOf(stateHolder().getAppSettings()) * 60_000;
 // Reconnect backoff. Doubles after each failure, capped, with a small jitter
 // so we don't sync up with other clients hammering the same peripheral.
 const RECONNECT_BASE_DELAY_MS = 3_000;
@@ -171,8 +175,12 @@ export class BleTransport implements ITransport {
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
   // Armed by a write, cleared by the next response frame from the radio. See
-  // REPLY_SILENCE_TIMEOUT_MS.
+  // defaultReplySilenceMs. `replyArmedAt` is when the oldest unanswered write
+  // went out; `replyDeadline` is when the running timer fires.
   private replyTimer: NodeJS.Timeout | null = null;
+  private replyArmedAt = 0;
+  private replyDeadline = 0;
+  private readonly replySilenceMs: () => number;
 
   private libStateCb: ((s: Models.TransportState) => void) | null = null;
   private libDataCb: ((bytes: Uint8Array) => void) | null = null;
@@ -189,7 +197,10 @@ export class BleTransport implements ITransport {
     },
   });
 
-  constructor() {
+  /** `replySilenceMs` overrides where the silent-radio window comes from
+   *  (default: the live app setting). */
+  constructor(opts: { replySilenceMs?: () => number } = {}) {
+    this.replySilenceMs = opts.replySilenceMs ?? defaultReplySilenceMs;
     noble.on('discover', this.onDiscover);
     // Transports.createBle seeds its internal state to 'connected' (correct for
     // the react-native pattern, where the transport is built only once a link
@@ -471,13 +482,40 @@ export class BleTransport implements ITransport {
 
   // Start the reply-silence clock for a write unless one is already running
   // (the oldest unanswered write decides). Any response frame stops it.
+  //
+  // The window is read live, so a changed setting needs no restart: a later
+  // write (the liveness poll writes every minute) pulls a running timer in to
+  // a shorter window, and the timer re-reads the window when it fires and
+  // waits out the rest of a longer one.
   private armReplyTimer(): void {
-    if (this.replyTimer || !this.peripheral) return;
-    this.replyTimer = setTimeout(() => {
-      this.replyTimer = null;
-      logger.warn(`no reply from the radio for ${REPLY_SILENCE_TIMEOUT_MS}ms after a write; assuming link is dead`);
-      this.forceLinkDead('reply-silence');
-    }, REPLY_SILENCE_TIMEOUT_MS);
+    if (!this.peripheral) return;
+    const now = Date.now();
+    if (!this.replyTimer) {
+      this.replyArmedAt = now;
+      this.scheduleReplyTimer(now + this.replySilenceMs());
+      return;
+    }
+    const deadline = this.replyArmedAt + this.replySilenceMs();
+    if (deadline < this.replyDeadline) this.scheduleReplyTimer(deadline);
+  }
+
+  private scheduleReplyTimer(deadline: number): void {
+    if (this.replyTimer) clearTimeout(this.replyTimer);
+    this.replyDeadline = deadline;
+    this.replyTimer = setTimeout(
+      () => {
+        this.replyTimer = null;
+        const silenceMs = this.replySilenceMs();
+        const due = this.replyArmedAt + silenceMs;
+        if (Date.now() < due) {
+          this.scheduleReplyTimer(due);
+          return;
+        }
+        logger.warn(`no reply from the radio for ${silenceMs}ms after a write; assuming link is dead`);
+        this.forceLinkDead('reply-silence');
+      },
+      Math.max(0, deadline - Date.now()),
+    );
   }
 
   private clearReplyTimer(): void {

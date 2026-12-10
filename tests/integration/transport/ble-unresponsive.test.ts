@@ -1,7 +1,9 @@
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe, vi } from 'vitest';
-import { rows, startBleApp, track } from '../../support/ble-app';
+import { stateHolder } from '../../../src/main/state/holder';
+import { type BleApp, rows, startBleApp, track } from '../../support/ble-app';
 import { DEFAULT_LINK, keyOf, type Mesh, mockRadioTest, PROFILES } from '../../support/mock-radio';
+import { deferTeardown } from '../../support/teardown';
 
 vi.mock('@stoprocent/noble', async () => ({ default: (await import('../../support/fake-noble')).fakeNoble }));
 
@@ -22,6 +24,22 @@ vi.mock('@stoprocent/noble', async () => ({ default: (await import('../../suppor
 //    liveness poll's writes are what keep that clock running on an idle link.
 
 const MINUTE = 60_000;
+
+/** Set the user's silent-radio threshold (Settings › App › Behavior), as a
+ *  save would: the transport reads it live. Restored after the test. */
+function setSilentRadioResetMin(minutes: number): void {
+  const before = stateHolder().getAppSettings();
+  deferTeardown(() => stateHolder().setAppSettings(before));
+  stateHolder().setAppSettings({ ...stateHolder().getAppSettings(), connection: { silentRadioResetMin: minutes } });
+}
+
+/** Connect and sync, then make the radio drop everything the app writes. */
+async function silenced(app: BleApp): Promise<number> {
+  await app.connectAndSync();
+  if (!app.peripheral.link) throw new Error('no link');
+  app.peripheral.link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
+  return app.states.length;
+}
 
 function withAlice({ world, radio }: Pick<Mesh, 'world' | 'radio'>) {
   const alice = world.companion({ name: 'Alice' });
@@ -123,6 +141,56 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     expect(app.states.slice(before)).toEqual([]);
     expect(app.peripheral.calls.connect).toBe(1);
     expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+  });
+
+  // The window is the user's setting. In each case the first write to go
+  // unanswered is the liveness poll's, a minute after the sync.
+  test('the reset waits for the configured threshold', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    setSilentRadioResetMin(10);
+    const app = await startBleApp(radio);
+    const before = await silenced(app);
+
+    await app.advance(10.5 * MINUTE);
+    expect(app.states.slice(before)).toEqual([]);
+    expect(app.peripheral.calls.connect).toBe(1);
+
+    await app.advance(MINUTE);
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
+  });
+
+  test('lowering the threshold applies to a silence already under way, without a restart', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    setSilentRadioResetMin(10);
+    const app = await startBleApp(radio);
+    const before = await silenced(app);
+
+    await app.advance(2 * MINUTE);
+    expect(app.states.slice(before)).toEqual([]);
+    setSilentRadioResetMin(2);
+    // The next poll write pulls the reset in to two minutes after the first
+    // unanswered write: about now, not at eleven minutes.
+    await app.advance(1.5 * MINUTE);
+
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
+  });
+
+  test('raising the threshold applies to a silence already under way, without a restart', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    const before = await silenced(app);
+
+    await app.advance(2 * MINUTE);
+    setSilentRadioResetMin(10);
+    // Past the default's four-minute mark.
+    await app.advance(4 * MINUTE);
+    expect(app.states.slice(before)).toEqual([]);
+    expect(app.peripheral.calls.connect).toBe(1);
+
+    await app.advance(6 * MINUTE);
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
   });
 
   // A push (code 0x80+) is the radio talking, not answering: a radio that drops
