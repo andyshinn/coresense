@@ -24,9 +24,9 @@ import { connectApp, DEFAULT_LINK, keyOf, type Mesh, type MockApp, mockRadioTest
 // the dock badge skip it. Remove or disable the rule and the messages are back.
 //
 // Channel posts carry only `name:<n>` and an origin hop whose `pk` the library
-// never fills in, so only name / nameRegex rules can hide them — the pubkey
-// rules the Contact Manager's "Block selected" writes cannot (pinned below as
-// the current, documented behaviour).
+// never fills in, so today only name / nameRegex rules can hide them — the
+// pubkey rules the Contact Manager's "Block selected" writes cannot. The user
+// confirmed they should (pinned below with test.fails).
 
 // The notification presenter and the dock badge are Electron's; record what
 // the real router (src/main/notifications) would have shown instead.
@@ -294,18 +294,27 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       ]);
     });
 
-    // Documented limitation, not a regression (design spec edge case 4,
-    // MessageHit.blocked, menuItems.ts): a channel post names its sender only
-    // as `name:<n>`, and the origin hop's `pk` is never resolved, so pubkey /
-    // pubkeyPrefix rules cannot match a post — even from a contact whose key
-    // the app knows. The Contact Manager's "Block selected" writes ONLY pubkey
-    // rules, so a contact blocked there keeps showing up in channels.
-    test('a contact blocked only by public key still shows in channels', async ({ world, radio, transport }) => {
+    // BUG (coresense / meshcore-ts) — confirmed intent: blocking a contact from
+    // the Contact Manager ("Block selected") must hide its channel posts too.
+    // That action writes ONE `pubkey` rule per contact (tsFrom 0), and a
+    // channel post names its sender only as `name:<n>`, with an origin hop
+    // whose `pk` meshcore-ts never fills in, so a pubkey rule can never match
+    // a post (design spec edge case 4 describes this as a limitation). The DM
+    // is hidden; the channel post still shows.
+    // Right: either "Block selected" adds a `name` rule for the contact
+    // alongside the key rule, or meshcore-ts resolves the origin hop's `pk`
+    // (from the advert it matched) so the key rule applies to posts.
+    test.fails('a contact blocked from the Contact Manager has its channel posts hidden too', async ({
+      world,
+      radio,
+      transport,
+    }) => {
       const mallory = world.companion({ name: 'Mallory' });
       world.link(radio, mallory, DEFAULT_LINK);
       radio.knows(mallory);
       const app = await connectApp(transport);
-      await block(app, { type: 'pubkey', pattern: pk(mallory) }, { type: 'pubkeyPrefix', pattern: pk(mallory).slice(0, 4) });
+      // Exactly what ContactManagerRail's "Block selected" posts.
+      await block(app, { type: 'pubkey', pattern: pk(mallory), tsFrom: 0, enabled: true });
 
       await world.play((s) =>
         s
@@ -316,7 +325,7 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       );
 
       expect(shownAs(app.dms(mallory))).toEqual([['in a DM', true]]);
-      expect(shownAs(app.channelMessages('Public'))).toEqual([['in a channel', false]]);
+      expect(shownAs(app.channelMessages('Public'))).toEqual([['in a channel', true]]);
     });
 
     test('unblocking a poster shows their hidden posts again', async ({ world, radio, transport }) => {
@@ -586,7 +595,8 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(shown.badge.at(-1)).toBe(2);
     });
 
-    // BUG (coresense): ingestObservedContact (src/main/state/contactSync.ts)
+    // BUG (coresense) — confirmed intent: a blocked node must NOT raise "New
+    // contact discovered". ingestObservedContact (src/main/state/contactSync.ts)
     // emits `contactDiscovered` for a first sighting without consulting the
     // block rules, so a node blocked before it was ever heard (a name or regex
     // rule for a known spammer) still pops "New contact discovered: <name>".
