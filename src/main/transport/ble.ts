@@ -57,19 +57,32 @@ export class ConnectCancelledError extends Error {
   }
 }
 
-function waitForPoweredOn(): Promise<void> {
+/** Resolves once the adapter is powered on. Aborting `signal` stops the
+ *  wait (rejecting) and drops its listener, so a scan or connect the app has
+ *  moved on from doesn't spring back to life when Bluetooth is switched on. */
+function waitForPoweredOn(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error('BLE wait aborted'));
   if ((noble as unknown as { state: string }).state === 'poweredOn') return Promise.resolve();
   return new Promise((resolve, reject) => {
+    const done = () => {
+      noble.removeListener('stateChange', onState);
+      signal?.removeEventListener('abort', onAbort);
+    };
     const onState = (state: string) => {
       if (state === 'poweredOn') {
-        noble.removeListener('stateChange', onState);
+        done();
         resolve();
       } else if (state === 'unsupported' || state === 'unauthorized') {
-        noble.removeListener('stateChange', onState);
+        done();
         reject(new Error(`BLE adapter state: ${state}`));
       }
     };
+    const onAbort = () => {
+      done();
+      reject(new Error('BLE wait aborted'));
+    };
     noble.on('stateChange', onState);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -101,6 +114,12 @@ export class BleTransport implements ITransport {
   private reconnectAttempts = 0;
   /** Bumped by every connect() and disconnect(); see connect(). */
   private connectGen = 0;
+  /** Aborted by disconnect() or a newer connect: ends the attempt's power-on
+   *  wait and scan window at once, rather than when they next fire. */
+  private connectAbort: AbortController | null = null;
+  /** The pending scan() — aborted by stopScan(), so a scan still waiting for
+   *  the adapter to power on is dropped, not started later. */
+  private scanAbort: AbortController | null = null;
   // Gate so onPeripheralDisconnect can run idempotently even if both noble's
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
@@ -151,7 +170,17 @@ export class BleTransport implements ITransport {
     if (this.peripheral) {
       throw new Error(`Already connected to ${this.peripheral.id} — disconnect before scanning`);
     }
-    await waitForPoweredOn();
+    this.scanAbort?.abort();
+    const ac = new AbortController();
+    this.scanAbort = ac;
+    try {
+      await waitForPoweredOn(ac.signal);
+    } catch (err) {
+      // stopScan() (or a newer scan, or a switch to a WiFi radio) superseded
+      // this one while Bluetooth was off: it never started, so says nothing.
+      if (ac.signal.aborted) return;
+      throw err;
+    }
     this.discovered.clear();
     emit.scanResults([]);
     emit.transportState('scanning');
@@ -161,6 +190,12 @@ export class BleTransport implements ITransport {
     await new Promise<void>((resolve, reject) => {
       noble.startScanning([normalizeUuid(MESHCORE_SERVICE_UUID)], false, (err) => (err ? reject(err) : resolve()));
     });
+    // Stopped while the start was in flight: stopScan() has already put the
+    // state back, so only the radio needs stopping — and no timer armed.
+    if (ac.signal.aborted) {
+      noble.stopScanning();
+      return;
+    }
     if (this.scanTimer) clearTimeout(this.scanTimer);
     this.scanTimer = setTimeout(() => void this.stopScan(), SCAN_TIMEOUT_MS);
   }
@@ -170,6 +205,8 @@ export class BleTransport implements ITransport {
     // actually running" — which is what decides whether this call owes the app
     // a state to replace the 'scanning' with.
     const wasScanning = this.scanTimer !== null;
+    this.scanAbort?.abort();
+    this.scanAbort = null;
     if (this.scanTimer) {
       clearTimeout(this.scanTimer);
       this.scanTimer = null;
@@ -198,13 +235,17 @@ export class BleTransport implements ITransport {
     const live = () => {
       if (gen !== this.connectGen) throw new ConnectCancelledError(deviceId);
     };
+    this.connectAbort?.abort();
+    const ac = new AbortController();
+    this.connectAbort = ac;
     await this.stopScan();
+    live();
     logger.info(`connecting to ${deviceId}`);
     emit.transportState('connecting', deviceId);
 
     let peripheral: Peripheral | null = null;
     try {
-      peripheral = await this.findPeripheral(deviceId);
+      peripheral = await this.findPeripheral(deviceId, ac.signal);
       live();
       const p = peripheral;
       this.peripheral = p;
@@ -288,6 +329,8 @@ export class BleTransport implements ITransport {
   async disconnect(): Promise<void> {
     // Cancels a connect still in progress (see connect()).
     this.connectGen++;
+    this.connectAbort?.abort();
+    this.connectAbort = null;
     this.userDisconnected = true;
     this.disconnectHandled = true;
     this.reconnectAttempts = 0;
@@ -364,7 +407,7 @@ export class BleTransport implements ITransport {
     });
   }
 
-  private findPeripheral(deviceId: string): Promise<Peripheral> {
+  private findPeripheral(deviceId: string, signal: AbortSignal): Promise<Peripheral> {
     // If we already saw this device in the most recent scan, use it directly.
     const existing = this.discovered.get(deviceId);
     if (existing) {
@@ -386,10 +429,19 @@ export class BleTransport implements ITransport {
         if (timer) clearTimeout(timer);
         timer = null;
         noble.removeListener('discover', onDiscover);
+        signal.removeEventListener('abort', onAbort);
         noble.stopScanning();
       };
-      void waitForPoweredOn()
+      // The connect was cancelled mid-window: stop scanning now, not when the
+      // window would have timed out.
+      const onAbort = () => {
+        endScanWindow();
+        reject(new ConnectCancelledError(deviceId));
+      };
+      void waitForPoweredOn(signal)
         .then(() => {
+          if (signal.aborted) return reject(new ConnectCancelledError(deviceId));
+          signal.addEventListener('abort', onAbort, { once: true });
           noble.on('discover', onDiscover);
           noble.startScanning([normalizeUuid(MESHCORE_SERVICE_UUID)], false, (err) => err && reject(err));
           // Stop scanning before rejecting. Nothing on connect()'s failure path

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isOwnBridgeRadio, isOwnBridgeTarget, localHostNames } from '../../../../src/main/transport/ownBridge';
+import {
+  isOwnBridgeRadio,
+  isOwnBridgeTarget,
+  localHostNames,
+  ownBridgeRefusal,
+} from '../../../../src/main/transport/ownBridge';
 import type { BridgeStatus, WifiRadio } from '../../../../src/shared/types';
 import { stubBridgeStatus } from '../../../support/api';
 
@@ -51,5 +56,11 @@ describe("coresense's own radio bridge", () => {
     const local = localHostNames();
     expect(local.has('localhost')).toBe(true);
     expect(local.has('127.0.0.1')).toBe(true);
+  });
+
+  it('gives every connect path the same refusal, and none for a radio or a BLE id', () => {
+    expect(ownBridgeRefusal('tcp:127.0.0.1:5000', BRIDGE, LOCAL)).toMatch(/Port 5000 .* own radio bridge/);
+    expect(ownBridgeRefusal('tcp:192.168.1.50:5000', BRIDGE, LOCAL)).toBeNull();
+    expect(ownBridgeRefusal('a4c138f0e1d2', BRIDGE, LOCAL)).toBeNull();
   });
 });

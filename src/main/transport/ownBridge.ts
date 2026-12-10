@@ -1,5 +1,5 @@
 import { hostname, networkInterfaces } from 'node:os';
-import type { TcpTarget } from '../../shared/tcpTarget';
+import { parseTcpDeviceId, type TcpTarget } from '../../shared/tcpTarget';
 import type { BridgeStatus, WifiRadio } from '../../shared/types';
 
 // coresense's own radio bridge speaks the same framing on the same mDNS type
@@ -38,4 +38,13 @@ export function isOwnBridgeTarget(target: TcpTarget, status: BridgeStatus, local
 export function isOwnBridgeRadio(radio: WifiRadio, status: BridgeStatus, local?: Set<string>): boolean {
   if (status.tcpPort === null || radio.port !== status.tcpPort) return false;
   return radio.name === status.mdnsServiceName || isOwnBridgeTarget(radio, status, local);
+}
+
+/** Why connecting to `deviceId` must be refused — it is this app's own bridge
+ *  — or null. Every connect path (the API route, CORESENSE_TCP_RADIO at
+ *  launch) asks before dialing. */
+export function ownBridgeRefusal(deviceId: string, status: BridgeStatus, local?: Set<string>): string | null {
+  const target = parseTcpDeviceId(deviceId);
+  if (!target || !isOwnBridgeTarget(target, status, local)) return null;
+  return `Port ${status.tcpPort} on this computer is Coresense's own radio bridge, not a WiFi radio`;
 }

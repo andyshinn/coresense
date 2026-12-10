@@ -22,6 +22,7 @@ import { errorMessage } from '../shared/errors';
 import { IPC, type IpcSyncReplies } from '../shared/ipc';
 import { planBridgeBinding } from '../shared/ports';
 import { formatTcpDeviceId, parseHostPort } from '../shared/tcpTarget';
+import type { BridgeStatus } from '../shared/types';
 import { applyAboutPanel } from './about';
 import { getApiKey } from './api/middleware/auth';
 import { blockingStore } from './blocking/store';
@@ -46,6 +47,7 @@ import { closeDb } from './storage/db';
 import { optimizeFts } from './storage/search';
 import { flushSettings } from './storage/settings';
 import { transportManager } from './transport/manager';
+import { ownBridgeRefusal } from './transport/ownBridge';
 import { installStartupTransport } from './transport/select';
 import { startUpdates } from './updates/wiring';
 import { withTimeout } from './util/async';
@@ -211,7 +213,7 @@ async function bootstrap() {
     // Connect to a WiFi radio (`host` or `host:port`) at launch. The e2e suite
     // uses it to attach the app to a mock radio's TCP server; it works for any
     // WiFi companion radio. Same timing constraint as the replay above.
-    connectTcpRadioFromEnv(process.env.CORESENSE_TCP_RADIO);
+    connectTcpRadioFromEnv(process.env.CORESENSE_TCP_RADIO, bridgeHandle.getStatus());
   }
   startNotifications();
   startUpdates();
@@ -219,15 +221,21 @@ async function bootstrap() {
   createWindow();
 }
 
-function connectTcpRadioFromEnv(value: string) {
+function connectTcpRadioFromEnv(value: string, bridge: BridgeStatus) {
   const target = parseHostPort(value);
   if (!target) {
     log.warn(`CORESENSE_TCP_RADIO is not a host or host:port: ${JSON.stringify(value)}`);
     return;
   }
+  const deviceId = formatTcpDeviceId(target);
+  const refusal = ownBridgeRefusal(deviceId, bridge);
+  if (refusal) {
+    log.warn(`CORESENSE_TCP_RADIO not connected: ${refusal}`);
+    return;
+  }
   transportManager
     .getTransport()
-    ?.connect(formatTcpDeviceId(target))
+    ?.connect(deviceId)
     .catch((err) => log.warn(`WiFi radio connect failed: ${errorMessage(err)}`));
 }
 

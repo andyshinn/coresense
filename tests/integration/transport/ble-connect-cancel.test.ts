@@ -26,6 +26,11 @@ const nobleMock = vi.hoisted(() => {
     discover(p: unknown) {
       for (const fn of listeners.get('discover') ?? []) fn(p);
     },
+    powerOn() {
+      this.state = 'poweredOn';
+      for (const fn of listeners.get('stateChange') ?? []) fn('poweredOn');
+    },
+    count: (ev: string) => listeners.get(ev)?.length ?? 0,
   };
 });
 vi.mock('@stoprocent/noble', () => ({ default: nobleMock }));
@@ -55,6 +60,9 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 describe('a BLE connect overtaken by a disconnect', () => {
   beforeEach(() => {
     nobleMock.listeners.clear();
+    nobleMock.state = 'poweredOn';
+    nobleMock.startScanning.mockClear();
+    nobleMock.stopScanning.mockClear();
   });
 
   it('stops while still scanning: the radio found afterwards is never connected', async () => {
@@ -126,5 +134,90 @@ describe('a BLE connect overtaken by a disconnect', () => {
     expect(states.calls.at(-1)).toEqual(['connected', 'tcp:10.0.0.7:5000']);
     expect(states.values.filter((v) => v === 'connected')).toHaveLength(1);
     expect(s.libTransport.getState()).toBe('connected');
+  });
+
+  it('ends its scan window at once, not when the window would have timed out', async () => {
+    const t = new BleTransport();
+    const own = nobleMock.count('discover'); // the transport's scan-list listener
+    const p = t.connect(ID);
+    const cancelled = expect(p).rejects.toBeInstanceOf(ConnectCancelledError);
+    await flush();
+    expect(nobleMock.count('discover')).toBe(own + 1);
+    nobleMock.stopScanning.mockClear();
+
+    await t.disconnect();
+    await cancelled;
+
+    expect(nobleMock.stopScanning).toHaveBeenCalled();
+    expect(nobleMock.count('discover')).toBe(own);
+  });
+
+  it('stops waiting for Bluetooth to power on: switching it on later starts no scan', async () => {
+    nobleMock.state = 'poweredOff';
+    const t = new BleTransport();
+    const p = t.connect(ID);
+    const cancelled = expect(p).rejects.toBeInstanceOf(ConnectCancelledError);
+    await flush();
+    expect(nobleMock.count('stateChange')).toBe(1);
+
+    await t.disconnect();
+    await cancelled;
+    expect(nobleMock.count('stateChange')).toBe(0);
+    nobleMock.powerOn();
+    await flush();
+
+    expect(nobleMock.startScanning).not.toHaveBeenCalled();
+  });
+});
+
+describe('a BLE scan overtaken while Bluetooth is off', () => {
+  beforeEach(() => {
+    nobleMock.listeners.clear();
+    nobleMock.state = 'poweredOff';
+    nobleMock.startScanning.mockClear();
+  });
+
+  it('never starts once the app has switched to a WiFi radio', async () => {
+    const ble = new BleTransport();
+    const loopback = new Transports.Loopback();
+    loopback.setState('idle');
+    const tcp: ITransport = {
+      type: 'tcp',
+      libTransport: loopback,
+      connect: async (id) => {
+        const { emit } = await import('../../../src/main/events/bus');
+        emit.transportState('connected', id);
+        loopback.setState('connected');
+      },
+      disconnect: async () => {},
+      sendBytes: async () => {},
+    };
+    const s = new SwitchingTransport({ ble: async () => ble, tcp: () => tcp });
+    const scan = s.scan?.();
+    await flush();
+    await s.connect('tcp:10.0.0.7:5000');
+    await scan;
+    const states = captureBus('transportState');
+
+    nobleMock.powerOn(); // Bluetooth comes on after the switch
+    await flush();
+
+    expect(nobleMock.startScanning).not.toHaveBeenCalled();
+    expect(states.values).toEqual([]);
+    expect(nobleMock.count('stateChange')).toBe(0);
+  });
+
+  it('a stopped scan neither starts nor announces itself', async () => {
+    const t = new BleTransport();
+    const scan = t.scan();
+    await flush();
+    await t.stopScan();
+    await scan;
+    const states = captureBus('transportState');
+    nobleMock.powerOn();
+    await flush();
+
+    expect(nobleMock.startScanning).not.toHaveBeenCalled();
+    expect(states.values).toEqual([]);
   });
 });

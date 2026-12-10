@@ -3,9 +3,9 @@
 // Scanning, connecting and disconnecting still go through App.tsx's handlers.
 
 import { Bluetooth, LoaderCircle, Radio, Search, Wifi } from 'lucide-react';
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { formatHostPort, formatTcpDeviceId, MESHCORE_TCP_DEFAULT_PORT, parseHostPort } from '../../../shared/tcpTarget';
-import type { BleDevice, TransportState, WifiRadio } from '../../../shared/types';
+import type { BleDevice, Owner, TransportState, WifiRadio } from '../../../shared/types';
 import { RssiChip } from '../../components/RssiChip';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -139,18 +139,28 @@ export function useRememberLastDevice(
   state: TransportState,
   connectedDeviceId: string | undefined,
   devices: BleDevice[],
-  ownerName: string | null,
+  owner: Owner | null,
 ): void {
+  // The store keeps the last radio's owner until the new radio reports its
+  // own, so an owner names a radio only if it arrived during that radio's
+  // link. At mount, the owner already there is credited to a live link only.
+  const ownerOf = useRef<{ owner: Owner | null; deviceId: string | undefined } | null>(null);
   useEffect(() => {
+    if (ownerOf.current === null) {
+      ownerOf.current = { owner, deviceId: state === 'connected' ? connectedDeviceId : undefined };
+    } else if (ownerOf.current.owner !== owner) {
+      ownerOf.current = { owner, deviceId: connectedDeviceId };
+    }
     if (state !== 'connected' || !connectedDeviceId) return;
     // A WiFi radio never shows in the BLE scan list, so its name is the node
     // name it reported; until that arrives, keep what was remembered for the
     // same radio — never another radio's name.
     const match = devices.find((d) => d.id === connectedDeviceId);
+    const ownerName = ownerOf.current.deviceId === connectedDeviceId ? (owner?.name ?? null) : null;
     const last = loadLastDevice();
     const kept = last?.id === connectedDeviceId ? last.name : null;
     saveLastDevice({ id: connectedDeviceId, name: match?.name ?? ownerName ?? kept });
-  }, [state, connectedDeviceId, devices, ownerName]);
+  }, [state, connectedDeviceId, devices, owner]);
 }
 
 /** The WiFi·TCP tab: dial a WiFi companion radio by address, or pick one that
