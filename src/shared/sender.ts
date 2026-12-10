@@ -44,3 +44,13 @@ export function senderDisplayName(raw: string | null | undefined): string {
 export function isRealPubkey(raw: string | null | undefined): boolean {
   return parseSender(raw).kind === 'pubkey';
 }
+
+/** The saved contact a channel poster (or an @mention) is, by display name.
+ *  Channel posts carry only the poster's self-declared name, which is the name
+ *  their contact was created from, so an exact match is the link. When several
+ *  contacts share the name, the first in the list wins. This is the one rule
+ *  every surface uses — the People roster (renderer identity.ts), mention
+ *  pills and reply macros — so they cannot disagree about who a poster is. */
+export function contactForPosterName<C extends { name: string }>(name: string, contacts: readonly C[]): C | undefined {
+  return contacts.find((c) => c.name === name);
+}

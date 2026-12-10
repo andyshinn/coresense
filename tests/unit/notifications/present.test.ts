@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const shown: Array<Record<string, unknown>> = [];
 const removedGroups: string[] = [];
+const closed: string[] = [];
 const handlers: Record<string, Array<(...a: unknown[]) => void>> = {};
 
 vi.mock('electron', () => {
@@ -15,6 +16,9 @@ vi.mock('electron', () => {
     opts: Record<string, unknown>;
     constructor(opts: Record<string, unknown>) {
       this.opts = opts;
+    }
+    close() {
+      closed.push(String(this.opts.id));
     }
     on(event: string, cb: (...a: unknown[]) => void) {
       if (!handlers[event]) {
@@ -36,6 +40,7 @@ import { electronPresenter } from '../../../src/main/notifications/present';
 beforeEach(() => {
   shown.length = 0;
   removedGroups.length = 0;
+  closed.length = 0;
   for (const k of Object.keys(handlers)) delete handlers[k];
 });
 
@@ -88,6 +93,62 @@ describe('electronPresenter', () => {
     removedGroups.length = 0;
     electronPresenter({ caps: notificationCapabilities('linux'), focusWindow: vi.fn() }).clearGroup('ch:a');
     expect(removedGroups).toEqual([]);
+  });
+
+  it('remove closes the notification shown under that id, once, and leaves the rest', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('darwin'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', groupId: 'c:a', title: 'T', body: 'b', silent: true });
+    p.show({ id: 'summary:c:b', groupId: 'c:b', title: 'T', body: 'b', silent: true });
+    p.remove('summary:c:a');
+    p.remove('summary:c:a');
+    p.remove('summary:never-shown');
+    expect(closed).toEqual(['summary:c:a']);
+    expect(removedGroups).toEqual([]);
+  });
+
+  it('remove is a no-op for a notification the user already clicked', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('darwin'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: 'b', silent: true });
+    handlers.click[0]();
+    p.remove('summary:c:a');
+    expect(closed).toEqual([]);
+  });
+
+  it('keeps a timed-out toast removable — it is still in Action Center', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('win32'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: 'b', silent: true });
+    handlers.close[0]({ reason: 'timedOut' });
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a']);
+  });
+
+  it('lets go of a notification the user dismissed', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('win32'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: 'b', silent: true });
+    handlers.close[0]({ reason: 'userCanceled' });
+    p.remove('summary:c:a');
+    expect(closed).toEqual([]);
+  });
+
+  it('a late event from a replaced notification does not release its replacement', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('darwin'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: '1 message', silent: true });
+    p.show({ id: 'summary:c:a', title: 'T', body: '2 messages', silent: true });
+    // macOS replaced the first by id; nothing was closed to do it.
+    expect(closed).toEqual([]);
+    handlers.close[0]({});
+    handlers.click[0]();
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a']);
+  });
+
+  it('Linux: a re-post closes the copy it replaces, so a later remove leaves none behind', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('linux'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: '1 message', silent: true });
+    p.show({ id: 'summary:c:a', title: 'T', body: '2 messages', silent: true });
+    expect(closed).toEqual(['summary:c:a']);
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a', 'summary:c:a']);
   });
 
   it('reads the reply text and action index off the event details', () => {

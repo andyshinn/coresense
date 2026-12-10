@@ -10,6 +10,7 @@ const NOW = 1_000_000_000_000;
 function harness(over: Partial<RouterDeps> = {}) {
   const shown: NotificationSpec[] = [];
   const cleared: string[] = [];
+  const removed: string[] = [];
   const channels: Channel[] = [{ key: 'ch:General', name: 'General', kind: 'public' }];
   const contacts: Contact[] = [{ key: 'c:aa', publicKeyHex: 'aa', name: 'Alice', kind: 'chat' }];
   const owner: Owner = { name: 'me', publicKeyHex: 'ff', publicKeyShort: 'ff' };
@@ -19,7 +20,12 @@ function harness(over: Partial<RouterDeps> = {}) {
     notifications: { ...DEFAULT_APP_SETTINGS.notifications, channelMessage: true },
   };
   const deps: RouterDeps = {
-    presenter: { isSupported: () => true, show: (s) => shown.push(s), clearGroup: (g) => cleared.push(g) },
+    presenter: {
+      isSupported: () => true,
+      show: (s) => shown.push(s),
+      remove: (id) => removed.push(id),
+      clearGroup: (g) => cleared.push(g),
+    },
     caps: notificationCapabilities('darwin'),
     now: () => NOW,
     isFocused: () => false,
@@ -41,6 +47,7 @@ function harness(over: Partial<RouterDeps> = {}) {
     router,
     shown,
     cleared,
+    removed,
     deps,
     setUi: (u: UiState) => {
       ui = u;
@@ -85,6 +92,46 @@ describe('notification router', () => {
     });
     h.shown[0].onClick?.();
     expect(h.deps.emitMenuAction).toHaveBeenCalledWith({ kind: 'focusFirstUnread', key: 'ch:General' });
+  });
+
+  describe('the combined backlog summary', () => {
+    const stale = (n: number) => chMsg({ id: `old${n}`, key: `ch:C${n}`, ts: NOW - 10 * 60_000 });
+    const drain = (h: ReturnType<typeof harness>, from: number, to: number) => {
+      for (let n = from; n <= to; n++) h.router.handleMessages(`ch:C${n}`, [stale(n)]);
+      vi.advanceTimersByTime(1_000);
+    };
+
+    it('replaces the per-conversation summaries an earlier drain posted', () => {
+      const h = harness();
+      drain(h, 1, 3);
+      expect(h.shown.map((s) => s.id)).toEqual(['summary:ch:C1', 'summary:ch:C2', 'summary:ch:C3']);
+
+      drain(h, 4, 6);
+
+      expect(h.shown.at(-1)).toMatchObject({ id: 'summary:__all__', body: '6 messages across 6 conversations' });
+      expect(h.removed.sort()).toEqual(['summary:ch:C1', 'summary:ch:C2', 'summary:ch:C3']);
+      // Nothing else is taken down: no group (and so no live banner) cleared.
+      expect(h.cleared).toEqual([]);
+    });
+
+    it('does not remove a summary already cleared by opening its conversation', () => {
+      const h = harness();
+      drain(h, 1, 3);
+      h.router.handleUiState({ activeKey: 'ch:C2', lastReadByKey: {} } as Partial<UiState> as UiState);
+
+      drain(h, 4, 7);
+
+      expect(h.removed.sort()).toEqual(['summary:ch:C1', 'summary:ch:C3']);
+    });
+
+    it('removes nothing when one drain rolls up straight away, nor on a later rollup', () => {
+      const h = harness();
+      drain(h, 1, 6);
+      drain(h, 7, 7);
+
+      expect(h.shown.map((s) => s.id)).toEqual(['summary:__all__', 'summary:__all__']);
+      expect(h.removed).toEqual([]);
+    });
   });
 
   it('summarizeBacklog=false → stale message fires individually', () => {
@@ -160,7 +207,7 @@ describe('notification router', () => {
   it('does not show a discovered-contact notification when notifications are unsupported', () => {
     const shown: NotificationSpec[] = [];
     const h = harness({
-      presenter: { isSupported: () => false, show: (s) => shown.push(s), clearGroup: () => {} },
+      presenter: { isSupported: () => false, show: (s) => shown.push(s), remove: () => {}, clearGroup: () => {} },
     });
     h.router.handleContactDiscovered({ key: 'c:zz', name: 'Zed', kind: 'chat' });
     expect(shown).toHaveLength(0);

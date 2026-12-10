@@ -6,6 +6,7 @@ describe('notificationCapabilities', () => {
     expect(notificationCapabilities('darwin')).toEqual({
       subtitle: true,
       groupId: true,
+      replaceById: true,
       remove: true,
       reply: true,
       actions: true,
@@ -15,6 +16,7 @@ describe('notificationCapabilities', () => {
     expect(notificationCapabilities('win32')).toEqual({
       subtitle: false,
       groupId: true,
+      replaceById: true,
       remove: true,
       reply: true,
       actions: true,
@@ -24,6 +26,7 @@ describe('notificationCapabilities', () => {
     expect(notificationCapabilities('linux')).toEqual({
       subtitle: false,
       groupId: false,
+      replaceById: false,
       remove: false,
       reply: false,
       actions: false,

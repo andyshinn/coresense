@@ -1,6 +1,7 @@
 // src/main/macros/contextBuilder.ts
 import type { MacroContext, MacroPath, MacroPathHop, MacroPosition } from '../../shared/macros/types';
 import { firstPathStats, relayHopCount } from '../../shared/messagePath';
+import { parseSender } from '../../shared/sender';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '../../shared/time';
 import type { Contact, DeviceIdentity, DeviceInfo, Message, MessagePath, Owner } from '../../shared/types';
 
@@ -131,6 +132,10 @@ export function buildReplyContext(args: {
 }): MacroContext {
   const now = args.now ?? Date.now();
   const m = args.message;
+  // A channel post's sender is `name:<poster>` (channel posts carry no key):
+  // the posted name stands in when no contact resolved, and the raw field is
+  // never exposed as an id. Self and the `unknown` sentinel have neither.
+  const sender = parseSender(m.fromPublicKeyHex);
   return {
     ...selfFields(args.self),
     channel: args.channelName,
@@ -138,8 +143,8 @@ export function buildReplyContext(args: {
     message_body: m.body,
     msg_time: m.ts,
     received_ago: humanizeAgo(Math.max(0, now - m.ts)),
-    sender_name: args.senderContact?.name ?? null,
-    sender_id: m.fromPublicKeyHex ?? null,
+    sender_name: args.senderContact?.name ?? (sender.kind === 'name' ? sender.name : null),
+    sender_id: args.senderContact?.publicKeyHex ?? (sender.kind === 'pubkey' ? sender.pk : null),
     sender_pos: pos(args.senderContact?.gpsLat, args.senderContact?.gpsLon),
     rssi: m.meta?.rssi ?? null,
     snr: m.meta?.snr ?? null,

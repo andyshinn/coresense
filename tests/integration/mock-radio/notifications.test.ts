@@ -511,10 +511,10 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
     // Decided by the user: once a later drain tips the backlog past five
     // conversations, the combined "CoreSense" summary REPLACES the
     // per-conversation summaries already on screen — they are removed, not left
-    // beside it. Today the router only posts summary:__all__; the earlier
-    // summary:<key> notifications stay up, so the backlog shows twice. The
-    // setup is checked by the test above; this one asserts only the outcome.
-    test.fails('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
+    // beside it. (Was a test.fails pin: the router only posted summary:__all__
+    // and the earlier summary:<key> notifications stayed up.) The setup is
+    // checked by the test above; this one asserts only the outcome.
+    test('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
       world,
       radio,
     }) => {

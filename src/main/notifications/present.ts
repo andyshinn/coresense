@@ -19,6 +19,8 @@ export interface NotificationSpec {
 export interface NotificationPresenter {
   isSupported(): boolean;
   show(spec: NotificationSpec): void;
+  /** Take one notification, by the id it was shown under, off screen. */
+  remove(id: string): void;
   clearGroup(groupId: string): void;
 }
 
@@ -44,11 +46,19 @@ export function electronPresenter(deps: {
   let anon = 0;
 
   function retain(key: string, n: Electron.Notification, groupId?: string): void {
+    live.delete(key); // a re-post is the newest entry, not the oldest
     live.set(key, { n, groupId });
     if (live.size > MAX_LIVE) {
       const oldest = live.keys().next().value;
       if (oldest !== undefined) live.delete(oldest);
     }
+  }
+
+  /** Drop the handle for `key` — but only if it is still this instance's: a
+   *  notification re-posted under the same id has a newer handle, which a late
+   *  event from the one it replaced must not release. */
+  function release(key: string, n: Electron.Notification): void {
+    if (live.get(key)?.n === n) live.delete(key);
   }
 
   return {
@@ -70,15 +80,27 @@ export function electronPresenter(deps: {
         opts.actions = spec.actions.map((text) => ({ type: 'button', text }));
       }
       const key = spec.id ?? `anon:${anon++}`;
+      // Where the platform does not replace by id, a re-post would leave the
+      // earlier copy on screen, out of reach once its handle is overwritten.
+      const previous = spec.id && !caps.replaceById ? live.get(key) : undefined;
+      if (previous) {
+        live.delete(key);
+        previous.n.close();
+      }
       const n = new Notification(opts);
       n.on('click', () => {
         debug(`click id=${key}`);
-        live.delete(key);
+        release(key, n);
         focusWindow();
         spec.onClick?.();
       });
-      n.on('close', () => {
-        live.delete(key);
+      n.on('close', (details) => {
+        // A Windows toast that timed out (or was hidden with the app) has only
+        // left the screen: it is still in Action Center, and close() on this
+        // handle is the only way to take it out of there. Keep it.
+        const reason = details?.reason;
+        if (reason === 'timedOut' || reason === 'applicationHidden') return;
+        release(key, n);
       });
       // Electron 44 carries the value on the event (`details.reply` /
       // `details.actionIndex`). The positional arg is deprecated and only a
@@ -86,13 +108,13 @@ export function electronPresenter(deps: {
       n.on('reply', (details, reply) => {
         const text = details?.reply ?? reply ?? '';
         debug(`reply id=${key} chars=${text.length}`);
-        live.delete(key);
+        release(key, n);
         spec.onReply?.(text);
       });
       n.on('action', (details, actionIndex) => {
         const idx = details?.actionIndex ?? actionIndex ?? 0;
         debug(`action id=${key} index=${idx}`);
-        live.delete(key);
+        release(key, n);
         spec.onAction?.(idx);
       });
       retain(key, n, spec.groupId);
@@ -100,6 +122,17 @@ export function electronPresenter(deps: {
         `show id=${key} group=${spec.groupId ?? '-'} silent=${spec.silent} hasReply=${opts.hasReply ?? false} actions=${opts.actions?.length ?? 0}`,
       );
       n.show();
+    },
+    remove(id) {
+      // close() dismisses a delivered notification on every platform (and takes
+      // a timed-out Windows toast out of Action Center), so it needs the
+      // instance we still hold. One we no longer hold was clicked, replied to,
+      // acted on or dismissed by the user, or aged out of MAX_LIVE.
+      const entry = live.get(id);
+      if (!entry) return;
+      live.delete(id);
+      debug(`remove id=${id}`);
+      entry.n.close();
     },
     clearGroup(groupId) {
       for (const [key, entry] of live) {

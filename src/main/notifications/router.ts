@@ -46,6 +46,8 @@ export function createNotificationRouter(deps: RouterDeps): NotificationRouter {
   const debug = deps.debug ?? (() => {});
   const warn = deps.warn ?? (() => {});
   const notifiedIds = new Set<string>();
+  // Conversations with a per-conversation backlog summary (`summary:<key>`)
+  // posted and not since cleared. A combined summary replaces them all.
   const summaryKeys = new Set<string>();
   // Snapshot of lastReadByKey from the previous uiState push, so handleUiState
   // can detect which conversations were just marked read (their marker advanced)
@@ -151,7 +153,6 @@ export function createNotificationRouter(deps: RouterDeps): NotificationRouter {
   }
 
   function presentGlobalSummary(info: { total: number; conversationCount: number; lastKey: string }): void {
-    summaryKeys.add(info.lastKey);
     deps.presenter.show({
       id: 'summary:__all__',
       groupId: info.lastKey,
@@ -163,6 +164,11 @@ export function createNotificationRouter(deps: RouterDeps): NotificationRouter {
         deps.emitMenuAction({ kind: 'focusFirstUnread', key: info.lastKey });
       },
     });
+    // The combined summary counts every conversation in the backlog, so the
+    // per-conversation summaries an earlier drain posted are now duplicates:
+    // replace them rather than leave the backlog on screen twice.
+    for (const key of summaryKeys) deps.presenter.remove(`summary:${key}`);
+    summaryKeys.clear();
   }
 
   function processMessage(m: Message): void {
