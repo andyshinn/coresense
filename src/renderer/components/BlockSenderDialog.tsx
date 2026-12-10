@@ -91,6 +91,13 @@ export function BlockSenderDialog({ open, prefill, onClose }: Props) {
       return checked[type] && pattern ? [rule(type, pattern)] : [];
     });
     if (regexChecked && regexSource.length > 0) rules.push(rule('nameRegex', regexSource));
+    // Several identifiers ticked for one sender are one block: link them so
+    // Settings → Blocked senders lists them as one row and disables / unblocks
+    // them together. A lone rule stays standalone.
+    if (rules.length > 1) {
+      const groupId = `sender:${crypto.randomUUID()}`;
+      for (const r of rules) r.groupId = groupId;
+    }
 
     try {
       await api.addBlockRules(client, rules);

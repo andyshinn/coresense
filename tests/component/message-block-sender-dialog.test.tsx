@@ -44,6 +44,49 @@ describe('BlockSenderDialog', () => {
     expect((addBlockRules.mock.calls[0][1] as Array<{ type: string }>).map((r) => r.type)).toEqual(['name']);
   });
 
+  // One sender blocked by several identifiers is one block: Settings → Blocked
+  // senders lists the group as one row and disables / unblocks it as one.
+  it('links the rules of one submit into a single group', async () => {
+    const onClose = vi.fn();
+    renderWithClient(<BlockSenderDialog open prefill={{ name: 'Bob', pubkey: 'aa11' }} onClose={onClose} />);
+    fireEvent.click(screen.getAllByRole('checkbox')[3]); // + the regex row, prefilled from the name
+
+    fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+    const rules = addBlockRules.mock.calls[0][1] as Array<{ type: string; groupId?: string }>;
+    expect(rules.map((r) => r.type)).toEqual(['pubkey', 'name', 'nameRegex']);
+    expect(rules[0].groupId).toMatch(/^sender:./);
+    expect(rules.map((r) => r.groupId)).toEqual([rules[0].groupId, rules[0].groupId, rules[0].groupId]);
+  });
+
+  it('gives each submit its own group', async () => {
+    for (let i = 0; i < 2; i++) {
+      const onClose = vi.fn();
+      const { unmount } = renderWithClient(
+        <BlockSenderDialog open prefill={{ name: 'Bob', pubkey: 'aa11' }} onClose={onClose} />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      unmount();
+    }
+
+    const [first, second] = addBlockRules.mock.calls.map((c) => (c[1] as Array<{ groupId?: string }>)[0].groupId);
+    expect(first).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+  });
+
+  it('leaves a lone rule standalone', async () => {
+    const onClose = vi.fn();
+    renderWithClient(<BlockSenderDialog open prefill={{ name: 'Bob', pubkey: 'aa11' }} onClose={onClose} />);
+    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+    expect((addBlockRules.mock.calls[0][1] as Array<{ groupId?: string }>)[0]).not.toHaveProperty('groupId');
+  });
+
   it('reports a failed submit through notify.failure', async () => {
     const err = new Error('boom');
     addBlockRules.mockRejectedValue(err);

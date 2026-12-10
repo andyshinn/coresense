@@ -307,11 +307,13 @@ export interface BlockRule {
   tsFrom: number;
   enabled: boolean;
   note?: string;
-  /** Rules written together to block ONE sender by several identifiers (the
+  /** Rules written together to block ONE sender by several identifiers: the
    *  Contact Manager's "Block selected" writes a pubkey rule and an exact-name
-   *  rule per contact, since channel posts name their sender only by name).
-   *  Settings → Blocked senders lists a group as one entry, and unblocks /
-   *  disables it as one. Absent on a standalone rule. */
+   *  rule per contact (`contact:<pk>`, since channel posts name their sender
+   *  only by name), and the "Block sender…" dialog links the identifiers ticked
+   *  in one submit (`sender:<uuid>`). Settings → Blocked senders lists a group
+   *  as one entry, and unblocks / disables it as one. Absent on a standalone
+   *  rule. */
   groupId?: string;
   /** Bumped once per message on first match (new arrival or rule-creation backfill).
    *  Persisted on a debounce — see main/blocking/store.ts. */
