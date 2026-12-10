@@ -152,8 +152,11 @@ describe('a BLE connect overtaken by a disconnect', () => {
     expect(nobleMock.count('discover')).toBe(own);
   });
 
+  // A connect the user starts with Bluetooth off fails at once ("Bluetooth is
+  // off", ble-connect.test.ts); it waits only for an adapter that hasn't
+  // reported its state yet, which is the wait cancelled here.
   it('stops waiting for Bluetooth to power on: switching it on later starts no scan', async () => {
-    nobleMock.state = 'poweredOff';
+    nobleMock.state = 'unknown';
     const t = new BleTransport();
     const p = t.connect(ID);
     const cancelled = expect(p).rejects.toBeInstanceOf(ConnectCancelledError);
@@ -170,10 +173,13 @@ describe('a BLE connect overtaken by a disconnect', () => {
   });
 });
 
-describe('a BLE scan overtaken while Bluetooth is off', () => {
+// A scan with Bluetooth off fails at once ("Bluetooth is off",
+// ble-connect.test.ts); it waits only for an adapter that hasn't reported its
+// state yet ('unknown' just after launch), which is the wait overtaken here.
+describe('a BLE scan overtaken while the adapter is not ready', () => {
   beforeEach(() => {
     nobleMock.listeners.clear();
-    nobleMock.state = 'poweredOff';
+    nobleMock.state = 'unknown';
     nobleMock.startScanning.mockClear();
   });
 

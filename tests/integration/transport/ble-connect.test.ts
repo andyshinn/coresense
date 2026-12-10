@@ -128,25 +128,56 @@ describe('connecting over BLE', () => {
     });
   });
 
-  // BUG (coresense, src/main/transport/ble.ts connect()'s catch block): after a
-  // failed connect, the cleanup awaits `peripheral.disconnect(cb)` with no
-  // bound. noble only calls `cb` on a 'disconnect' event, and the macOS binding
-  // forgets a peripheral whose connect failed (didFailToConnectPeripheral,
+  // After a failed connect, the cleanup releases the peripheral with
+  // `peripheral.disconnect(cb)`. noble only calls `cb` on a 'disconnect' event,
+  // and the macOS binding forgets a peripheral whose connect failed
+  // (didFailToConnectPeripheral,
   // node_modules/@stoprocent/noble/lib/mac/src/ble_manager.mm:195-207), so its
-  // disconnect() does nothing and the event never comes. The request never
-  // answers and the panel stays on "connecting" until the app restarts (a new
-  // connect still works). Right behaviour: answer 503 with the error and
-  // announce 'idle', as for the steps above — skip or bound the cleanup
-  // disconnect.
-  test.fails('a GATT connect the OS refuses fails the connect and releases "connecting"', async ({ radio }) => {
+  // disconnect() does nothing and the event never comes. The cleanup is bounded
+  // (2 s) so the request still answers 503 with the connect's own error and the
+  // panel leaves "connecting".
+  test('a GATT connect the OS refuses fails the connect and releases "connecting"', async ({ radio }) => {
     const app = await startBleApp(radio);
     app.peripheral.set({ connect: new Error('connection failed') });
 
     const res = track(app.connect());
-    await app.advance(60_000);
+    await app.advance(5_000);
 
     expect(res.value).toEqual({ status: 503, body: { error: 'connection failed' } });
+    expect(app.states.map((s) => s.state)).toEqual(['idle', 'connecting', 'idle']);
     expect(await app.transportState()).toEqual({ state: 'idle' });
+    expect(app.peripheral.calls.disconnect).toBe(1);
+    // Not retried behind the user's back, and a later connect works.
+    await app.advance(120_000);
+    expect(app.peripheral.calls.connect).toBe(1);
+    expect(app.errors).toEqual([]);
+    app.peripheral.heal();
+    await app.connectAndSync();
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+  });
+
+  // The release above can take its full 2 s. A connect that succeeds in the
+  // meantime owns the state: the failed attempt still answers its own error,
+  // but must not announce 'idle' over the live link.
+  test('a connect that succeeds while a refused one is still releasing stays connected', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    app.peripheral.set({ connect: new Error('connection failed') });
+
+    const first = track(app.connect());
+    await app.advance(500);
+    expect(first.settled).toBe(false);
+    app.peripheral.heal();
+    const second = track(app.connect());
+    await app.advance(1_000);
+    expect(second.value).toEqual({ status: 200, body: { ok: true } });
+    expect(first.settled).toBe(false);
+    await app.advance(5_000);
+
+    expect(first.value).toEqual({ status: 503, body: { error: 'connection failed' } });
+    expect(app.states.at(-1)).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(app.peripheral.state).toBe('connected');
+    expect(app.adapter.getSyncProgress().phase).toBe('done');
   });
 
   test('a radio that is not advertising is not found within the 10 s scan window', async ({ radio }) => {
@@ -284,33 +315,90 @@ describe('the Bluetooth adapter turning off and on', () => {
     expect(results.last()).toEqual([expect.objectContaining({ id: 'radio-1' })]);
   });
 
-  // BUG (coresense, src/main/transport/ble.ts waitForPoweredOn()): it settles
-  // only on 'poweredOn' (or rejects on 'unsupported'/'unauthorized'), so with
-  // Bluetooth switched off a scan or a connect waits for the user to turn it
-  // back on. The request never answers and a connect shows "connecting" the
-  // whole time. Right behaviour: answer 503 saying Bluetooth is off (and leave
-  // the state 'idle'). noble's own startScanning fails at once in that state.
-  test.fails('scanning with Bluetooth off answers instead of waiting for it', async ({ radio }) => {
+  // A scan or a connect the user asked for answers 503 "Bluetooth is off"
+  // straight away instead of waiting for the user to turn it back on, and
+  // leaves the state 'idle' (only the reconnect loop above waits for the
+  // adapter). noble's own startScanning fails at once in that state too.
+  test('scanning with Bluetooth off answers instead of waiting for it', async ({ radio }) => {
     const app = await startBleApp(radio);
     fakeNoble.setAdapterState('poweredOff');
 
-    const res = track(app.post('/api/transport/scan'));
-    await app.advance(60_000);
+    const res = await app.settle(app.post('/api/transport/scan'), 100);
 
-    expect(res.settled).toBe(true);
-    expect(res.value?.status).toBe(503);
+    expect(res).toEqual({ status: 503, body: { error: 'Bluetooth is off' } });
+    expect(app.states).toEqual([]);
     expect(await app.transportState()).toEqual({ state: 'idle' });
+    expect(fakeNoble.calls.startScanning).toBe(0);
   });
 
-  test.fails('connecting with Bluetooth off answers instead of waiting for it', async ({ radio }) => {
+  test('connecting with Bluetooth off answers instead of waiting for it', async ({ radio }) => {
     const app = await startBleApp(radio);
     fakeNoble.setAdapterState('poweredOff');
 
-    const res = track(app.connect());
-    await app.advance(60_000);
+    const res = await app.settle(app.connect(), 100);
 
-    expect(res.settled).toBe(true);
-    expect(res.value?.status).toBe(503);
+    expect(res).toEqual({ status: 503, body: { error: 'Bluetooth is off' } });
+    expect(app.states).toEqual([]);
     expect(await app.transportState()).toEqual({ state: 'idle' });
+    expect(app.peripheral.calls.connect).toBe(0);
+    // Not retried behind the user's back: turning Bluetooth on connects nothing.
+    fakeNoble.setAdapterState('poweredOn');
+    await app.advance(120_000);
+    expect(app.peripheral.calls.connect).toBe(0);
+    expect(app.errors).toEqual([]);
+  });
+
+  // The refused connect must not cancel the reconnect loop's attempt that is
+  // waiting for Bluetooth: it is the only thing that brings the link back.
+  test('a connect refused while Bluetooth is off leaves the reconnect waiting for it', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    fakeNoble.setAdapterState('poweredOff');
+    await app.advance(120_000);
+    expect(await app.transportState()).toEqual({ state: 'connecting', deviceId: 'radio-1' });
+    const before = app.states.length;
+
+    const res = await app.settle(app.connect(), 100);
+
+    expect(res).toEqual({ status: 503, body: { error: 'Bluetooth is off' } });
+    expect(app.states.slice(before)).toEqual([]);
+    expect(await app.transportState()).toEqual({ state: 'connecting', deviceId: 'radio-1' });
+
+    fakeNoble.setAdapterState('poweredOn');
+    await app.advance(10_000);
+
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
+    expect(app.errors).toEqual([]);
+  });
+
+  // An adapter that has not reported its state yet ('unknown' just after
+  // launch) gets a few seconds to come up before a scan gives up on it.
+  test('a scan right after launch waits briefly for the adapter to come up', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    fakeNoble.state = 'unknown';
+
+    const res = track(app.post('/api/transport/scan'));
+    await app.advance(1_000);
+    expect(res.settled).toBe(false);
+    fakeNoble.setAdapterState('poweredOn');
+    await app.advance(100);
+
+    expect(res.value).toEqual({ status: 200, body: { ok: true } });
+    expect(await app.transportState()).toEqual({ state: 'scanning' });
+  });
+
+  test('a scan gives up on an adapter that never reports its state', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    fakeNoble.state = 'unknown';
+
+    const res = track(app.post('/api/transport/scan'));
+    await app.advance(4_000);
+    expect(res.settled).toBe(false);
+    await app.advance(2_000);
+
+    expect(res.value).toEqual({ status: 503, body: { error: 'Bluetooth adapter not ready (state: unknown)' } });
+    expect(await app.transportState()).toEqual({ state: 'idle' });
+    expect(fakeNoble.listenerCount('stateChange')).toBe(0);
   });
 });

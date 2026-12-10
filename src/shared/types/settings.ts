@@ -66,6 +66,12 @@ export interface AppSettings {
   };
   pinUnreadToTop: boolean;
   autoReconnect: boolean;
+  connection: {
+    /** Minutes a connected radio may leave a write unanswered before the BLE
+     *  link is reset so the reconnect loop can recover it. Bounds and clamp in
+     *  shared/silentRadio.ts. */
+    silentRadioResetMin: number;
+  };
   /** When true, channels stored in the app but not present on the currently
    *  connected radio are hidden from the LeftNav — matches the official app's
    *  device-is-truth view. When false (default), they appear grayed-out with
@@ -165,6 +171,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   toasts: { enabled: true, durationSec: 4 },
   pinUnreadToTop: false,
   autoReconnect: false,
+  connection: { silentRadioResetMin: 3 },
   hideUnsyncedChannels: false,
   contactGrouping: 'nested',
   leftNavCollapseLists: { enabled: true, limit: 10 },
