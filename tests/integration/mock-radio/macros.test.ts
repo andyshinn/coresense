@@ -224,12 +224,16 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
 
       const metric = await expand(app, macro, contactKeyOf(alice));
       const put = await switchToImperial(app);
+      // The pinned test below renders here, before the settings write lands.
+      // Whichever unit that shows (see the pin), it must still expand.
+      const immediate = await expand(app, macro, contactKeyOf(alice));
       // Let the settings write land, as it has long before a user picks a macro.
       await flushSettings();
       const imperial = await expand(app, macro, contactKeyOf(alice));
 
       expect(metric).toEqual({ ok: true, text: '27.5 km 13° NNE' });
       expect(put.status).toBe(200);
+      expect(immediate).toEqual({ ok: true, text: expect.stringMatching(/^(27\.5 km|17\.1 mi) 13° NNE$/) });
       expect(stateHolder().getAppSettings().distanceUnit).toBe('imperial');
       expect(imperial).toEqual({ ok: true, text: '17.1 mi 13° NNE' });
     });
