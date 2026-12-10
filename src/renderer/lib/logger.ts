@@ -13,7 +13,14 @@ import type { LogEntry } from '../../shared/types';
 // can show renderer logs WITHOUT any IPC round-trip through main. Main and
 // renderer each own their own log sources; the panel merges them by timestamp.
 
-export const log = new Logger({ name: 'renderer', minLevel: 2 });
+export const log = new Logger({
+  name: 'renderer',
+  minLevel: 2,
+  // tslog 4 defaults: mask `password` keys, and print a text snapshot of each
+  // argument rather than handing live objects to DevTools.
+  mask: { keys: ['password'] },
+  pretty: { passObjectsNatively: false },
+});
 
 // ---------------------------------------------------------------------------
 // Sink registration

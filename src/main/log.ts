@@ -27,6 +27,8 @@ export const log = new Logger({
   pretty: { template: '{{hh}}:{{MM}}:{{ss}}.{{ms}} {{logLevelName}} [{{name}}] ' },
   // v4's hideLogPositionForProduction: never capture a call-site stack.
   stack: { capture: 'off' },
+  // tslog 4 masked `password` keys by default; v5 masks nothing unless asked.
+  mask: { keys: ['password'] },
 });
 
 export function child(name: string): Logger<unknown> {
