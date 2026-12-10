@@ -99,6 +99,8 @@ export function makeTestSession(opts: TestSessionOptions = {}): TestSession {
  *  A handshake parked on a fake timer that the test has since uninstalled never
  *  returns (and so never logs), hence the bound — kept on the real clock. */
 async function handshakeSettled(adapter: SessionAdapter): Promise<void> {
+  // Private field: replace with the public idle API once
+  // https://github.com/andyshinn/meshcore-ts/issues/158 ships.
   const { syncLock } = adapter.session as unknown as { syncLock: Promise<void> };
   let bound: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
