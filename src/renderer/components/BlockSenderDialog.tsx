@@ -3,6 +3,7 @@ import type { BlockRule, BlockRuleType } from '../../shared/types';
 import { api } from '../lib/api';
 import { useApiClient } from '../lib/apiClientContext';
 import { notify } from '../lib/notify';
+import { generate16ByteHex } from '../lib/randomSecret';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
@@ -93,6 +94,15 @@ export function BlockSenderDialog({ open, prefill, onClose }: Props) {
     if (regexChecked && regexSource.length > 0) rules.push(rule('nameRegex', regexSource));
 
     try {
+      // Several identifiers ticked for one sender are one block: link them so
+      // Settings → Blocked senders lists them as one row and disables /
+      // unblocks them together. A lone rule stays standalone. Not
+      // crypto.randomUUID: it exists only in secure contexts, and the UI is
+      // also served over plain http to LAN browsers.
+      if (rules.length > 1) {
+        const groupId = `sender:${generate16ByteHex()}`;
+        for (const r of rules) r.groupId = groupId;
+      }
       await api.addBlockRules(client, rules);
       notify.success(`Added ${rules.length} block rule${rules.length === 1 ? '' : 's'}`);
       onClose();

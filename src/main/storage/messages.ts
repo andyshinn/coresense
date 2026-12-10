@@ -338,6 +338,11 @@ export const messagesStore = {
     return selectMessages(openDb(), `WHERE ts >= ? ORDER BY ts ASC, rowid ASC LIMIT ?`, cutoffMs, limit);
   },
 
+  /** Every conversation key that holds at least one message. */
+  keys(): string[] {
+    return all<{ key: string }>(openDb().prepare(`SELECT DISTINCT key FROM messages`)).map((r) => r.key);
+  },
+
   findById(id: string): Message | null {
     return selectMessages(openDb(), `WHERE mid = ?`, id)[0] ?? null;
   },

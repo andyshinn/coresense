@@ -7,8 +7,17 @@ import type { NewBlockRule } from '../../src/shared/api/contract';
  *    the real button, and fails as soon as the button sends something else;
  *  - tests/integration/mock-radio/blocks.test.ts posts it to a live session to
  *    see what a Contact Manager block actually hides.
- *  When the button changes, update this to what it now sends. `name` is unused
- *  today: the button writes a pubkey rule only. */
+ *  When the button changes, update this to what it now sends. Spelled out here
+ *  rather than imported from the app, so the component test has something to
+ *  check the button against.
+ *
+ *  A key rule (DMs, the discovered pool) and an exact-name rule (channel posts,
+ *  which name their sender only as `name:<n>`), linked by one groupId so the
+ *  Blocked senders settings list and unblock them as one. */
 export function contactManagerBlockRules(contact: { publicKeyHex: string; name: string }): NewBlockRule[] {
-  return [{ type: 'pubkey', pattern: contact.publicKeyHex, tsFrom: 0, enabled: true }];
+  const groupId = `contact:${contact.publicKeyHex}`;
+  return [
+    { type: 'pubkey', pattern: contact.publicKeyHex, tsFrom: 0, enabled: true, groupId },
+    { type: 'name', pattern: contact.name, tsFrom: 0, enabled: true, groupId },
+  ];
 }

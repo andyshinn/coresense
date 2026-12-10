@@ -4,6 +4,7 @@ import { messagesStore } from '../../../src/main/storage/messages';
 import type {
   AddBlockRulesResponse,
   ApiErrorBody,
+  BlockRuleGroupResponse,
   BlockRuleResponse,
   NewBlockRule,
   OkResponse,
@@ -104,6 +105,57 @@ describe('DELETE /api/blocks/:id', () => {
 
     expect(res.status).toBe(404);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'not found' });
+    expect(broadcast.calls).toHaveLength(0);
+  });
+});
+
+describe('/api/blocks/groups/:groupId', () => {
+  /** A sender blocked by key and by name as one group (as the Contact
+   *  Manager's "Block selected" does), plus an unrelated rule. */
+  async function addGroup(groupId: string) {
+    const { rules } = await addRules([
+      { type: 'pubkey', pattern: 'ab'.repeat(32), tsFrom: 0, enabled: true, groupId },
+      { type: 'name', pattern: 'Mallory', tsFrom: 0, enabled: true, groupId },
+      { type: 'name', pattern: 'Bystander', tsFrom: 0, enabled: true },
+    ]);
+    return { members: rules.slice(0, 2), other: rules[2] };
+  }
+  const path = (groupId: string) => `/api/blocks/groups/${encodeURIComponent(groupId)}`;
+
+  it('PUT toggles every rule in the group in one change, and only those', async () => {
+    const { members, other } = await addGroup('contact:put');
+    const broadcast = captureBus('blockRules');
+
+    const res = await testRoutes().request(path('contact:put'), json('PUT', { enabled: false }));
+
+    expect(res.status).toBe(200);
+    const { rules } = (await res.json()) as BlockRuleGroupResponse;
+    expect(rules.map((r) => [r.id, r.enabled])).toEqual(members.map((r) => [r.id, false]));
+    expect(members.map((r) => ruleById(r.id)?.enabled)).toEqual([false, false]);
+    expect(ruleById(other.id)?.enabled).toBe(true);
+    expect(broadcast.calls).toHaveLength(1);
+  });
+
+  it('DELETE removes every rule in the group in one change, and only those', async () => {
+    const { members, other } = await addGroup('contact:del');
+    const broadcast = captureBus('blockRules');
+
+    const res = await testRoutes().request(path('contact:del'), { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()) as OkResponse).toEqual({ ok: true });
+    expect(members.map((r) => ruleById(r.id))).toEqual([undefined, undefined]);
+    expect(ruleById(other.id)).toBeDefined();
+    expect(broadcast.calls).toHaveLength(1);
+  });
+
+  it('answers 404 for an unknown group and broadcasts nothing', async () => {
+    const broadcast = captureBus('blockRules');
+
+    const put = await testRoutes().request(path('contact:nope'), json('PUT', { enabled: false }));
+    const del = await testRoutes().request(path('contact:nope'), { method: 'DELETE' });
+
+    expect([put.status, del.status]).toEqual([404, 404]);
     expect(broadcast.calls).toHaveLength(0);
   });
 });

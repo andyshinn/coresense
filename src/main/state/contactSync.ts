@@ -1,5 +1,5 @@
 import type { Models } from '@andyshinn/meshcore-ts';
-import { advTypeToKind } from '../../shared/contacts/discovered';
+import { advTypeToKind, contactMatchesAnyBlockRule } from '../../shared/contacts/discovered';
 import { contactKey, isContactKey, pubkeyFromKey } from '../../shared/conversationKey';
 import type { Contact } from '../../shared/types';
 import { emit } from '../events/bus';
@@ -105,7 +105,11 @@ export function ingestObservedContact(record: Models.ContactRecord, source: Mode
   log.trace(`ingest [${source}] ${record.publicKeyHex.slice(0, 12)} "${record.name}" onRadio=${onRadio}`);
   scheduleDiscoveredEmit();
 
-  if (isNewDiscovery) {
+  // A node the user has already blocked (a name / regex rule for a known
+  // spammer, say) still lands in the pool — flagged blocked, so the Contact
+  // Manager can list it — but must not announce itself: a block hides the
+  // sender everywhere, and "New contact discovered: <name>" is a notification.
+  if (isNewDiscovery && !contactMatchesAnyBlockRule(record.publicKeyHex, record.name, stateHolder().getBlockRules())) {
     emit.contactDiscovered({
       key: contactKey(record.publicKeyHex),
       name: record.name || record.publicKeyHex.slice(0, 12),

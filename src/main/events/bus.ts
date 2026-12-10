@@ -82,6 +82,11 @@ export type BusEventMap = {
   contactSyncSummary: [summary: ContactSyncSummary];
   contactDiscovered: [contact: { key: string; name: string; kind: ContactKind }];
   messages: [key: string, messages: Message[]];
+  /** A conversation's current window re-sent because how it READS changed
+   *  (a block rule changed), not because anything arrived. Reaches WS clients
+   *  as a plain `messages` push, but is kept off `messages` so the notification
+   *  router — which treats each `messages` tail as an arrival — never sees it. */
+  messagesRefreshed: [key: string, messages: Message[]];
   messageState: [id: string, state: MessageState];
   messagePathHeard: [payload: { id: string; path: MessagePath; state: MessageState }];
   messagesDeleted: [payload: { key: string; ids: string[] }];
@@ -160,6 +165,7 @@ export const emit = {
   contactSyncSummary: emitter('contactSyncSummary'),
   contactDiscovered: emitter('contactDiscovered'),
   messages: emitter('messages'),
+  messagesRefreshed: emitter('messagesRefreshed'),
   messageState: emitter('messageState'),
   messagePathHeard: emitter('messagePathHeard'),
   messagesDeleted: emitter('messagesDeleted'),

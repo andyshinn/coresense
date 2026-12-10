@@ -24,8 +24,8 @@ beforeEach(() => {
   addBlockRules.mockResolvedValue({ rules: [] });
   resetNotifyMock();
   // Everything the renderer knows about Mallory — a saved contact on the radio
-  // and her discovered row — so a button that looked her name up (to add a
-  // name rule) would find it, and this test would catch that change.
+  // and her discovered row — which the button looks her name up in, for the
+  // name rule that hides her channel posts.
   const s = useStore.getState();
   s.applyContacts([{ key, publicKeyHex: MALLORY.publicKeyHex, name: MALLORY.name, kind: 'chat' }]);
   s.applyDiscovered([
@@ -48,8 +48,8 @@ describe('Contact Manager “Block selected”', () => {
   // The integration suite (tests/integration/mock-radio/blocks.test.ts) posts
   // contactManagerBlockRules() to a live session to show what this button's
   // block hides. This keeps that helper honest: if the button starts sending
-  // other rules (e.g. a name rule, so channel posts get hidden too), this fails
-  // — update the helper, and the integration pin follows.
+  // other rules, this fails — update the helper, and the integration suite
+  // follows.
   it('posts exactly the rules contactManagerBlockRules describes', async () => {
     renderWithClient(<ContactManagerRailBody />);
 
@@ -57,5 +57,34 @@ describe('Contact Manager “Block selected”', () => {
 
     await waitFor(() => expect(addBlockRules).toHaveBeenCalledTimes(1));
     expect(addBlockRules).toHaveBeenCalledWith(client, contactManagerBlockRules(MALLORY));
+  });
+
+  it('blocks a contact the pool lists under its key prefix (no advertised name) by key alone', async () => {
+    const pk = 'cd'.repeat(32);
+    useStore.getState().applyDiscovered([
+      {
+        key: contactKey(pk),
+        publicKeyHex: pk,
+        // What the pool shows for a node that advertised no name.
+        name: pk.slice(0, 12),
+        kind: 'chat',
+        firstHeardMs: 1_700_000_000_000,
+        lastHeardMs: 1_700_000_000_000,
+        onRadio: false,
+        favourite: false,
+        blocked: false,
+      },
+    ]);
+    // meshcore-ts lists a nameless contact under the same label.
+    useStore.getState().applyContacts([{ key: contactKey(pk), publicKeyHex: pk, name: pk.slice(0, 12), kind: 'chat' }]);
+    useStore.getState().setCmSelected([pk]);
+    renderWithClient(<ContactManagerRailBody />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Block selected/ }));
+
+    await waitFor(() => expect(addBlockRules).toHaveBeenCalledTimes(1));
+    expect(addBlockRules).toHaveBeenCalledWith(client, [
+      { type: 'pubkey', pattern: pk, tsFrom: 0, enabled: true, groupId: `contact:${pk}` },
+    ]);
   });
 });

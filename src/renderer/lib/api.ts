@@ -3,6 +3,8 @@ import type {
   AdvertLinkResponse,
   AdvertPathResponse,
   ApiKeyPresenceResponse,
+  BlockRuleGroupPatch,
+  BlockRuleGroupResponse,
   BlockRulePatch,
   BlockRuleResponse,
   ContactPathRequest,
@@ -188,6 +190,9 @@ export const api = {
   updateBlockRule: (c: ApiClient, id: string, patch: BlockRulePatch): Promise<BlockRule> =>
     put<BlockRuleResponse>(c, apiPath`/api/blocks/${id}`, patch).then((r) => r.rule),
   removeBlockRule: (c: ApiClient, id: string) => del<OkResponse>(c, apiPath`/api/blocks/${id}`),
+  updateBlockRuleGroup: (c: ApiClient, groupId: string, patch: BlockRuleGroupPatch): Promise<BlockRule[]> =>
+    put<BlockRuleGroupResponse>(c, apiPath`/api/blocks/groups/${groupId}`, patch).then((r) => r.rules),
+  removeBlockRuleGroup: (c: ApiClient, groupId: string) => del<OkResponse>(c, apiPath`/api/blocks/groups/${groupId}`),
   putDeviceIdentity: (c: ApiClient, identity: Partial<DeviceIdentity>) =>
     put<OkResponse>(c, '/api/device/identity', identity),
   putAutoAddConfig: (c: ApiClient, cfg: AutoAddConfig) => put<OkResponse>(c, '/api/device/auto-add', cfg),

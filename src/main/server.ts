@@ -68,6 +68,7 @@ const WS_FORWARDS: WsForwards = {
   discovered: (rows) => ({ type: 'discovered', payload: rows }),
   contactEvicted: (name) => ({ type: 'contactEvicted', payload: { name } }),
   messages: (key, messages) => ({ type: 'messages', payload: { key, messages } }),
+  messagesRefreshed: (key, messages) => ({ type: 'messages', payload: { key, messages } }),
   messageState: (id, state) => ({ type: 'messageState', payload: { id, state } }),
   messagePathHeard: (payload) => ({ type: 'messagePathHeard', payload }),
   messagesDeleted: (payload) => ({ type: 'messagesDeleted', payload }),

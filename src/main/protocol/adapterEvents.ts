@@ -177,7 +177,7 @@ function wireContacts(session: MeshCoreSession): void {
     scheduleDiscoveredEmit();
   });
   // Note: contactDiscovered is emitted by ingestObservedContact for genuinely-new
-  // discoveries (with blocking-aware naming). The lib's contactDiscovered fires
+  // discoveries, and skipped for nodes a block rule matches. The lib's contactDiscovered fires
   // for the same observations contactObserved does, so re-emitting it here would
   // double-fire — we deliberately do NOT subscribe to it.
   ev.on('contactEvicted', (name) => emit.contactEvicted(name));
