@@ -1,7 +1,7 @@
 import type { VirtuosoMessageListProps } from '@virtuoso.dev/message-list';
 import type { LogEntry, LogLevel } from '../../../shared/types';
 
-// Mirrors tslog's default prettyLogStyles.logLevelName palette.
+// Mirrors tslog's default pretty.styles.logLevelName palette.
 const LEVEL_COLOR: Record<LogLevel, string> = {
   silly: 'text-white',
   trace: 'text-white',

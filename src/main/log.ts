@@ -24,8 +24,11 @@ export const log = new Logger({
   name: 'coresense',
   minLevel,
   type: 'pretty',
-  prettyLogTemplate: '{{hh}}:{{MM}}:{{ss}}.{{ms}} {{logLevelName}} [{{name}}] ',
-  hideLogPositionForProduction: true,
+  pretty: { template: '{{hh}}:{{MM}}:{{ss}}.{{ms}} {{logLevelName}} [{{name}}] ' },
+  // v4's hideLogPositionForProduction: never capture a call-site stack.
+  stack: { capture: 'off' },
+  // tslog 4 masked `password` keys by default; v5 masks nothing unless asked.
+  mask: { keys: ['password'] },
 });
 
 export function child(name: string): Logger<unknown> {
@@ -57,7 +60,7 @@ export function getLogBuffer(): readonly LogEntry[] {
 type TslogObj = Record<string | number, unknown> & ILogObjMeta;
 
 export function toLogEntry(logObj: TslogObj): LogEntry {
-  const meta = logObj._meta as {
+  const meta = logObj._logMeta as {
     logLevelId: number;
     logLevelName: string;
     name?: string;
@@ -129,7 +132,14 @@ export function setLogLevel(level: LogLevel): void {
 //  so we attach before any child() calls happen)
 // ---------------------------------------------------------------------------
 
-log.attachTransport((logObj: unknown) => {
-  const entry = toLogEntry(logObj as TslogObj);
-  ingestLogEntry(entry);
+// The sink reads only the structured record. tslog 5 renders a `line` for every
+// transport in its format (pretty by default) even if write() ignores it, so a
+// no-op formatter skips that second pretty pass on every log call.
+log.attachTransport({
+  name: 'coresense-main',
+  format: () => '',
+  write: (logObj: unknown) => {
+    const entry = toLogEntry(logObj as TslogObj);
+    ingestLogEntry(entry);
+  },
 });

@@ -17,7 +17,9 @@ export function startUpdates(): void {
   // several args) during init; without it init threw and the silent updater
   // never started (issue #55). Its chatter goes to debug.
   const logger: UpdatesLogger = {
-    log: (...args: unknown[]) => log.debug(...args),
+    // tslog 5's level methods are overloaded (fields-first or message-first),
+    // so a bare unknown[] spread no longer typechecks; runtime takes any args.
+    log: (...args: unknown[]) => log.debug(...(args as [string, ...unknown[]])),
     info: (m) => log.info(m),
     warn: (m) => log.warn(m),
     error: (m) => log.error(m),

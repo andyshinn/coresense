@@ -13,7 +13,14 @@ import type { LogEntry } from '../../shared/types';
 // can show renderer logs WITHOUT any IPC round-trip through main. Main and
 // renderer each own their own log sources; the panel merges them by timestamp.
 
-export const log = new Logger({ name: 'renderer', minLevel: 2 });
+export const log = new Logger({
+  name: 'renderer',
+  minLevel: 2,
+  // tslog 4 defaults: mask `password` keys, and print a text snapshot of each
+  // argument rather than handing live objects to DevTools.
+  mask: { keys: ['password'] },
+  pretty: { passObjectsNatively: false },
+});
 
 // ---------------------------------------------------------------------------
 // Sink registration
@@ -41,65 +48,71 @@ type TslogObj = Record<string | number, unknown> & ILogObjMeta;
 
 let counter = 0;
 
-log.attachTransport((logObj: unknown) => {
-  if (!sink) return;
-  try {
-    const obj = logObj as TslogObj;
-    const meta = obj._meta as {
-      logLevelId: number;
-      logLevelName: string;
-      name?: string;
-      parentNames?: string[];
-    };
+// Record-only sink: the no-op formatter stops tslog 5 from rendering an unused
+// pretty `line` for this transport on top of the DevTools console output.
+log.attachTransport({
+  name: 'coresense-renderer',
+  format: () => '',
+  write: (logObj: unknown) => {
+    if (!sink) return;
+    try {
+      const obj = logObj as TslogObj;
+      const meta = obj._logMeta as {
+        logLevelId: number;
+        logLevelName: string;
+        name?: string;
+        parentNames?: string[];
+      };
 
-    const levelId = meta.logLevelId;
-    const level = resolveLogLevel(meta.logLevelName, levelId);
+      const levelId = meta.logLevelId;
+      const level = resolveLogLevel(meta.logLevelName, levelId);
 
-    // Build logger name: join parent names + own name
-    const nameParts: string[] = [];
-    if (meta.parentNames && meta.parentNames.length > 0) {
-      nameParts.push(...meta.parentNames);
-    }
-    if (meta.name) {
-      nameParts.push(meta.name);
-    }
-    const logger = nameParts.join('.') || 'renderer';
-
-    // Collect positional args from numeric keys (tslog stores them as 0, 1, 2, …)
-    const args: unknown[] = [];
-    for (let i = 0; ; i++) {
-      if (!(i in obj)) break;
-      args.push(obj[i]);
-    }
-
-    // Stringify to a single message — no util.inspect in browser env
-    const messageParts = args.map((arg) => {
-      if (typeof arg === 'string') return arg;
-      try {
-        return JSON.stringify(arg);
-      } catch {
-        return String(arg);
+      // Build logger name: join parent names + own name
+      const nameParts: string[] = [];
+      if (meta.parentNames && meta.parentNames.length > 0) {
+        nameParts.push(...meta.parentNames);
       }
-    });
-    const message = messageParts.join(' ');
+      if (meta.name) {
+        nameParts.push(meta.name);
+      }
+      const logger = nameParts.join('.') || 'renderer';
 
-    const hasNonString = args.some((a) => typeof a !== 'string');
+      // Collect positional args from numeric keys (tslog stores them as 0, 1, 2, …)
+      const args: unknown[] = [];
+      for (let i = 0; ; i++) {
+        if (!(i in obj)) break;
+        args.push(obj[i]);
+      }
 
-    const entry: LogEntry = {
-      id: `r-${++counter}`,
-      ts: Date.now(),
-      level,
-      levelId,
-      source: 'renderer',
-      logger,
-      message,
-      ...(hasNonString && args.length > 0 ? { args } : {}),
-    };
+      // Stringify to a single message — no util.inspect in browser env
+      const messageParts = args.map((arg) => {
+        if (typeof arg === 'string') return arg;
+        try {
+          return JSON.stringify(arg);
+        } catch {
+          return String(arg);
+        }
+      });
+      const message = messageParts.join(' ');
 
-    sink(entry);
-  } catch {
-    // Silently swallow transport errors — never break the log call
-  }
+      const hasNonString = args.some((a) => typeof a !== 'string');
+
+      const entry: LogEntry = {
+        id: `r-${++counter}`,
+        ts: Date.now(),
+        level,
+        levelId,
+        source: 'renderer',
+        logger,
+        message,
+        ...(hasNonString && args.length > 0 ? { args } : {}),
+      };
+
+      sink(entry);
+    } catch {
+      // Silently swallow transport errors — never break the log call
+    }
+  },
 });
 
 // ---------------------------------------------------------------------------
