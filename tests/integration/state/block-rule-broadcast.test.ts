@@ -11,7 +11,9 @@ import { captureBus } from '../../support/bus';
 // change must re-push every conversation whose current window now reads
 // differently — and only those: a rule change must not flood the renderer with
 // every conversation it holds. tests/integration/mock-radio/blocks.test.ts
-// covers the same over a live session; this pins the scoping.
+// covers the same over a live session; this pins the scoping. The re-push goes
+// out as `messagesRefreshed` (a plain `messages` push on the wire), never as
+// `messages`, which the notification router reads as an arrival.
 
 const MALLORY = 'ab'.repeat(32);
 const ALICE = 'cd'.repeat(32);
@@ -53,7 +55,7 @@ beforeEach(() => {
 
 describe('a block-rule change re-sends what it affects', () => {
   it('a key rule re-sends only that contact’s DMs, with them flagged blocked', () => {
-    const messages = captureBus('messages');
+    const messages = captureBus('messagesRefreshed');
 
     stateHolder().addBlockRules([rule({ type: 'pubkey', pattern: MALLORY })]);
 
@@ -61,7 +63,7 @@ describe('a block-rule change re-sends what it affects', () => {
   });
 
   it('a name rule re-sends the DMs and every channel holding that name’s posts', () => {
-    const messages = captureBus('messages');
+    const messages = captureBus('messagesRefreshed');
 
     stateHolder().addBlockRules([rule({ type: 'name', pattern: 'Mallory' })]);
 
@@ -75,7 +77,7 @@ describe('a block-rule change re-sends what it affects', () => {
 
   it('disabling and removing re-send the conversation unflagged', () => {
     const [r] = stateHolder().addBlockRules([rule({ type: 'pubkey', pattern: MALLORY })]);
-    const messages = captureBus('messages');
+    const messages = captureBus('messagesRefreshed');
 
     stateHolder().updateBlockRule(r.id, { enabled: false });
     stateHolder().updateBlockRule(r.id, { enabled: true });
@@ -90,7 +92,7 @@ describe('a block-rule change re-sends what it affects', () => {
 
   it('a change that hides nothing new re-sends no conversation', () => {
     const [r] = stateHolder().addBlockRules([rule({ type: 'pubkey', pattern: MALLORY })]);
-    const messages = captureBus('messages');
+    const messages = captureBus('messagesRefreshed');
 
     // A note edit, and a second rule for a sender already hidden by the first
     // (first-hit attribution stays with the older rule).
@@ -113,8 +115,17 @@ describe('a block-rule change re-sends what it affects', () => {
     expect(discovered.calls).toHaveLength(3);
   });
 
+  it('never re-sends as `messages`, which the notification router reads as arrivals', () => {
+    const arrivals = captureBus('messages');
+
+    const [r] = stateHolder().addBlockRules([rule({ type: 'name', pattern: 'Mallory' })]);
+    stateHolder().removeBlockRule(r.id);
+
+    expect(arrivals.calls).toEqual([]);
+  });
+
   it('an unknown rule id changes nothing and re-sends nothing', () => {
-    const messages = captureBus('messages');
+    const messages = captureBus('messagesRefreshed');
     const rules = captureBus('blockRules');
     const discovered = captureBus('discovered');
 

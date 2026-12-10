@@ -478,7 +478,10 @@ class StateHolder {
    *    reads differently under the new rules. `meta.blocked` is stamped per
    *    read, so without this a message stays shown / hidden until something
    *    new arrives in that conversation. Compared per row against the previous
-   *    rules so unaffected conversations are not re-sent. */
+   *    rules so unaffected conversations are not re-sent. Sent as
+   *    `messagesRefreshed`, not `messages`: nothing arrived, so the
+   *    notification router must not treat the window's last row as new (the
+   *    dock badge follows `blockRules` instead). */
   private broadcastBlockRuleChange(before: BlockRuleSnapshot): void {
     const rules = blockingStore().list();
     const regexCache = blockingStore().regexCacheRef();
@@ -493,7 +496,7 @@ class StateHolder {
           isMessageBlocked(m, hints, rules, regexCache).ruleId
         );
       });
-      if (changed) emit.messages(key, this.annotateBlocked(rows));
+      if (changed) emit.messagesRefreshed(key, this.annotateBlocked(rows));
     }
   }
 }

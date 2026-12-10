@@ -2,6 +2,7 @@ import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe, vi } from 'vitest';
 import { blockingStore } from '../../../src/main/blocking/store';
+import { bus } from '../../../src/main/events/bus';
 import type { NotificationSpec } from '../../../src/main/notifications/present';
 import { setProtocolSession } from '../../../src/main/protocol';
 import { stateHolder } from '../../../src/main/state/holder';
@@ -54,6 +55,16 @@ beforeEach(() => {
   blockingStore().load();
   blockingStore().flushNow();
 });
+
+/** Every conversation push that reaches the renderer as a WS `messages`
+ *  message, in order: arrivals (`messages`) and the re-sends a block-rule
+ *  change makes (`messagesRefreshed`). */
+function toRenderer(): Array<[string, Message[]]> {
+  const pushed: Array<[string, Message[]]> = [];
+  bus.on('messages', (key, rows) => pushed.push([key, rows]));
+  bus.on('messagesRefreshed', (key, rows) => pushed.push([key, rows]));
+  return pushed;
+}
 
 type RuleInput = Pick<NewBlockRule, 'type' | 'pattern'> & Partial<NewBlockRule>;
 
@@ -218,14 +229,14 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       const [existing] = change === 'adding' ? [] : await block(app, rule);
       await world.play((s) => s.dm({ from: mallory, text: 'already on screen' }).wait('3s'));
 
-      const pushed = captureBus('messages');
+      const pushed = toRenderer();
       if (change === 'adding') await block(app, rule);
       else if (change === 'disabling') await app.put(`/api/blocks/${existing.id}`, { enabled: false });
       else await app.del(`/api/blocks/${existing.id}`);
       await app.advance(3_000);
 
-      const toRenderer = pushed.calls.filter(([key]) => key === keyOf(mallory)).at(-1)?.[1];
-      return { app, mallory, toRenderer, hidden: change === 'adding' };
+      const sent = pushed.filter(([key]) => key === keyOf(mallory)).at(-1)?.[1];
+      return { app, mallory, toRenderer: sent, hidden: change === 'adding' };
     }
 
     // Checks the pin's setup below: main itself has the new answer.
@@ -666,6 +677,29 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(shown.notifications.map((n) => [n.title, n.body])).toEqual([['Mallory', 'after unblock']]);
       // Unblocking brings the hidden DM back as unread, too.
       expect(shown.badge.at(-1)).toBe(2);
+    });
+
+    test('unblocking re-sends a hidden DM without notifying it as a new arrival', async ({ world, radio, transport }) => {
+      const mallory = world.companion({ name: 'Mallory' });
+      world.link(radio, mallory, DEFAULT_LINK);
+      radio.knows(mallory);
+      const app = await connectApp(transport);
+      const [rule] = await block(app, { type: 'pubkey', pattern: pk(mallory) });
+      await world.play((s) => s.dm({ from: mallory, text: 'from before the restart' }).wait('3s'));
+      // The router starts after the DM arrived, as after an app restart: it
+      // has never seen that message.
+      await startNotifications();
+      const pushed = toRenderer();
+
+      await app.del(`/api/blocks/${rule.id}`);
+      await app.advance(10_000);
+
+      expect(shownAs(pushed.find(([key]) => key === keyOf(mallory))?.[1] ?? [])).toEqual([
+        ['from before the restart', false],
+      ]);
+      expect(shown.notifications).toEqual([]);
+      // It is unread again, though: the badge counts it.
+      expect(shown.badge.at(-1)).toBe(1);
     });
 
     /** A name-regex block for spam bots, then first adverts from a bot and

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contactBlockRules, groupBlockRules } from '../../../../src/renderer/lib/blockRuleGroups';
+import { advertisedName, contactBlockRules, groupBlockRules } from '../../../../src/renderer/lib/blockRuleGroups';
 import type { BlockRule } from '../../../../src/shared/types';
 
 const PK = 'ab'.repeat(32);
@@ -34,5 +34,14 @@ describe('groupBlockRules', () => {
     ];
 
     expect(groupBlockRules(rules).map((g) => g.map((r) => r.id))).toEqual([['a', 'd'], ['b'], ['c'], ['e']]);
+  });
+});
+
+describe('advertisedName', () => {
+  it('drops the pool’s key-prefix label for a nameless node', () => {
+    expect(advertisedName({ publicKeyHex: PK, name: PK.slice(0, 12) })).toBeUndefined();
+    expect(advertisedName({ publicKeyHex: PK, name: '' })).toBeUndefined();
+    expect(advertisedName(undefined)).toBeUndefined();
+    expect(advertisedName({ publicKeyHex: PK, name: 'Mallory' })).toBe('Mallory');
   });
 });

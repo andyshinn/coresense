@@ -59,13 +59,14 @@ describe('Contact Manager “Block selected”', () => {
     expect(addBlockRules).toHaveBeenCalledWith(client, contactManagerBlockRules(MALLORY));
   });
 
-  it('blocks a contact with no name by key alone', async () => {
+  it('blocks a contact the pool lists under its key prefix (no advertised name) by key alone', async () => {
     const pk = 'cd'.repeat(32);
     useStore.getState().applyDiscovered([
       {
         key: contactKey(pk),
         publicKeyHex: pk,
-        name: '',
+        // What the pool shows for a node that advertised no name.
+        name: pk.slice(0, 12),
         kind: 'chat',
         firstHeardMs: 1_700_000_000_000,
         lastHeardMs: 1_700_000_000_000,
@@ -74,6 +75,8 @@ describe('Contact Manager “Block selected”', () => {
         blocked: false,
       },
     ]);
+    // meshcore-ts lists a nameless contact under the same label.
+    useStore.getState().applyContacts([{ key: contactKey(pk), publicKeyHex: pk, name: pk.slice(0, 12), kind: 'chat' }]);
     useStore.getState().setCmSelected([pk]);
     renderWithClient(<ContactManagerRailBody />);
 

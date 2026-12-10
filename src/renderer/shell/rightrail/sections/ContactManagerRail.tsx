@@ -20,7 +20,7 @@ import { KeyValueRow } from '../../../components/ui/KeyValueRow';
 import { useContactRefresh } from '../../../hooks/useContactRefresh';
 import { api } from '../../../lib/api';
 import { useApiClient } from '../../../lib/apiClientContext';
-import { contactBlockRules, groupBlockRules } from '../../../lib/blockRuleGroups';
+import { advertisedName, contactBlockRules, groupBlockRules } from '../../../lib/blockRuleGroups';
 import { deriveContactView } from '../../../lib/contactManagerView';
 import { notify } from '../../../lib/notify';
 import { useStore } from '../../../lib/store';
@@ -147,7 +147,8 @@ function BulkActions() {
                 // pool re-broadcasts on every advert.
                 const { discovered, contacts } = useStore.getState();
                 const nameOf = (pk: string) =>
-                  discovered.find((d) => d.publicKeyHex === pk)?.name || contacts.find((c) => c.publicKeyHex === pk)?.name;
+                  advertisedName(contacts.find((c) => c.publicKeyHex === pk)) ??
+                  advertisedName(discovered.find((d) => d.publicKeyHex === pk));
                 const rules = selected.flatMap((pk) => contactBlockRules({ publicKeyHex: pk, name: nameOf(pk) }));
                 await api.addBlockRules(client, rules);
               },
