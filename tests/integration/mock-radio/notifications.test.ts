@@ -7,7 +7,7 @@ import { setMainWindow } from '../../../src/main/window/registry';
 import { channelKey } from '../../../src/shared/conversationKey';
 import { type AppSettings, DEFAULT_APP_SETTINGS, DEFAULT_UI_STATE, type UiState } from '../../../src/shared/types';
 import { captureBus } from '../../support/bus';
-import { connectApp, DEFAULT_LINK, keyOf, type MockApp, mockRadioTest, PROFILES } from '../../support/mock-radio';
+import { connectApp, DEFAULT_LINK, keyOf, type Mesh, type MockApp, mockRadioTest, PROFILES } from '../../support/mock-radio';
 import { deferTeardown } from '../../support/teardown';
 
 // Native notifications driven by real mesh traffic: DMs and channel posts from
@@ -158,6 +158,33 @@ function contactOf(node: { publicKey: Uint8Array }) {
     .find((x) => x.key === key);
   if (!c) throw new Error(`no contact ${key}`);
   return c;
+}
+
+/** Three conversations' backlog drains on connect (three summaries); the link
+ *  drops, three more conversations queue up for over five minutes, and the
+ *  reconnect drains them, taking the backlog to six conversations. */
+async function tipBacklogPastFive({ world, radio }: Pick<Mesh, 'world' | 'radio'>) {
+  const first = ['Ann', 'Ben', 'Cat'].map((name) => world.companion({ name }));
+  const later = ['Dan', 'Eve', 'Fay'].map((name) => world.companion({ name }));
+  for (const n of [...first, ...later]) world.link(radio, n, DEFAULT_LINK);
+  radio.knows(...first, ...later);
+  await world.play((s) => {
+    for (const n of first) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
+    s.wait('6m');
+  });
+  const os = startOsNotifications();
+  const link = radio.connectInProcess();
+  const app = await connectApp(link);
+  const firstDrainOnScreen = os.onScreen;
+
+  link.faults.disconnect();
+  await world.play((s) => {
+    for (const n of later) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
+    s.wait('6m');
+  });
+  link.reconnect();
+  await app.advance(10_000);
+  return { os, first, firstDrainOnScreen };
 }
 
 describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
@@ -459,37 +486,34 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       expect(app.dms(senders[0])).toHaveLength(1);
     });
 
+    test('a later drain that tips the backlog past five conversations posts one combined summary', async ({
+      world,
+      radio,
+    }) => {
+      const { os, first, firstDrainOnScreen } = await tipBacklogPastFive({ world, radio });
+
+      expect(firstDrainOnScreen.sort()).toEqual(first.map((n) => `summary:${keyOf(n)}`).sort());
+      expect(os.posted.at(-1)?.opts).toMatchObject({
+        id: 'summary:__all__',
+        title: 'CoreSense',
+        body: '6 messages across 6 conversations',
+      });
+      expect(os.onScreen).toContain('summary:__all__');
+      expect(os.badge).toBe(6);
+    });
+
     // Decided by the user: once a later drain tips the backlog past five
     // conversations, the combined "CoreSense" summary REPLACES the
     // per-conversation summaries already on screen — they are removed, not left
     // beside it. Today the router only posts summary:__all__; the earlier
-    // summary:<key> notifications stay up, so the backlog shows twice.
+    // summary:<key> notifications stay up, so the backlog shows twice. The
+    // setup is checked by the test above; this one asserts only the outcome.
     test.fails('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
       world,
       radio,
     }) => {
-      const first = ['Ann', 'Ben', 'Cat'].map((name) => world.companion({ name }));
-      const later = ['Dan', 'Eve', 'Fay'].map((name) => world.companion({ name }));
-      for (const n of [...first, ...later]) world.link(radio, n, DEFAULT_LINK);
-      radio.knows(...first, ...later);
-      await world.play((s) => {
-        for (const n of first) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
-        s.wait('6m');
-      });
-      const os = startOsNotifications();
-      const link = radio.connectInProcess();
-      const app = await connectApp(link);
-      expect(os.onScreen.sort()).toEqual(first.map((n) => `summary:${keyOf(n)}`).sort());
+      const { os } = await tipBacklogPastFive({ world, radio });
 
-      link.faults.disconnect();
-      await world.play((s) => {
-        for (const n of later) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
-        s.wait('6m');
-      });
-      link.reconnect();
-      await app.advance(10_000);
-
-      expect(os.posted.at(-1)?.opts).toMatchObject({ id: 'summary:__all__', body: '6 messages across 6 conversations' });
       expect(os.onScreen).toEqual(['summary:__all__']);
     });
 
