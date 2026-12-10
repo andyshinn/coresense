@@ -201,9 +201,28 @@ export function PacketLog({ packets }: Props) {
     });
   }, [shown, source, q]);
 
+  // The list shows a coalesced snapshot, so a row can stay on screen (and clickable) for
+  // up to one window after the live buffer evicted its packet. Selecting it would open an
+  // empty details rail and leave a dangling id once traffic stops. Read the buffer through
+  // a ref so onSelect stays stable between arrivals.
+  const packetsRef = useRef(packets);
+  packetsRef.current = packets;
   const onSelect = useCallback(
     (id: string) => {
-      setSelectedPacket(selectedId === id ? null : id);
+      if (selectedId === id) {
+        setSelectedPacket(null);
+        return;
+      }
+      const live = packetsRef.current;
+      let present = false;
+      for (let i = live.length - 1; i >= 0; i--) {
+        if (live[i].id === id) {
+          present = true;
+          break;
+        }
+      }
+      if (!present) return;
+      setSelectedPacket(id);
       if (!rightOpen) toggleRightRail();
     },
     [selectedId, setSelectedPacket, rightOpen, toggleRightRail],
