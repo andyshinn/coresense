@@ -7,7 +7,7 @@ import { cors } from 'hono/cors';
 import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 import { wsClientMessageSchema } from '../shared/api/schemas';
 import { errorMessage } from '../shared/errors';
-import { clampRetention } from '../shared/packetLog';
+import { normalizePacketLog } from '../shared/packetLog';
 import type { RawPacket, TransportState, WsMessage } from '../shared/types';
 import { onApiError } from './api/errors';
 import { apiKeyAuth, checkWsKey } from './api/middleware/auth';
@@ -20,6 +20,8 @@ import { listenOnPort } from './http-listen';
 import { resolveHttpPort } from './http-port';
 import { child, getLogBuffer } from './log';
 import { noteTransportState } from './node/nodeCache';
+import { sensitivePacketKind } from './packetLog/sensitive';
+import { existingProtocolSession } from './protocol';
 import { startContactAutoRefresh, stopContactAutoRefresh } from './state/contactRefresh';
 import { endContactWalk } from './state/contactWalk';
 import { stateHolder } from './state/holder';
@@ -254,13 +256,27 @@ export async function startServer(
   };
 
   const onPacket = (p: RawPacket) => {
-    try {
-      packetStore.record(p, clampRetention(stateHolder().getUiState().packetLog).storedHistorySize);
-    } catch (err) {
-      // Persistence is best-effort: a bad DB write must not crash main or drop the live broadcast.
-      log.warn(`packet persist failed: ${errorMessage(err)}`);
+    const holder = stateHolder();
+    const packetLog = normalizePacketLog(holder.getUiState().packetLog);
+    // With "Hide sensitive packets" on, the private key, DMs and private-channel
+    // traffic never reach the log: not the packets table, not any live window.
+    // No placeholder row either. The bridge has its own bus subscriber and
+    // still relays every frame to its clients.
+    const hide =
+      packetLog.hideSensitive &&
+      sensitivePacketKind(p, {
+        channels: holder.getChannels(),
+        onRadio: new Set(existingProtocolSession()?.getDevicePresence()),
+      }) !== null;
+    if (!hide) {
+      try {
+        packetStore.record(p, packetLog.storedHistorySize);
+      } catch (err) {
+        // Persistence is best-effort: a bad DB write must not crash main or drop the live broadcast.
+        log.warn(`packet persist failed: ${errorMessage(err)}`);
+      }
+      broadcast({ type: 'packet', payload: p });
     }
-    broadcast({ type: 'packet', payload: p });
     // The handshake's RESP_SELF_INFO carries the board's TX power maximum.
     observeRadioLimits(p);
   };

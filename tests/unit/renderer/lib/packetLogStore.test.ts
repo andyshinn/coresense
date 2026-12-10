@@ -214,11 +214,11 @@ describe('applyUiState syncs packetLog retention', () => {
     useStore.setState({ packets: Array.from({ length: 800 }, (_, i) => live(i)) });
     useStore.getState().applyUiState({
       ...DEFAULT_UI_STATE,
-      packetLog: { liveBufferSize: 300, storedHistorySize: 90_000 },
+      packetLog: { liveBufferSize: 300, storedHistorySize: 90_000, hideSensitive: false },
     });
 
     const s = useStore.getState();
-    expect(s.ui.packetLog).toEqual({ liveBufferSize: 300, storedHistorySize: 90_000 });
+    expect(s.ui.packetLog).toEqual({ liveBufferSize: 300, storedHistorySize: 90_000, hideSensitive: false });
     expect(s.packets).toHaveLength(300);
     expect(s.packets[0].id).toBe('pkt-x500');
   });

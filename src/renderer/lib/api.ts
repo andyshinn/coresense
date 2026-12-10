@@ -17,6 +17,7 @@ import type {
   NewBlockRule,
   NewMacro,
   OkResponse,
+  PacketLogSettingsResponse,
   PushChannelResponse,
   RadioPatchRequest,
   RadioSettingsRequest,
@@ -171,6 +172,8 @@ export const api = {
    *  The key travels in the body — conversation keys can contain '%'. */
   putDraft: (c: ApiClient, key: string, text: string) => put<OkResponse>(c, '/api/drafts', { key, text }),
   putAppSettings: (c: ApiClient, settings: AppSettings) => put<OkResponse>(c, '/api/settings/app', settings),
+  putPacketLogSettings: (c: ApiClient, patch: Partial<UiState['packetLog']>) =>
+    put<PacketLogSettingsResponse>(c, '/api/settings/packet-log', patch),
   /** Change the global per-node telemetry retention. Goes through the whole-
    *  AppSettings PUT like every other app setting; main clamps it again and
    *  prunes at once when it shrinks. */
