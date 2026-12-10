@@ -31,8 +31,11 @@ const electronFake = vi.hoisted(() => {
     }
     static removeGroup(groupId: string) {
       FakeNotification.removedGroups.push(groupId);
+      for (const n of FakeNotification.posted) if (n.opts.groupId === groupId) n.removed = true;
     }
     readonly handlers = new Map<string, Handler[]>();
+    /** Taken off screen by the app (close() or removeGroup). */
+    removed = false;
     constructor(readonly opts: Electron.NotificationConstructorOptions) {}
     on(event: string, cb: Handler) {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb]);
@@ -40,6 +43,10 @@ const electronFake = vi.hoisted(() => {
     }
     show() {
       FakeNotification.posted.push(this);
+    }
+    close() {
+      this.removed = true;
+      this.fire('close');
     }
     fire(event: string, ...args: unknown[]) {
       for (const h of this.handlers.get(event) ?? []) h(...args);
@@ -110,6 +117,12 @@ function startOsNotifications() {
     },
     get removedGroups() {
       return electronFake.FakeNotification.removedGroups;
+    },
+    /** The ids still on screen: the latest post per id (macOS replaces a
+     *  notification re-posted under the same id), minus what the app removed. */
+    get onScreen(): string[] {
+      const latest = new Map(electronFake.FakeNotification.posted.map((n) => [n.opts.id, n]));
+      return [...latest.values()].filter((n) => !n.removed).map((n) => String(n.opts.id));
     },
     /** The dock badge as last set (0 before anything set it). */
     get badge() {
@@ -444,6 +457,40 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       expect(menu.values).toEqual([{ kind: 'focusFirstUnread', key: expect.stringMatching(/^c:/) }]);
       expect(os.badge).toBe(6);
       expect(app.dms(senders[0])).toHaveLength(1);
+    });
+
+    // Decided by the user: once a later drain tips the backlog past five
+    // conversations, the combined "CoreSense" summary REPLACES the
+    // per-conversation summaries already on screen — they are removed, not left
+    // beside it. Today the router only posts summary:__all__; the earlier
+    // summary:<key> notifications stay up, so the backlog shows twice.
+    test.fails('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
+      world,
+      radio,
+    }) => {
+      const first = ['Ann', 'Ben', 'Cat'].map((name) => world.companion({ name }));
+      const later = ['Dan', 'Eve', 'Fay'].map((name) => world.companion({ name }));
+      for (const n of [...first, ...later]) world.link(radio, n, DEFAULT_LINK);
+      radio.knows(...first, ...later);
+      await world.play((s) => {
+        for (const n of first) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
+        s.wait('6m');
+      });
+      const os = startOsNotifications();
+      const link = radio.connectInProcess();
+      const app = await connectApp(link);
+      expect(os.onScreen.sort()).toEqual(first.map((n) => `summary:${keyOf(n)}`).sort());
+
+      link.faults.disconnect();
+      await world.play((s) => {
+        for (const n of later) s.dm({ from: n, text: `from ${n.name}` }).wait('5s');
+        s.wait('6m');
+      });
+      link.reconnect();
+      await app.advance(10_000);
+
+      expect(os.posted.at(-1)?.opts).toMatchObject({ id: 'summary:__all__', body: '6 messages across 6 conversations' });
+      expect(os.onScreen).toEqual(['summary:__all__']);
     });
 
     test('clicking a backlog summary opens the conversation at its first unread', async ({ world, radio }) => {
