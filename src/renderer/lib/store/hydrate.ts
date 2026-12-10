@@ -59,6 +59,9 @@ export const createHydrateSlice: SliceCreator<HydrateSlice> = (set) => ({
       syncProgress: snapshot.syncProgress ?? DEFAULT_SYNC_PROGRESS,
       bridge: snapshot.bridge,
       owner: snapshot.owner,
+      // Best available pairing at boot: the snapshot's owner is the live
+      // link's, if there is a live link.
+      ownerDeviceId: snapshot.transport.state === 'connected' ? snapshot.transport.deviceId : undefined,
       channels: snapshot.channels,
       channelPresence: new Set(snapshot.channelPresence ?? []),
       contacts: snapshot.contacts,

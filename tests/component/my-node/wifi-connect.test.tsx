@@ -148,47 +148,41 @@ describe('Radio connection card, WiFi·TCP tab', () => {
   });
 
   const owner = (name: string): Owner => ({ name, publicKeyHex: `${name}-key`, publicKeyShort: name });
+  type HookProps = {
+    state: TransportState;
+    id: string | undefined;
+    owner: Owner | null;
+    ownerId: string | undefined;
+  };
 
-  /** Drive the hook through a sequence of (state, device, owner) renders. */
-  function rememberHook(initial: { state: TransportState; id: string | undefined; owner: Owner | null }) {
+  /** Drive the hook through a sequence of renders. */
+  function rememberHook(initial: HookProps) {
     let props = initial;
-    const view = renderHookWithClient(() => useRememberLastDevice(props.state, props.id, [], props.owner));
-    return (next: Partial<typeof initial>) => {
+    const view = renderHookWithClient(() => useRememberLastDevice(props.state, props.id, [], props.owner, props.ownerId));
+    return (next: Partial<HookProps>) => {
       props = { ...props, ...next };
       view.rerender();
     };
   }
 
   it('remembers a WiFi radio once it is connected, under the node name it reports', () => {
-    const update = rememberHook({ state: 'connecting', id: 'tcp:10.0.0.7:5000', owner: null });
-    update({ state: 'connected' });
-    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: null });
+    const id = 'tcp:10.0.0.7:5000';
+    const update = rememberHook({ state: 'connected', id, owner: null, ownerId: undefined });
+    expect(loadLastDevice()).toEqual({ id, name: null });
 
-    update({ owner: owner('Attic') });
-    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
+    update({ owner: owner('Attic'), ownerId: id });
+    expect(loadLastDevice()).toEqual({ id, name: 'Attic' });
   });
 
-  it('never names a WiFi radio after the radio the app was on before it', () => {
-    const update = rememberHook({ state: 'connected', id: 'a4c138f0e1d2', owner: owner('Pocket') });
+  it('ignores an owner that arrived on another radio’s link', () => {
     saveLastDevice({ id: 'a4c138f0e1d2', name: 'Pocket' });
-
-    // Switch: the store still holds Pocket's owner while the WiFi radio dials.
-    update({ state: 'connecting', id: 'tcp:10.0.0.7:5000' });
-    update({ state: 'connected' });
-    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: null });
-    // …and the link drops before the radio identifies itself.
-    update({ state: 'idle' });
+    rememberHook({ state: 'connected', id: 'tcp:10.0.0.7:5000', owner: owner('Pocket'), ownerId: 'a4c138f0e1d2' });
     expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: null });
   });
 
   it('keeps a reconnected WiFi radio’s remembered name until its node name arrives', () => {
     saveLastDevice({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
-    rememberHook({ state: 'connected', id: 'tcp:10.0.0.7:5000', owner: null });
-    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
-  });
-
-  it('credits the owner already loaded to the live link when My Node opens', () => {
-    rememberHook({ state: 'connected', id: 'tcp:10.0.0.7:5000', owner: owner('Attic') });
+    rememberHook({ state: 'connected', id: 'tcp:10.0.0.7:5000', owner: null, ownerId: undefined });
     expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
   });
 });

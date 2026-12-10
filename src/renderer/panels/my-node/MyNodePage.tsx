@@ -54,7 +54,8 @@ export function MyNodePage({ onScan, onConnect, onDisconnect }: Props) {
   const entry = useCurrentNode();
   const poll = useNodePoll(client, connected);
   const owner = useStore((s) => s.owner);
-  useRememberLastDevice(transportState, connectedDeviceId, devices, owner);
+  const ownerDeviceId = useStore((s) => s.ownerDeviceId);
+  useRememberLastDevice(transportState, connectedDeviceId, devices, owner, ownerDeviceId);
 
   const linkName =
     devices.find((d) => d.id === connectedDeviceId)?.name ?? loadLastDevice()?.name ?? connectedDeviceId ?? null;
