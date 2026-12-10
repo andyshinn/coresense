@@ -19,9 +19,9 @@ setAppLifecycle({
   relaunch: () => app.relaunch(),
 });
 setSecretStore({
-  available: () => safeStorage.isEncryptionAvailable(),
-  encryptString: (s) => safeStorage.encryptString(s),
-  decryptString: (b) => safeStorage.decryptString(b),
+  available: () => safeStorage.isAsyncEncryptionAvailable(),
+  encryptString: (s) => safeStorage.encryptStringAsync(s),
+  decryptString: (b) => safeStorage.decryptStringAsync(b),
 });
 setTileCacheOpener((dir) => {
   void revealPath(dir);

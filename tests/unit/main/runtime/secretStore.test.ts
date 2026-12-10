@@ -5,16 +5,16 @@ import { secretStore, setSecretStore } from '../../../../src/main/runtime/secret
 afterEach(() => setSecretStore(null));
 
 describe('secretStore', () => {
-  it('returns the injected implementation', () => {
+  it('returns the injected implementation', async () => {
     setSecretStore({
-      available: () => true,
-      encryptString: (s) => Buffer.from(s, 'utf8'),
-      decryptString: (b) => b.toString('utf8'),
+      available: async () => true,
+      encryptString: async (s) => Buffer.from(s, 'utf8'),
+      decryptString: async (b) => ({ result: b.toString('utf8'), shouldReEncrypt: false }),
     });
     const s = secretStore();
-    expect(s.available()).toBe(true);
-    const cipher = s.encryptString('hello');
-    expect(s.decryptString(cipher)).toBe('hello');
+    expect(await s.available()).toBe(true);
+    const cipher = await s.encryptString('hello');
+    expect(await s.decryptString(cipher)).toEqual({ result: 'hello', shouldReEncrypt: false });
   });
 
   it('throws when used before injection', () => {

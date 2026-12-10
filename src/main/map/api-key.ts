@@ -28,25 +28,41 @@ export function hasApiKey(): boolean {
 export async function getApiKey(): Promise<string | null> {
   const path = blobPath();
   if (!existsSync(path)) return null;
-  if (!secretStore().available()) {
+  if (!(await secretStore().available())) {
     log.warn('safeStorage unavailable; cannot decrypt protomaps key blob');
     return null;
   }
+  let key: string;
+  let shouldReEncrypt: boolean;
   try {
     const cipher = await readFile(path);
-    return secretStore().decryptString(cipher);
+    ({ result: key, shouldReEncrypt } = await secretStore().decryptString(cipher));
   } catch (err) {
     log.error(`failed to read api-key blob: ${errorMessage(err)}`);
     return null;
   }
+  if (shouldReEncrypt) {
+    // The OS key rotated (or a stronger one became available): rewrite the blob
+    // under the current key. Best-effort — the old blob still decrypts.
+    try {
+      await writeBlob(key);
+    } catch (err) {
+      log.warn(`failed to re-encrypt api-key blob: ${errorMessage(err)}`);
+    }
+  }
+  return key;
 }
 
 export async function setApiKey(key: string): Promise<void> {
   if (!key.trim()) throw new Error('key is empty');
-  if (!secretStore().available()) {
+  if (!(await secretStore().available())) {
     throw new Error('OS encryption (keychain/DPAPI/libsecret) is not available');
   }
-  const cipher = secretStore().encryptString(key.trim());
+  await writeBlob(key.trim());
+}
+
+async function writeBlob(key: string): Promise<void> {
+  const cipher = await secretStore().encryptString(key);
   const path = blobPath();
   const tmp = `${path}.tmp`;
   // Two-step write so a crash mid-encrypt can't leave a truncated blob in place.
