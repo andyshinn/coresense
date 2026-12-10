@@ -1,6 +1,7 @@
 import { toHex } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
+import { stateHolder } from '../../../src/main/state/holder';
 import { channelKey } from '../../../src/shared/conversationKey';
 import type { SearchOptions, SearchResults } from '../../../src/shared/types';
 import {
@@ -375,7 +376,7 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
     // (it is only in the discovered pool now), so "Alice" matches nothing and
     // her DMs drop out of the name search. Right behaviour: a name search
     // still returns the DMs of a contact that was removed from the radio but
-    // whose history was kept.
+    // whose history was kept. The setup is checked by the passing test above.
     test.fails('a contact removed from the radio still has its DMs found by its name', async ({
       world,
       radio,
@@ -386,7 +387,7 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       expect(messageHits(await search(app, 'Alice'))).toEqual([[keyOf(alice), 'keep this thread']]);
     });
 
-    test('a contact another client removed from the radio leaves the contact results after the next sync', async ({
+    test('a contact another client removed from the radio leaves the app’s contacts after the next sync', async ({
       world,
       radio,
       transport,
@@ -405,8 +406,15 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       // until it reads the contact table again.
       expect(beforeSync).toEqual([['contact', 'Alice']]);
       expect(refresh.status).toBe(200);
-      expect((await search(app, 'Alice')).conversations).toEqual([]);
+      expect(
+        stateHolder()
+          .getContacts()
+          .map((c) => c.name),
+      ).toEqual(['Bob']);
       expect(conversationHits(await search(app, 'Bob'))).toEqual([['contact', 'Bob']]);
+      // Whether Alice herself is still a search hit is deliberately not
+      // asserted: the name-search pin above wants her history reachable by
+      // name, and its fix may keep a removed contact in the results.
     });
 
     // KNOWN BUG (docs/superpowers/specs/2026-07-28-message-deletion-design.md,
@@ -417,17 +425,36 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
     // them under a conversation that no longer exists. Right behaviour: the
     // contact's messages are deleted (and tombstoned) with it, so search finds
     // neither the contact nor its history.
-    test.fails('deleting a contact clears its DMs from search', async ({ world, radio, transport }) => {
+    const deleteAlice = async ({ world, radio, transport }: Mesh) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
       await world.play((s) => s.dm({ from: alice, text: 'forget all of this' }).wait('3s'));
-
+      const before = messageHits(await search(app, 'forget'));
       const res = await app.settle(app.del(`/api/contacts/${pathKey(alice)}`));
+      return { app, alice, before, status: res.status };
+    };
 
-      expect(res.status).toBe(200);
+    test('deleting a contact removes it from the contact results', async ({ world, radio, transport }) => {
+      const { app, alice, before, status } = await deleteAlice({ world, radio, transport });
+
+      expect(before).toEqual([[keyOf(alice), 'forget all of this']]);
+      expect(status).toBe(200);
       expect((await search(app, 'Alice')).conversations).toEqual([]);
+    });
+
+    // KNOWN BUG (docs/superpowers/specs/2026-07-28-message-deletion-design.md,
+    // "Known bugs left alone"): the menu item is "Remove (clears history)", but
+    // DELETE /api/contacts/:key only drops the contact from the holder —
+    // holder.removeContact touches no message row, so the DMs stay in
+    // `messages` and in messages_fts, and searching their text still finds
+    // them under a conversation that no longer exists. Right behaviour: the
+    // contact's messages are deleted (and tombstoned) with it, so search finds
+    // none of its history. The setup is checked by the passing test above.
+    test.fails('deleting a contact clears its DMs from search', async ({ world, radio, transport }) => {
+      const { app } = await deleteAlice({ world, radio, transport });
+
       expect((await search(app, 'forget')).total.messages).toBe(0);
     });
   });
@@ -484,26 +511,38 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       }).toEqual(expected);
     });
 
-    // KNOWN BUG (same spec section as the contact case above): the menu item is
-    // "Delete from app (clears history)", but DELETE /api/channels/:key only
-    // drops the channel from the holder — the posts stay in `messages` and in
-    // messages_fts, still found by search, and re-adding a channel of the same
-    // name brings the whole history back. Right behaviour: the channel's
-    // messages are deleted (and tombstoned) with it.
-    test.fails('deleting a channel from the app clears its posts from search', async ({ world, radio, transport }) => {
+    const deleteOps = async ({ world, radio, transport }: Mesh) => {
       const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops'] });
       world.link(radio, alice, DEFAULT_LINK);
       const app = await connectApp(transport);
       await app.addChannel('#ops');
       await world.play((s) => s.channelPost({ from: alice, channel: '#ops', text: 'ops standup moved' }).wait('3s'));
+      const before = messageHits(await search(app, 'standup'));
       const key = encodeURIComponent(channelKey('#ops'));
-      await app.settle(app.post(`/api/channels/${key}/remove-from-device`));
-
-      const res = await app.del(`/api/channels/${key}`);
+      const removed = await app.settle(app.post(`/api/channels/${key}/remove-from-device`));
+      const deleted = await app.del(`/api/channels/${key}`);
       await app.advance(2_000);
+      return { app, before, statuses: [removed.status, deleted.status] };
+    };
 
-      expect(res.status).toBe(200);
+    test('deleting a channel from the app removes it from the channel results', async ({ world, radio, transport }) => {
+      const { app, before, statuses } = await deleteOps({ world, radio, transport });
+
+      expect(before).toEqual([[channelKey('#ops'), 'ops standup moved']]);
+      expect(statuses).toEqual([200, 200]);
       expect((await search(app, 'ops')).conversations).toEqual([]);
+    });
+
+    // KNOWN BUG (same spec section as the contact case above): the menu item is
+    // "Delete from app (clears history)", but DELETE /api/channels/:key only
+    // drops the channel from the holder — the posts stay in `messages` and in
+    // messages_fts, still found by search, and re-adding a channel of the same
+    // name brings the whole history back. Right behaviour: the channel's
+    // messages are deleted (and tombstoned) with it. The setup is checked by
+    // the passing test above.
+    test.fails('deleting a channel from the app clears its posts from search', async ({ world, radio, transport }) => {
+      const { app } = await deleteOps({ world, radio, transport });
+
       expect((await search(app, 'standup')).total.messages).toBe(0);
     });
   });
