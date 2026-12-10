@@ -1,3 +1,4 @@
+import { contactForPosterName } from '../../shared/sender';
 import { useStore } from '../lib/store';
 
 interface Props {
@@ -9,7 +10,7 @@ interface Props {
 // contact gets a soft-accent background and, on click, opens that contact's
 // conversation pane; an unresolved mention is a plain, dim chip.
 export function MentionPill({ name }: Props) {
-  const contact = useStore((s) => s.contacts.find((c) => c.name === name));
+  const contact = useStore((s) => contactForPosterName(name, s.contacts));
   const setActiveKey = useStore((s) => s.setActiveKey);
 
   if (!contact) {

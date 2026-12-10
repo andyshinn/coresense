@@ -1,6 +1,6 @@
 import { channelNameFromKey, isChannelKey } from '../../shared/conversationKey';
 import type { MacroContext, MacroRenderMode } from '../../shared/macros/types';
-import { parseSender } from '../../shared/sender';
+import { contactForPosterName, parseSender } from '../../shared/sender';
 import type { Contact } from '../../shared/types';
 import { stateHolder } from '../state/holder';
 import { messagesStore } from '../storage/messages';
@@ -16,16 +16,14 @@ export interface MacroRenderTarget {
 
 /** The contact a message's sender is. A DM sender carries its public key. A
  *  channel post carries only the poster's self-declared name (`name:<n>`),
- *  which is the name its contact was created from, so it resolves by exact
- *  name, as the channel People roster does — but only when exactly one
- *  contact has it: macro output is transmitted, and naming the wrong node is
- *  worse than a placeholder. */
+ *  resolved exactly as the channel People roster resolves it
+ *  (contactForPosterName), so a reply macro names the poster the roster
+ *  shows. */
 export function resolveSenderContact(fromPublicKeyHex: string | null | undefined, contacts: Contact[]): Contact | null {
   const sender = parseSender(fromPublicKeyHex);
   if (sender.kind === 'pubkey') return contacts.find((ct) => ct.publicKeyHex === sender.pk) ?? null;
   if (sender.kind !== 'name') return null;
-  const named = contacts.filter((ct) => ct.name === sender.name);
-  return named.length === 1 ? named[0] : null;
+  return contactForPosterName(sender.name, contacts) ?? null;
 }
 
 /** The macro context for a render request, read from live state. Null when a

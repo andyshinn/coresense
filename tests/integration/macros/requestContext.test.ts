@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSenderContact } from '../../../src/main/macros/requestContext';
+import { resolveIdentity } from '../../../src/renderer/lib/identity';
 import type { Contact } from '../../../src/shared/types';
 
 const contact = (name: string, publicKeyHex: string): Contact => ({
@@ -24,8 +25,16 @@ describe('resolveSenderContact', () => {
     expect(resolveSenderContact('name:Stranger', [alice, bob])).toBeNull();
   });
 
-  it('leaves a name two contacts share unresolved rather than guess', () => {
-    expect(resolveSenderContact('name:Alice', [alice, contact('Alice', 'dd44')])).toBeNull();
+  it('resolves a name two contacts share to the first, as the People roster does', () => {
+    const otherAlice = contact('Alice', 'dd44');
+    expect(resolveSenderContact('name:Alice', [alice, otherAlice])).toBe(alice);
+    expect(resolveSenderContact('name:Alice', [otherAlice, alice])).toBe(otherAlice);
+  });
+
+  it('agrees with the People roster on who a channel poster is', () => {
+    const contacts = [bob, alice, contact('Alice', 'dd44')];
+    const roster = resolveIdentity('name:Alice', contacts, new Map());
+    expect(resolveSenderContact('name:Alice', contacts)?.publicKeyHex).toBe(roster.pubkey);
   });
 
   it('never resolves self or an unidentified sender', () => {

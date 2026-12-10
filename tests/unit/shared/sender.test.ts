@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRealPubkey, parseSender, senderDisplayName } from '../../../src/shared/sender';
+import { contactForPosterName, isRealPubkey, parseSender, senderDisplayName } from '../../../src/shared/sender';
 
 describe('parseSender', () => {
   it('decodes every branch of the encoding', () => {
@@ -31,5 +31,21 @@ describe('isRealPubkey', () => {
     expect(isRealPubkey('unknown')).toBe(false);
     expect(isRealPubkey(undefined)).toBe(false);
     expect(isRealPubkey(null)).toBe(false);
+  });
+});
+
+describe('contactForPosterName', () => {
+  const alice = { name: 'Alice', publicKeyHex: 'aa' };
+  const otherAlice = { name: 'Alice', publicKeyHex: 'bb' };
+
+  it('matches the exact name, case and all', () => {
+    expect(contactForPosterName('Alice', [alice])).toBe(alice);
+    expect(contactForPosterName('alice', [alice])).toBeUndefined();
+    expect(contactForPosterName('Stranger', [alice])).toBeUndefined();
+  });
+
+  it('takes the first contact when several share the name', () => {
+    expect(contactForPosterName('Alice', [alice, otherAlice])).toBe(alice);
+    expect(contactForPosterName('Alice', [otherAlice, alice])).toBe(otherAlice);
   });
 });

@@ -9,7 +9,7 @@
 
 import type { DiscoveredContact } from '../../shared/contacts/discovered';
 import type { ContactKey } from '../../shared/conversationKey';
-import { parseSender } from '../../shared/sender';
+import { contactForPosterName, parseSender } from '../../shared/sender';
 import type { Contact, IdentityColorMode } from '../../shared/types';
 
 export type IdentitySource = 'contact' | 'discovered' | 'none';
@@ -109,7 +109,7 @@ export function resolveIdentity(
 
   const { name } = sender;
 
-  const saved = contacts.find((c) => c.name === name);
+  const saved = contactForPosterName(name, contacts);
   if (saved) {
     // Looked up by PUBKEY, not by the name we just matched on: a locally
     // renamed contact keeps the radio's advertised name in discovered_contacts,

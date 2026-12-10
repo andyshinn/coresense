@@ -484,8 +484,8 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     // `name:<poster>` (channel posts carry no key), and the reply context
     // looked the sender up by public key only — sender_name / peer_name were
     // the placeholder, sender_pos unknown, and sender_id leaked `name:Alice`.
-    // The poster now resolves to a contact by exact name (unique match only),
-    // as the channel People roster does, so sender_id is her key and her
+    // The poster now resolves to a contact by exact name with the People
+    // roster's own lookup (contactForPosterName), so sender_id is her key and her
     // advertised position is available. Setup checked by the passing test
     // above.
     test('a reply to a channel post from a known contact resolves the poster', async ({ world }) => {
