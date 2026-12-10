@@ -1,7 +1,7 @@
 allowBuilds:
-  '@serialport/bindings-cpp': true
-  '@stoprocent/bluetooth-hci-socket': true
-  '@stoprocent/noble': true
+  "@serialport/bindings-cpp": true
+  "@stoprocent/bluetooth-hci-socket": true
+  "@stoprocent/noble": true
   electron: true
   electron-winstaller: true
   fs-xattr: true
@@ -16,7 +16,7 @@ minimumReleaseAgeExclude:
   # First-party scope: exempt our own packages from the release-age cooldown
   # so a fresh publish + dependency bump doesn't block CI. Version-agnostic so
   # new releases need no edit here. Third-party deps keep the full cooldown.
-  - '@andyshinn/*'
+  - "@andyshinn/*"
 nodeLinker: hoisted
 overrides:
   "@types/parse-path": "npm:parse-path@7.1.0"

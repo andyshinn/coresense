@@ -31,10 +31,10 @@ is under `CoreSense.app/Contents/Resources/`).
 The two casks in [`Casks/`](Casks/) auto-bump on publish via
 [`.github/workflows/homebrew-cask.yml`](.github/workflows/homebrew-cask.yml):
 
-| Release event | Trigger | Cask updated |
-|---|---|---|
-| Stable published (or prerelease promoted to release) | `released` | `Casks/coresense.rb` |
-| Prerelease published | `prereleased` | `Casks/coresense@dev.rb` |
+| Release event                                        | Trigger       | Cask updated             |
+| ---------------------------------------------------- | ------------- | ------------------------ |
+| Stable published (or prerelease promoted to release) | `released`    | `Casks/coresense.rb`     |
+| Prerelease published                                 | `prereleased` | `Casks/coresense@dev.rb` |
 
 The workflow downloads the published `CoreSense-<version>-universal.dmg`,
 recomputes `version` + `sha256` with

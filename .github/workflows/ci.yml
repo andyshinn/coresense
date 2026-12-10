@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main] # nightly → build artifacts only
-    tags: ['v*.*.*'] # release → draft GitHub release
+    tags: ["v*.*.*"] # release → draft GitHub release
   pull_request: # test + build every PR
   workflow_dispatch: # manual
 
@@ -17,11 +17,11 @@ concurrency:
 
 env:
   # Electron 44 bundles Node 24; mise.toml and @types/node track the same major.
-  NODE_VERSION: '24.15.0'
+  NODE_VERSION: "24.15.0"
   # A major, not an exact pin: pnpm/setup resolves the latest 12.x each run.
   # package.json has no packageManager field, so local pnpm is whatever is
   # installed (Homebrew) rather than a version pnpm switches to per-project.
-  PNPM_VERSION: '12'
+  PNPM_VERSION: "12"
 
 jobs:
   checks:
