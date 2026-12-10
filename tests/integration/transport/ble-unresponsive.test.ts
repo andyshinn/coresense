@@ -32,12 +32,10 @@ function withAlice({ world, radio }: Pick<Mesh, 'world' | 'radio'>) {
 describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (profile) => {
   const test = mockRadioTest(profile);
 
-  test('sends fail one by one while the app keeps showing the radio connected', async ({ world, radio }) => {
+  test('each send fails on its own timeout', async ({ world, radio }) => {
     const alice = withAlice({ world, radio });
     const app = await startBleApp(radio);
     await app.connectAndSync();
-    const before = app.states.length;
-    const writes = app.peripheral.calls.writes.length;
     // The radio stops handling anything the app sends.
     if (!app.peripheral.link) throw new Error('no link');
     app.peripheral.link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
@@ -53,15 +51,6 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     expect(dm.value).toEqual({ status: 200, body: { ok: true, id: expect.any(String) } });
     expect(rows('ch:Public')).toEqual([['hello?', 'failed']]);
     expect(rows(keyOf(alice))).toEqual([['hello?', 'failed']]);
-
-    await app.advance(8 * MINUTE);
-
-    // Ten minutes of silence later: still "connected", no state change, no
-    // error, and the liveness poll's writes keep completing.
-    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
-    expect(app.states.length).toBe(before);
-    expect(app.errors).toEqual([]);
-    expect(app.peripheral.calls.writes.length - writes).toBeGreaterThanOrEqual(20);
     expect(alice.messages).toEqual([]);
   });
 
@@ -70,16 +59,29 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
   // link reset so the reconnect loop can recover it. Either layer could do it:
   // the library's liveness poll could time its replies out and say so, or
   // BleTransport could treat a long rx silence as a dead link.
-  test.fails('a radio that stops answering is eventually reported, not left "connected"', async ({ world, radio }) => {
+  //
+  // Today, ten minutes in: no transportState change, no error, the GATT link
+  // untouched, while the liveness poll's writes keep completing. Any one of
+  // those changing — a link reset (and reconnect) at any point, or an error
+  // the user sees — counts as noticing.
+  test.fails('a radio that stops answering is noticed within ten minutes', async ({ world, radio }) => {
     withAlice({ world, radio });
     const app = await startBleApp(radio);
     await app.connectAndSync();
+    const before = app.states.length;
+    const writes = app.peripheral.calls.writes.length;
     if (!app.peripheral.link) throw new Error('no link');
     app.peripheral.link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
 
     await app.advance(10 * MINUTE);
 
-    expect(await app.transportState()).not.toEqual({ state: 'connected', deviceId: 'radio-1' });
+    // The poll really did keep writing to the silent radio.
+    expect(app.peripheral.calls.writes.length - writes).toBeGreaterThanOrEqual(20);
+    const noticed =
+      app.states.slice(before).some((s) => s.state !== 'connected') ||
+      app.errors.length > 0 ||
+      app.peripheral.calls.connect > 1;
+    expect(noticed).toBe(true);
   });
 
   // GAP (meshcore-ts): getContacts() resolves once its walk "ends", and 10 s of

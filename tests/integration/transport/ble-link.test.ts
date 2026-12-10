@@ -266,6 +266,36 @@ describe.each(PROFILES)('a BLE write that never completes (%s)', (profile) => {
     expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
   });
 
+  test('a write timeout recovers on its own when noble never reports the disconnect', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    const before = app.states.length;
+    // The wedged link also swallows the forced disconnect: no callback, no
+    // 'disconnect' event. Only the transport itself can move on.
+    app.peripheral.set({ write: 'hang', disconnects: 'never' });
+
+    const send = track(app.post('/api/messages/ch%3APublic', { body: 'one' }));
+    await app.advance(15_100);
+
+    expect(send.value).toEqual({ status: 503, body: { error: 'BLE write timeout after 15000ms' } });
+    expect(statesSince(app, before)).toEqual([{ state: 'idle', deviceId: 'radio-1' }]);
+    expect(app.peripheral.calls.disconnect).toBe(1);
+
+    app.peripheral.heal();
+    await app.advance(120_000);
+
+    expect(statesSince(app, before)).toEqual([
+      { state: 'idle', deviceId: 'radio-1' },
+      { state: 'idle' },
+      { state: 'connecting', deviceId: 'radio-1' },
+      { state: 'connected', deviceId: 'radio-1' },
+    ]);
+    expect(app.peripheral.calls.connect).toBe(2);
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(app.adapter.getSyncProgress().phase).toBe('done');
+  });
+
   test("a drop during a stuck write fails it at once, and its timer can't kill the next link", async ({ world, radio }) => {
     withAlice({ world, radio });
     const app = await startBleApp(radio);

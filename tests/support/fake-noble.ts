@@ -22,8 +22,19 @@
 //    goes down or a connect fails, and `disconnect` of a peripheral it has
 //    forgotten does nothing (lib/mac/src/ble_manager.mm:195-215), so then no
 //    'disconnect' event ever comes. `switches.disconnects` models that.
-//  - `characteristic.write(data, withoutResponse, cb)` and `subscribe(cb)` call
-//    back once; data arrives as `emit('data', buffer, true)`.
+//  - `startScanning` with service UUIDs only discovers peripherals that
+//    advertise one of them (CoreBluetooth filters by service), and
+//    `discoverSomeServicesAndCharacteristics` returns only what was asked for,
+//    failing with noble's 'Could not find all requested services' otherwise.
+//  - `characteristic.write(data, withoutResponse, cb)` keeps one pending
+//    callback per characteristic (noble's onceExclusive('write')). On macOS a
+//    write WITH response (withoutResponse=false, what BleTransport passes)
+//    calls back on the device's GATT acknowledgement
+//    (didWriteValueForCharacteristic); one WITHOUT response calls back as soon
+//    as it is queued; and a write to a peripheral the binding has forgotten
+//    never calls back (lib/mac/src/ble_manager.mm:331-350).
+//  - `subscribe(cb)` calls back once; data arrives as
+//    `emit('data', buffer, true)`.
 //
 // No source under src/ is imported here: test files import this module from
 // inside a vi.mock factory.
@@ -53,7 +64,24 @@ const GATT_LATENCY_MS = 20;
 const ADVERTISE_AFTER_MS = 100;
 const ADVERTISE_EVERY_MS = 1_000;
 
-export class FakeCharacteristic extends EventEmitter {
+/** noble's NobleEventEmitter: `onceExclusive` keeps at most one pending
+ *  callback per event, dropping the previous one. */
+class NobleEmitter extends EventEmitter {
+  private readonly exclusive = new Map<string, (...args: unknown[]) => void>();
+
+  protected onceExclusive<A extends unknown[]>(event: string, cb: (...args: A) => void): void {
+    const prev = this.exclusive.get(event);
+    if (prev) this.removeListener(event, prev);
+    const wrapped = (...args: unknown[]) => {
+      this.exclusive.delete(event);
+      cb(...(args as A));
+    };
+    this.exclusive.set(event, wrapped);
+    this.once(event, wrapped);
+  }
+}
+
+export class FakeCharacteristic extends NobleEmitter {
   constructor(
     private readonly peripheral: FakePeripheral,
     readonly uuid: string,
@@ -61,8 +89,9 @@ export class FakeCharacteristic extends EventEmitter {
     super();
   }
 
-  write(data: Buffer | Uint8Array, _withoutResponse: boolean, cb?: NodeCallback): void {
-    this.peripheral.onWrite(Buffer.from(data), cb);
+  write(data: Buffer | Uint8Array, withoutResponse: boolean, cb?: NodeCallback): void {
+    if (cb) this.onceExclusive('write', (err?: Error | null) => cb(err ?? null));
+    this.peripheral.onWrite(this, Buffer.from(data), withoutResponse);
   }
 
   subscribe(cb?: NodeCallback): void {
@@ -78,7 +107,8 @@ export interface PeripheralSwitches {
   /** The TX characteristic's subscribe */
   subscribe: GattStep;
   /** Every RX write from now on. 'hang' is a link that died without the OS
-   *  noticing: the write callback never fires and the radio gets nothing. */
+   *  noticing: the radio gets nothing and the GATT acknowledgement never comes,
+   *  so a write with response never calls back. */
   write: GattStep;
   /** Whether `peripheral.disconnect()` gets its 'disconnect' event.
    *  'when-linked' (macOS): only while the binding still holds a link or a
@@ -89,7 +119,7 @@ export interface PeripheralSwitches {
   advertising: boolean;
 }
 
-export class FakePeripheral extends EventEmitter {
+export class FakePeripheral extends NobleEmitter {
   readonly id: string;
   readonly uuid: string;
   readonly address: string;
@@ -109,8 +139,8 @@ export class FakePeripheral extends EventEmitter {
    *  the companion protocol under the BLE layer. */
   link: InProcessLink | null = null;
   /** Every connect() call, every write the app attempted (whatever happened to
-   *  it), and every disconnect() call. */
-  readonly calls = { connect: 0, disconnect: 0, writes: [] as Buffer[] };
+   *  it) and whether it asked for a response, and every disconnect() call. */
+  readonly calls = { connect: 0, disconnect: 0, writes: [] as Buffer[], withoutResponse: [] as boolean[] };
   /** Called with each frame just before it is notified to the app, so a test
    *  can drop the link at an exact point in the radio's output. */
   onNotify: ((frame: Uint8Array) => void) | null = null;
@@ -164,20 +194,23 @@ export class FakePeripheral extends EventEmitter {
   }
 
   discoverSomeServicesAndCharacteristics(
-    _services: string[],
-    _chars: string[],
+    services: string[],
+    chars: string[],
     cb: (err: Error | string | null, services: unknown, chars: FakeCharacteristic[] | null) => void,
   ): void {
     const step = this.switches.discover;
     if (step === 'hang') return;
     setTimeout(() => {
       if (step instanceof Error) return cb(step, null, null);
+      // noble's own wording (lib/peripheral.js) when a requested service is absent.
+      if (services.some((u) => u !== SERVICE_UUID)) return cb('Could not find all requested services', null, null);
       const rx = new FakeCharacteristic(this, RX_UUID);
       const tx = new FakeCharacteristic(this, TX_UUID);
-      this.tx = tx;
+      const found = [rx, tx].filter((c) => chars.length === 0 || chars.includes(c.uuid));
+      this.tx = found.includes(tx) ? tx : null;
       this.notifying = false;
-      this.services = [{ uuid: SERVICE_UUID, characteristics: [rx, tx] }];
-      cb(null, this.services, [rx, tx]);
+      this.services = [{ uuid: SERVICE_UUID, characteristics: found }];
+      cb(null, this.services, found);
     }, GATT_LATENCY_MS);
   }
 
@@ -208,20 +241,28 @@ export class FakePeripheral extends EventEmitter {
 
   // ---- called by FakeCharacteristic ----
 
-  onWrite(bytes: Buffer, cb?: NodeCallback): void {
+  onWrite(c: FakeCharacteristic, bytes: Buffer, withoutResponse: boolean): void {
     this.calls.writes.push(bytes);
-    const step = this.switches.write;
-    if (step === 'hang') return;
+    this.calls.withoutResponse.push(withoutResponse);
+    // The binding has forgotten a peripheral whose link is down: nothing is
+    // written and nothing ever calls back.
     const link = this.link;
-    setTimeout(() => {
-      if (step instanceof Error) return cb?.(step);
-      // A write on a dead link fails in the binding; one on a live link reaches
-      // the radio. Write-without-response: the callback means "queued", so it
-      // fires without waiting for the radio's answer.
-      if (!link || link !== this.link || this.state !== 'connected') return cb?.(new Error('not connected'));
-      link.send(bytes).catch(() => undefined);
-      cb?.(null);
-    }, 0);
+    if (!link || this.state !== 'connected') return;
+    const step = this.switches.write;
+    if (step === 'ok') {
+      // The bytes are on the air. The radio's answer is the companion
+      // protocol's business, independent of the GATT acknowledgement below.
+      setTimeout(() => {
+        if (this.link === link) link.send(bytes).catch(() => undefined);
+      }, 0);
+    }
+    if (withoutResponse) {
+      // Queued locally: called back at once, whether or not it ever arrives.
+      setTimeout(() => c.emit('write', null), 0);
+      return;
+    }
+    if (step === 'hang') return;
+    setTimeout(() => c.emit('write', step instanceof Error ? step : null), 0);
   }
 
   onSubscribe(c: FakeCharacteristic, cb?: NodeCallback): void {
@@ -262,19 +303,6 @@ export class FakePeripheral extends EventEmitter {
     this.link = null;
     if (link) void link.close();
   }
-
-  private onceExclusive<A extends unknown[]>(event: string, cb: (...args: A) => void): void {
-    // noble's NobleEventEmitter.onceExclusive: one pending callback per event.
-    const prev = this.exclusive.get(event);
-    if (prev) this.removeListener(event, prev);
-    const wrapped = (...args: unknown[]) => {
-      this.exclusive.delete(event);
-      cb(...(args as A));
-    };
-    this.exclusive.set(event, wrapped);
-    this.once(event, wrapped);
-  }
-  private readonly exclusive = new Map<string, (...args: unknown[]) => void>();
 }
 
 export class FakeNoble extends EventEmitter {
@@ -285,8 +313,8 @@ export class FakeNoble extends EventEmitter {
   readonly radios = new Map<string, FakePeripheral>();
   scanning = false;
   readonly calls = { startScanning: 0, stopScanning: 0, stop: 0 };
-  /** Make the next startScanning fail with this error. */
-  refuseScan: Error | null = null;
+  /** The service UUIDs the running scan filters on (empty: none). */
+  private scanFilter: string[] = [];
   private advertiseTimer: NodeJS.Timeout | null = null;
 
   /** A fresh adapter: no radios, no listeners. Call before building a
@@ -297,7 +325,7 @@ export class FakeNoble extends EventEmitter {
     this.radios.clear();
     this.state = 'poweredOn';
     this.scanning = false;
-    this.refuseScan = null;
+    this.scanFilter = [];
     this.calls.startScanning = 0;
     this.calls.stopScanning = 0;
     this.calls.stop = 0;
@@ -312,16 +340,16 @@ export class FakeNoble extends EventEmitter {
     return p;
   }
 
-  startScanning(_uuids: string[], _allowDuplicates: boolean, cb?: (err: Error | null) => void): void {
+  startScanning(uuids: string[] | undefined, _allowDuplicates: boolean, cb?: (err: Error | null) => void): void {
     this.calls.startScanning += 1;
     if (this.state !== 'poweredOn') {
       cb?.(new Error(`Could not start scanning, state is ${this.state} (not poweredOn)`));
       return;
     }
-    const refused = this.refuseScan;
-    this.refuseScan = null;
+    // While poweredOn noble cannot fail a scan: its callback waits for
+    // 'scanStart' (lib/noble.js:192-223).
+    this.scanFilter = uuids ?? [];
     queueMicrotask(() => {
-      if (refused) return cb?.(refused);
       this.scanning = true;
       cb?.(null);
       this.scheduleAdverts();
@@ -370,6 +398,8 @@ export class FakeNoble extends EventEmitter {
       if (!this.scanning || this.state !== 'poweredOn') return;
       for (const p of this.radios.values()) {
         if (!p.switches.advertising || p.state === 'connected') continue;
+        const filter = this.scanFilter;
+        if (filter.length > 0 && !p.advertisement.serviceUuids.some((u) => filter.includes(u))) continue;
         this._peripherals.set(p.id, p);
         this.emit('discover', p);
       }

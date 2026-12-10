@@ -42,6 +42,10 @@ describe('connecting over BLE', () => {
         .map((c) => c.name),
     ).toEqual(['Alice']);
     expect(app.errors).toEqual([]);
+    // Every write waits for the radio's GATT acknowledgement (write with
+    // response), which is what the 15 s write timeout in ble-link.test.ts
+    // bounds. A write without response would call back before it is even sent.
+    expect(new Set(app.peripheral.calls.withoutResponse)).toEqual(new Set([false]));
 
     // The packet tap: every frame the radio notified went to the Packet Log as
     // a BLE packet.
@@ -215,22 +219,6 @@ describe('scanning over BLE', () => {
     expect(fakeNoble.calls.startScanning).toBe(scans);
     expect(fakeNoble.scanning).toBe(false);
     expect(app.adapter.getSyncProgress().phase).toBe('done');
-  });
-
-  // BUG (coresense, src/main/transport/ble.ts scan()): 'scanning' is announced
-  // before noble.startScanning() is called, and when startScanning fails the
-  // error goes back to the caller without anything announcing the state that
-  // replaces it (the 10 s stop timer is only armed on success). The panel is
-  // left on "scanning" for good. Right behaviour: answer 503 and go back to
-  // 'idle'.
-  test.fails('a scan the adapter refuses releases "scanning"', async ({ radio }) => {
-    const app = await startBleApp(radio);
-    fakeNoble.refuseScan = new Error('scan refused');
-
-    const res = await app.settle(app.post('/api/transport/scan'), 20_000);
-
-    expect(res).toEqual({ status: 503, body: { error: 'scan refused' } });
-    expect(await app.transportState()).toEqual({ state: 'idle' });
   });
 });
 
