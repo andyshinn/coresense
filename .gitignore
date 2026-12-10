@@ -228,3 +228,6 @@ tmbootpicker.efi
 docs/design/
 # design-sync build output
 ds-bundle/
+
+# Vitest 5 default output dir (reports, attachments)
+.vitest/

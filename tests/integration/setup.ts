@@ -4,6 +4,7 @@ import { bus } from '../../src/main/events/bus';
 import { setAppInfo } from '../../src/main/runtime/appInfo';
 import { setAppLifecycle } from '../../src/main/runtime/appLifecycle';
 import { setSecretStore } from '../../src/main/runtime/secretStore';
+import { flushHolderPersistence } from '../../src/main/state/holder';
 import { flushSettings } from '../../src/main/storage/settings';
 import { transportManager } from '../../src/main/transport/manager';
 import { memorySecretStore, spyLifecycle } from '../support/seams';
@@ -31,9 +32,11 @@ afterEach(async () => {
     resetRadioSettingsWatch();
     transportManager.clearTransport();
     transportManager.setState('idle');
-    // Drain fire-and-forget settings writes before removing the temp dir, so a
-    // pending channels.json/map-settings.json write can't race the cleanup and
-    // log a spurious ENOENT.
+    // Drain fire-and-forget writes before removing the temp dir, so a pending
+    // write can't race the cleanup (spurious ENOENT, or ENOTEMPTY from rmSync).
+    // The holder first: its coalesced contacts/channels persistence queues
+    // settings writes of its own, which flushSettings() must then drain.
+    await flushHolderPersistence();
     await flushSettings();
     cleanupTempUserData();
     setAppInfo(null);

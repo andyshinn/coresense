@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { openDb, withTransaction } from '../../../src/main/storage/db';
 import { messagesStore } from '../../../src/main/storage/messages';
 import type { Message } from '../../../src/shared/types';
 
@@ -8,9 +9,13 @@ const KEY = 'ch:Busy';
 /** 500 messages, one per second — comfortably past the 200-row default window
  *  so the trailing-window behaviour is the thing under test, not an artefact. */
 function seed(count = 500): void {
-  for (let i = 0; i < count; i++) {
-    messagesStore.insert({ id: `m${i}`, key: KEY, ts: T0 + i * 1000, body: `body ${i}`, state: 'received' } as Message);
-  }
+  // One transaction, not 500 commits: per-row commits blew the 5s test
+  // deadline under a loaded full-suite coverage run.
+  withTransaction(openDb(), () => {
+    for (let i = 0; i < count; i++) {
+      messagesStore.insert({ id: `m${i}`, key: KEY, ts: T0 + i * 1000, body: `body ${i}`, state: 'received' } as Message);
+    }
+  });
 }
 
 const ids = (rows: Message[]) => rows.map((r) => r.id);
