@@ -16,7 +16,7 @@ import { stateHolder } from '../../../src/main/state/holder';
 import { packetStore } from '../../../src/main/storage/packets';
 import { summarizePacket } from '../../../src/renderer/lib/decodePacket';
 import { inspectPacket, meshTypeName } from '../../../src/renderer/lib/packetInspect';
-import { originHop, packetHeardVia, parseOnAirRoute } from '../../../src/renderer/lib/packetPath';
+import { originHop, packetHeardVia } from '../../../src/renderer/lib/packetPath';
 import type { LivePacket } from '../../../src/renderer/lib/store/types';
 import { DEFAULT_UI_STATE, PACKET_LOG_BOUNDS, type RawPacket, type StateSnapshot } from '../../../src/shared/types';
 import { captureBus } from '../../support/bus';
@@ -422,28 +422,26 @@ describe.each(PROFILES)('the Packet Log from on-air bytes (%s)', (profile) => {
 describe('Packet Log summaries of a returned path (fw-1.19)', () => {
   const test = mockRadioTest('fw-1.19');
 
-  test.fails('a PATH reply is not summarised with a path length read from its ciphertext', async ({
-    world,
-    radio,
-    transport,
-  }) => {
+  // The flood PATH Alice returns for the first DM below. The world is seeded
+  // and runs on fake time, so these bytes are the same every run; the first
+  // test proves it, and the pin checks only them, so nothing in the radio
+  // setup can supply test.fails' expected failure.
+  const PATH_REPLY_HEX = '2100f3694d46f0dd2cd6f117af548f927b802e5121f6';
+
+  test('a DM to a contact with no known route logs her flood PATH reply', async ({ world, radio, transport }) => {
     const alice = world.companion({ name: 'Alice' });
     world.link(radio, alice, DEFAULT_LINK);
     radio.knows(alice);
     const { app } = await connectWithPacketLog(transport);
 
-    // No route to Alice yet: the DM floods and she answers with a PATH.
     await app.settle(app.send(keyOf(alice), 'one'), 15_000);
 
-    // test.fails passes on ANY failure, so the setup must not be able to
-    // supply one: if no flood PATH row was logged, return and let the
-    // unexpected pass flag it (the ack test above asserts the same row).
-    const path = meshRows().find((r) => {
-      const h = parseOnAirRoute(r.payloadHex);
-      return h?.routeType === RouteType.Flood && h.payloadType === PayloadType.Path;
-    });
-    if (!path) return;
-    expect(summarizePacket(path.payloadHex).detail).not.toMatch(/path len=/);
+    expect(meshRows().map((r) => r.payloadHex)).toEqual([PATH_REPLY_HEX]);
+    expect(decode(meshRows()[0])).toMatchObject({ routeType: RouteType.Flood, payloadType: PayloadType.Path });
+  });
+
+  test.fails('a PATH reply is not summarised with a path length read from its ciphertext', () => {
+    expect(summarizePacket(PATH_REPLY_HEX).detail ?? '').not.toMatch(/path len=/);
   });
 });
 
