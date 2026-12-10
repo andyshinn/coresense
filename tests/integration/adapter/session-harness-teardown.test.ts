@@ -22,8 +22,8 @@ describe('session harness teardown', () => {
     // Let the handshake reach its first write-gap sleep on the fake clock.
     await vi.advanceTimersByTimeAsync(0);
 
-    const started = performance.now();
-    await runDeferredTeardowns();
-    expect(performance.now() - started).toBeLessThan(3_000);
-  });
+    // The 3 s test timeout is the real-time assertion: performance.now() is
+    // faked too, so measuring elapsed time here would read zero.
+    await expect(runDeferredTeardowns()).resolves.toBeUndefined();
+  }, 3_000);
 });
