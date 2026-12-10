@@ -4,6 +4,7 @@ import { channelSchema, reorderChannelsBodySchema } from '../../../shared/api/sc
 import { isChannelKey } from '../../../shared/conversationKey';
 import { pushChannelToDevice, removeChannelFromDevice } from '../../channels/deviceSlots';
 import { emit } from '../../events/bus';
+import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { stateHolder } from '../../state/holder';
 import { readJson } from '../body';
 
@@ -38,6 +39,10 @@ export function registerChannelRoutes(api: Hono): void {
     const holder = stateHolder();
     holder.removeChannel(key);
     emit.channels(holder.getChannels());
+    // "Delete from app (clears history)": the posts go too, tombstoned so a
+    // late copy can't bring one back and re-adding a channel of the same name
+    // starts empty.
+    announceDeletedMessages(key, holder.clearConversation(key));
     return c.json({ ok: true });
   });
 

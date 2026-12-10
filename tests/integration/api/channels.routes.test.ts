@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
 import { stateHolder } from '../../../src/main/state/holder';
+import { messagesStore } from '../../../src/main/storage/messages';
 import type { ApiErrorBody, OkResponse, PushChannelResponse } from '../../../src/shared/api/contract';
-import type { Channel } from '../../../src/shared/types';
+import type { Channel, Message } from '../../../src/shared/types';
 import { installSessionStub, json, testRoutes } from '../../support/api';
 import { captureBus } from '../../support/bus';
 
@@ -87,6 +88,37 @@ describe('DELETE /api/channels/:key', () => {
         .map((c) => c.key),
     ).toEqual(['ch:Ops']);
     expect(broadcast.last()?.map((c) => c.key)).toEqual(['ch:Ops']);
+  });
+
+  // "Delete from app (clears history)".
+  it('clears and tombstones the channel history; a re-heard post and a re-added channel stay empty', async () => {
+    stateHolder().setChannels([general, onDevice]);
+    const post = (id: string, key = general.key): Message => ({
+      id,
+      key,
+      ts: 1_700_000_000_000,
+      body: `post ${id}`,
+      state: 'received',
+      fromPublicKeyHex: 'name:nate',
+    });
+    messagesStore.insert(post('p1'));
+    messagesStore.insert(post('ops1', onDevice.key));
+    const forgetDeletedMessages = vi.fn();
+    installSessionStub({ forgetDeletedMessages });
+    const deleted = captureBus('messagesDeleted');
+
+    const res = await testRoutes().request('/api/channels/ch%3AGeneral', { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(messagesStore.isDeleted('p1')).toBe(true);
+    expect(messagesStore.findById('ops1')).not.toBeNull();
+    expect(forgetDeletedMessages).toHaveBeenCalledWith(['p1']);
+    expect(deleted.values).toEqual([{ key: 'ch:General', ids: ['p1'] }]);
+    // A late flood copy of the deleted post is refused…
+    expect(stateHolder().recordLibMessage(post('p1'))).toBe(false);
+    // …and adding the channel back doesn't bring the old posts with it.
+    await testRoutes().request('/api/channels/ch%3AGeneral', json('PUT', general));
+    expect(stateHolder().getMessagesForKey('ch:General')).toEqual([]);
   });
 });
 

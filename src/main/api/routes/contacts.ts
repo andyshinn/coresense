@@ -8,6 +8,7 @@ import {
 } from '../../../shared/api/schemas';
 import { pubkeyFromKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
+import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { protocolSession } from '../../protocol';
 import { fetchAdvertPath } from '../../state/advertPath';
 import { refreshContacts } from '../../state/contactRefresh';
@@ -43,6 +44,9 @@ export function registerContactRoutes(api: Hono): void {
     const holder = stateHolder();
     holder.removeContact(key);
     emit.contacts(holder.getContacts());
+    // "Remove (clears history)": the DMs go too, tombstoned so a late
+    // re-delivery can't bring one back. "Remove from radio" below keeps them.
+    announceDeletedMessages(key, holder.clearConversation(key));
     return c.json({ ok: true });
   });
 

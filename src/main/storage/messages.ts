@@ -386,6 +386,25 @@ export const messagesStore = {
     });
   },
 
+  /** Hard-delete every message in one conversation and tombstone each id —
+   *  the history half of deleting a contact or channel. Tombstoned like a
+   *  single delete, so a late copy of one of these messages (a slower flood
+   *  route, the radio's offline queue) can't re-create it, and re-adding a
+   *  channel of the same name doesn't bring the old posts back. Returns the
+   *  ids removed. */
+  removeConversation(key: string): string[] {
+    const db = openDb();
+    return withTransaction(db, () => {
+      const found = all<{ mid: string }>(db.prepare(`DELETE FROM messages WHERE key = ? RETURNING mid`), key).map(
+        (r) => r.mid,
+      );
+      const tombstone = db.prepare(`INSERT OR IGNORE INTO deleted_messages (mid, ts) VALUES (?, ?)`);
+      const now = Date.now();
+      for (const mid of found) tombstone.run(mid, now);
+      return found;
+    });
+  },
+
   /** Move DMs stored under a placeholder sender (`c:<6-byte-prefix>`) to the
    *  real contact `c:<publicKeyHex>`, widening a prefix-only sender to the
    *  full key. meshcore-ts (0.11.0+) re-keys the rows it holds in memory, but

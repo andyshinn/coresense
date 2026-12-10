@@ -383,6 +383,18 @@ class StateHolder {
   removeMessages(key: string, ids: string[]): string[] {
     return messagesStore.remove(key, ids);
   }
+  /** Hard-delete and tombstone a whole conversation's history (deleting a
+   *  contact or channel from the app). Returns the ids removed. */
+  clearConversation(key: string): string[] {
+    const removed = messagesStore.removeConversation(key);
+    // The search index lists removed contacts that still have DM history (see
+    // rebuildConversationsIndex); this one no longer does.
+    if (removed.length > 0) {
+      this.indexDirty = true;
+      this.persist.schedule();
+    }
+    return removed;
+  }
   /** Append a newly-heard relay path to an outgoing channel message. Dedupes
    *  by MessagePath.id, bumps timesHeard, and (when the message is still in
    *  the 'sent' state) advances it to 'heard'. Returns the message's
