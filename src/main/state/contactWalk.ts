@@ -1,21 +1,16 @@
 /** Tracking for a CMD_GET_CONTACTS *walk* — the radio streaming its entire
  *  contact store at us, one RESP_CONTACT frame at a time.
  *
- *  Two walks must never overlap. meshcore-ts keeps ONE global contacts iterator:
- *  RESP_CONTACTS_START clears its `syncSeen` list, and RESP_END_OF_CONTACTS
- *  reconciles the radio's contents against whatever is in that list, calling
- *  `removeContact()` for every contact missing from it. So if walk #2 starts
- *  before walk #1 ends, walk #1's END_OF_CONTACTS deletes every contact walk #2
- *  hasn't reached yet — and coresense then persists that truncated list
- *  (applyLibContacts → holder.setContacts) and flips on_radio off for the rest
- *  of the pool on the next `contactsSynced`.
- *
- *  `getContacts()` RESOLVING is not proof that the walk finished. The library
- *  arms its END_OF_CONTACTS waiter with a 10s timeout that RESOLVES rather than
- *  rejects, so on any radio whose walk runs longer than that (~200+ contacts at
- *  the ~50ms/frame we measured) the call returns mid-stream with the previous
- *  list. The only honest "it finished" signal is RESP_END_OF_CONTACTS, which
- *  reaches us as the lib's `contactsSynced` event.
+ *  Through meshcore-ts 0.11 two walks could overlap: the library kept ONE
+ *  global iterator, so walk #1's END_OF_CONTACTS reconciled against walk #2's
+ *  partial list and deleted every contact #2 hadn't reached yet, and
+ *  getContacts() could resolve mid-stream on a fixed 10 s timeout. Since 0.12.0
+ *  the library runs walks one at a time and getContacts() resolves when its
+ *  walk ends. This guard still keeps a refresh from queueing a whole second
+ *  walk behind one already streaming (the handshake's, typically), and tells
+ *  the refresh button "already syncing". RESP_END_OF_CONTACTS reaches us as the
+ *  lib's `contactsSynced` event; an incomplete walk emits nothing, which is why
+ *  the stale timer exists.
  *
  *  This lives in its own dependency-free module because both ends need it: the
  *  refresh entry point (state/contactRefresh.ts) reads it to refuse a second
@@ -30,10 +25,6 @@
 export const CONTACT_WALK_STALE_MS = 120_000;
 
 let inFlight = false;
-/** Have we seen an actual contact frame since this walk began? Distinguishes
- *  "the radio is streaming and just hasn't finished" from "the request went
- *  nowhere" (a dead link resolves the lib's waiters by timeout too). */
-let streaming = false;
 let staleTimer: ReturnType<typeof setTimeout> | null = null;
 /** Callers parked in contactWalkEnded(), released by the next endContactWalk. */
 let waiters: Array<() => void> = [];
@@ -47,23 +38,20 @@ function armStaleTimer(): void {
 /** We have just asked the radio for its contact list. */
 export function beginContactWalk(): void {
   inFlight = true;
-  streaming = false;
   armStaleTimer();
 }
 
 /** A RESP_CONTACT frame arrived — the radio is mid-walk right now. Also covers
- *  a walk we did NOT start (the handshake's), whose own END_OF_CONTACTS waiter
- *  can time out and flip syncProgress.phase to 'done' while frames keep coming. */
+ *  a walk we did NOT start (the handshake's, or the library's re-sync after an
+ *  advert), which syncProgress.phase does not report. */
 export function noteContactWalkStreaming(): void {
   inFlight = true;
-  streaming = true;
   armStaleTimer();
 }
 
 /** The walk is over: RESP_END_OF_CONTACTS, a failed request, or a dropped link. */
 export function endContactWalk(): void {
   inFlight = false;
-  streaming = false;
   if (staleTimer) {
     clearTimeout(staleTimer);
     staleTimer = null;
@@ -71,15 +59,6 @@ export function endContactWalk(): void {
   const release = waiters;
   waiters = [];
   for (const w of release) w();
-}
-
-/** Release the guard only if not one contact frame ever arrived. Called when
- *  `getContacts()` settles: if frames are flowing, its resolution was the 10s
- *  waiter timeout and the walk is still running, so the guard has to stay up
- *  until END_OF_CONTACTS. If none arrived, nothing is streaming and holding the
- *  guard would just lock the user out of retrying. */
-export function endContactWalkIfSilent(): void {
-  if (!streaming) endContactWalk();
 }
 
 export function isContactWalkInFlight(): boolean {

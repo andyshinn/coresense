@@ -143,10 +143,8 @@ export function buildReplyContext(args: {
     sender_pos: pos(args.senderContact?.gpsLat, args.senderContact?.gpsLon),
     rssi: m.meta?.rssi ?? null,
     snr: m.meta?.snr ?? null,
-    // Derived from meta.paths, NOT the bare meta.hops scalar — no ingest path
-    // writes that field, so reading it directly rendered `?` for every message
-    // while the row's own chip showed a real count. firstPathStats keeps the
-    // two in lockstep and still honours meta.hops for older stored messages.
+    // Derived like the row's own chip (firstPathStats): meta.paths first, then
+    // the bare meta.hops, which meshcore-ts sets only on flood arrivals.
     hops: firstPathStats(m).hops,
     times_heard: m.meta?.timesHeard ?? null,
     paths: mapPaths(m.meta?.paths, args.repeaters),

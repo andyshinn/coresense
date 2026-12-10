@@ -1,9 +1,10 @@
 import type { Hono } from 'hono';
-import type { SendMessageResponse } from '../../../shared/api/contract';
+import type { ApiErrorBody, SendMessageResponse } from '../../../shared/api/contract';
 import { searchOptionsSchema, sendMessageBodySchema } from '../../../shared/api/schemas';
 import { conversationKind, isChannelKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
 import { sendMessage } from '../../messaging/sendMessage';
+import { existingProtocolSession } from '../../protocol';
 import { stateHolder } from '../../state/holder';
 import { searchMessages } from '../../storage/search';
 import { readJson } from '../body';
@@ -28,8 +29,13 @@ export function registerMessageRoutes(api: Hono): void {
     const body = await readJson(c, sendMessageBodySchema);
     const result = await sendMessage(key, body.body);
     // 413 Content Too Large: the text can't fit in one packet (see
-    // shared/messageBudget.ts). Nothing was recorded or sent.
-    if ('refused' in result) return c.json({ error: result.error }, 413);
+    // shared/messageBudget.ts). 422: a DM with a control character a v1.19
+    // recipient drops. Nothing was recorded or sent either way.
+    if ('refused' in result) {
+      return result.refused === 'too_long'
+        ? c.json({ error: result.error }, 413)
+        : c.json({ error: result.error, code: 'text_refused' } satisfies ApiErrorBody, 422);
+    }
     if (isChannelKey(key)) {
       return result.ok ? c.json({ ok: true, id: result.id }) : c.json({ error: result.error }, 503);
     }
@@ -38,7 +44,8 @@ export function registerMessageRoutes(api: Hono): void {
 
   // Local-only. MeshCore has no retract primitive, so unlike DELETE
   // /api/contacts/:key there is no radio round-trip to make and nothing to
-  // desync with. A tombstone stops a re-heard packet resurrecting the row.
+  // desync with. A tombstone plus the library's id suppression stop a re-heard
+  // packet resurrecting the row.
   api.delete('/api/messages/:key/:id', (c) => {
     const key = c.req.param('key');
     const id = c.req.param('id');
@@ -51,6 +58,11 @@ export function registerMessageRoutes(api: Hono): void {
     // rows were removed.
     const removed = stateHolder().removeMessages(key, [id]);
     if (removed.length === 0) return c.json({ error: 'not found' }, 404);
+    // The tombstone keeps the row from coming back through recordLibMessage;
+    // this also drops it from the library's in-memory store and suppresses
+    // the id there, so a re-delivery is not even announced. A session built
+    // later seeds the same suppression from the tombstones at start().
+    existingProtocolSession()?.forgetDeletedMessages(removed);
     emit.messagesDeleted({ key, ids: removed });
     return c.json({ ok: true });
   });

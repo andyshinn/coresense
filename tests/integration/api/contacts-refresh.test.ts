@@ -83,29 +83,20 @@ describe('POST /api/contacts/refresh', () => {
     await first;
   });
 
-  // getContacts() RESOLVING is not "the walk finished": the lib arms its
-  // END_OF_CONTACTS waiter with a 10s timeout that resolves rather than
-  // rejects, so on a radio with more contacts than that walk fits into, the
-  // call returns while RESP_CONTACT frames are still arriving.
-  it('keeps refusing after the request resolves mid-stream, until END_OF_CONTACTS', async () => {
+  // Since meshcore-ts 0.12.0 getContacts() resolves only when its walk has
+  // ended, so resolution releases the guard even when frames streamed and no
+  // END_OF_CONTACTS completed the walk (an incomplete walk emits no
+  // `contactsSynced`, so nothing else would release it before the stale timer).
+  it('releases the guard when the request resolves, even after frames streamed', async () => {
     transportManager.setState('connected');
     const { getContacts } = spySession({
       contacts: () => {
-        // Frames are flowing when the 10s waiter gives up and resolves us.
         noteContactWalkStreaming();
         return Promise.resolve(someContacts(2));
       },
     });
 
     expect((await post()).status).toBe(200);
-    expect(getContacts).toHaveBeenCalledTimes(1);
-
-    const duringStream = await post();
-    expect(await duringStream.json()).toEqual({ ok: true, skipped: true });
-    expect(getContacts).toHaveBeenCalledTimes(1);
-
-    // RESP_END_OF_CONTACTS — what adapterEvents' `contactsSynced` handler calls.
-    endContactWalk();
     expect((await post()).status).toBe(200);
     expect(getContacts).toHaveBeenCalledTimes(2);
   });

@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { Protocol } from '@andyshinn/meshcore-ts';
+import { Errors, Protocol } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { adminSessions } from '../../../src/main/bridge/adminSession';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
@@ -346,6 +346,37 @@ describe('POST /api/repeater/:key/cli classification', () => {
     expect((await res.json()) as { code: string; error: string }).toMatchObject({
       code: 'cli_superseded',
       error: 'superseded by newer CLI command',
+    });
+  });
+
+  // meshcore-ts 0.12.0 refuses CLI text a v1.19 node would drop unanswered.
+  it('refuses a command with a control character as 422 text_refused, sending nothing', async () => {
+    const calls: string[] = [];
+    installCliStub(async (_key, command) => {
+      calls.push(command);
+      return '';
+    });
+    const res = await postCli({ command: 'get name\u001b[0m' });
+    expect(res.status).toBe(422);
+    expect((await res.json()) as { code: string; error: string }).toMatchObject({
+      code: 'text_refused',
+      error: expect.stringContaining('U+001B'),
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('reports a send the radio refused (0.12 ProtocolError) as 503 transport with its reason', async () => {
+    installCliStub(async () => {
+      throw new Errors.ProtocolError(
+        Protocol.ERR_CODE.NOT_FOUND,
+        'CLI send failed: radio rejected send: NOT_FOUND (0x02) (repeater is not in the radio contacts)',
+      );
+    });
+    const res = await postCli({ command: 'get radio' });
+    expect(res.status).toBe(503);
+    expect((await res.json()) as { code: string; error: string }).toMatchObject({
+      code: 'transport',
+      error: expect.stringContaining('not in the radio contacts'),
     });
   });
 

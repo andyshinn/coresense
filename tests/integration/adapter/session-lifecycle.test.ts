@@ -93,18 +93,12 @@ describe('a reconnect on the same session object', () => {
     expect(isContactAutoRefreshRunning()).toBe(true);
   });
 
-  // The post-handshake CMD_GET_AUTO_ADD_CONFIG fires on a rising edge of
-  // syncProgress.phase that adapterEvents tracks itself. What re-arms that edge
-  // is the library's handshake, not its teardown: every handshake opens by
-  // emitting phase 'syncing', so the next 'done' is a rising edge again. (The
-  // teardown's reset to 'idle' would do the same, but it is redundant here —
-  // this test stays green with it deleted, so it does NOT guard that reset.)
-  //
-  // What it does guard: that the library runs a second handshake on the same
-  // session object after an idle → connected edge (the `connected` latch
-  // clears), and that adapterEvents does not latch the query to once per
-  // wiring.
-  it('re-issues the post-handshake auto-add query', async () => {
+  // CMD_GET_AUTO_ADD_CONFIG is part of the library's handshake (meshcore-ts
+  // 0.11.0+), so it must go out once per connect: what this guards is that the
+  // library runs a second handshake on the same session object after an
+  // idle → connected edge (the `connected` latch clears), and that nothing in
+  // coresense adds a query of its own on top.
+  it('re-issues the handshake auto-add query on reconnect', async () => {
     vi.useFakeTimers();
     const s = session();
     transportManager.setState('connected');

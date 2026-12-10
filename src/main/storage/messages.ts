@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { conversationKind } from '../../shared/conversationKey';
 import { DAY_MS, HOUR_MS } from '../../shared/time';
 import type { ActivityBand, ChannelActivity, ChannelStats, Message, MessageMeta, MessageState } from '../../shared/types';
+import { legacyChannelMessageId } from './channelIdMigration';
 import { all, clampLimit, get, openDb, withTransaction } from './db';
 
 /** The columns every Message read selects; keep in step with Row. */
@@ -385,9 +386,64 @@ export const messagesStore = {
     });
   },
 
-  /** True when the user deleted this id. Guards the inbound write path. */
+  /** Move DMs stored under a placeholder sender (`c:<6-byte-prefix>`) to the
+   *  real contact `c:<publicKeyHex>`, widening a prefix-only sender to the
+   *  full key. meshcore-ts (0.11.0+) re-keys the rows it holds in memory, but
+   *  not ones stored by an earlier run of the app, which only this can reach.
+   *  Returns the moved ids. */
+  rekeyPlaceholder(publicKeyHex: string): string[] {
+    const pk = publicKeyHex.toLowerCase();
+    const prefix = pk.slice(0, 12);
+    if (pk.length !== 64) return [];
+    return all<{ mid: string }>(
+      openDb().prepare(
+        `UPDATE messages SET key = ?, from_pk = CASE WHEN from_pk = ? THEN ? ELSE from_pk END
+         WHERE key = ? RETURNING mid`,
+      ),
+      `c:${pk}`,
+      prefix,
+      pk,
+      `c:${prefix}`,
+    ).map((r) => r.mid);
+  },
+
+  /** A channel row the 0.12 id migration left under its `chmsg-` id (its
+   *  stored body no longer hashed to that id) takes the 0.12 id when the same
+   *  message is delivered again, rather than gaining a twin. The old id hashed
+   *  the body without the sender, so the sender must match too. Returns the
+   *  old id when it renamed a row. */
+  adoptLegacyChannelRow(message: Pick<Message, 'id' | 'key' | 'body' | 'fromPublicKeyHex'>): string | null {
+    const legacy = legacyChannelMessageId(message);
+    if (legacy === null || this.findById(message.id)) return null;
+    const renamed = openDb()
+      .prepare(`UPDATE messages SET mid = ? WHERE mid = ? AND key = ? AND from_pk IS ?`)
+      .run(message.id, legacy, message.key, message.fromPublicKeyHex ?? null);
+    return Number(renamed.changes) > 0 ? legacy : null;
+  },
+
+  /** True when the user deleted this id. */
   isDeleted(id: string): boolean {
     const db = openDb();
     return get<{ present: number }>(db.prepare(`SELECT 1 AS present FROM deleted_messages WHERE mid = ?`), id) != null;
+  },
+
+  /** True when the user deleted this message, under its id or, for a channel
+   *  message, under the id meshcore-ts gave it before 0.12.0. A tombstone
+   *  written before 0.12 holds only that old id (no sender, so it can't be
+   *  rewritten ahead of time); a match is re-recorded under the current id so
+   *  the next launch seeds the library's suppression with it. Guards the
+   *  inbound write path. */
+  isDeletedMessage(message: Pick<Message, 'id' | 'key' | 'body'>): boolean {
+    if (this.isDeleted(message.id)) return true;
+    const legacy = legacyChannelMessageId(message);
+    if (legacy === null || !this.isDeleted(legacy)) return false;
+    openDb().prepare(`INSERT OR IGNORE INTO deleted_messages (mid, ts) VALUES (?, ?)`).run(message.id, Date.now());
+    return true;
+  },
+
+  /** Every tombstoned id, oldest first: the seed for the library's id
+   *  suppression at session start. */
+  deletedIds(): string[] {
+    return all<{ mid: string }>(openDb().prepare(`SELECT mid FROM deleted_messages ORDER BY ts, mid`)).map((r) => r.mid);
   },
 };

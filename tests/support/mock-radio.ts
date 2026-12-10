@@ -12,7 +12,7 @@ import { json, testRoutes } from './api';
 import { deferTeardown } from './teardown';
 
 /** The firmware profiles every mock-radio suite runs against. */
-export const PROFILES = ['fw-1.18', 'fw-1.17'] as const;
+export const PROFILES = ['fw-1.19', 'fw-1.18', 'fw-1.17'] as const;
 export type Profile = (typeof PROFILES)[number];
 
 /** A clean, strong link — what a suite uses unless the link itself is the

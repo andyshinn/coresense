@@ -103,6 +103,34 @@ export function checkMessageFits(key: string, text: string, selfName: string | n
   };
 }
 
+/** Index (UTF-16 code units) of the first character a firmware ≥ v1.19 node
+ *  silently drops a DM or repeater CLI text for, or -1. Such a node runs
+ *  `mesh::isValidUtf8TextAndPadding` over every inbound DM and CLI text and
+ *  discards one that fails it: no message, no ACK, no CLI reply. A JS string
+ *  always encodes to valid UTF-8, so the only refusable text is a C0 control
+ *  character other than tab, LF and CR (NUL included). Channel text is not
+ *  checked by the firmware.
+ *
+ *  A copy of meshcore-ts `Protocol.findRefusedTextChar` (meshcore-ts 0.12.0)
+ *  for the renderer, which can't import the lib;
+ *  tests/unit/shared/message-budget-refused-char.test.ts fails when they drift. */
+export function findRefusedTextChar(s: string): number {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return i;
+  }
+  return -1;
+}
+
+/** Short user-facing reason `text` can't go to `key`, or null. Only direct
+ *  messages are checked (see findRefusedTextChar). */
+export function refusedTextReason(key: string, text: string): string | null {
+  if (!isContactKey(key)) return null;
+  const i = findRefusedTextChar(text);
+  if (i === -1) return null;
+  return `contains control character U+${text.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')}, which the recipient’s radio would drop`;
+}
+
 /** Cut `text` to at most `budget` UTF-8 bytes on a code-point boundary, so a
  *  surrogate pair (emoji) is never split in half. */
 export function truncateToBytes(text: string, budget: number): string {

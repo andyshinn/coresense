@@ -24,6 +24,7 @@ type LibLogin = Awaited<ReturnType<SessionAdapter['session']['repeaterLogin']>>;
 
 const LOGIN: LibLogin = {
   permissions: 1,
+  role: 'admin',
   pubKeyPrefixHex: PK.slice(0, 12),
   serverTagHex: null,
   aclPermissions: 0x03,

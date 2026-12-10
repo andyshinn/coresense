@@ -17,7 +17,9 @@ describe('RESP_DEVICE_INFO handled via the feature registry', () => {
 
     expect(info.last()?.firmwareVerCode).toBe(0x0b);
     expect(caps.last()?.repeatMode).toBe(true); // ver 11 >= 9
-    expect(caps.last()?.identityKeyIO).toBe(false); // ver 11 < 25
+    // meshcore-ts 0.11.0: the key import/export commands exist from ver code 2
+    // (companion v1.0.0); the old gate on 25 matched no real firmware.
+    expect(caps.last()?.identityKeyIO).toBe(true);
     expect(stateHolder().getDeviceInfo().maxContacts).toBe(0xaf * 2);
   });
 

@@ -4,7 +4,7 @@ import { child } from '../log';
 import { sampleAdvertPathAfterAdvert } from '../state/advertPath';
 import { commit } from '../state/commit';
 import { applyLibContacts, ingestObservedContact, noteHeard, scheduleDiscoveredEmit } from '../state/contactSync';
-import { endContactWalk, noteContactWalkStreaming } from '../state/contactWalk';
+import { endContactWalk, isContactWalkInFlight, noteContactWalkStreaming } from '../state/contactWalk';
 import { stateHolder } from '../state/holder';
 import { discoveredStore } from '../storage/discoveredContacts';
 import { messagesStore } from '../storage/messages';
@@ -77,32 +77,40 @@ export function wireSessionEvents(session: MeshCoreSession): void {
     emit.channels(merged);
   });
   ev.on('channelPresence', (keys) => emit.channelPresence(keys));
-  // `phase` is 'idle' until a connect starts the handshake, 'syncing' while it
-  // runs, 'done' when it finishes, and back to 'idle' on disconnect — nothing
-  // else moves it, so an idle/syncing → done edge is exactly "one handshake
-  // completed", once per connect.
-  let syncPhase: 'idle' | 'syncing' | 'done' = 'idle';
+  // Whether the last snapshot showed RESP_CONTACT frames still due.
+  let contactsStreaming = false;
+  let lastPhase: string | undefined;
   ev.on('syncProgress', (p) => {
+    const handshakeEnded = lastPhase === 'syncing' && p.phase !== 'syncing';
+    lastPhase = p.phase;
     // `contacts.done < total` means RESP_CONTACT frames are still arriving, i.e.
-    // the radio is mid-walk RIGHT NOW. That is the only reliable signal we get:
-    // `phase` is set by the handshake and nothing else, and the lib's
-    // END_OF_CONTACTS waiter resolves on a 10s timeout, so both the handshake's
-    // walk and a getContacts() walk can still be streaming long after `phase`
-    // says 'done'. Starting a second walk on top of one of those makes the lib
-    // delete contacts (see state/contactWalk.ts).
-    if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) noteContactWalkStreaming();
+    // the radio is mid-walk RIGHT NOW. `phase` is set by the handshake and
+    // nothing else, so a walk the library starts on its own (a re-sync after an
+    // advert) never shows there. See state/contactWalk.ts.
+    if (handshakeEnded) {
+      // The handshake waits for its walk to end before leaving 'syncing'. A
+      // walk the library's 10 s watchdog ended (the radio went quiet
+      // mid-list) leaves the counters short, e.g. 4/5, and they must not
+      // re-arm the guard here.
+      contactsStreaming = false;
+      if (isContactWalkInFlight()) endContactWalk();
+    } else if (p.contacts.total > 0 && p.contacts.done < p.contacts.total) {
+      contactsStreaming = true;
+      noteContactWalkStreaming();
+    } else if (contactsStreaming) {
+      // meshcore-ts 0.12.0 settles every walk it ends, complete or not, as
+      // { done, total: done } (0/0 when nothing arrived). An incomplete walk
+      // emits no `contactsSynced`, so this edge is what releases the guard
+      // after a short handshake walk. Keyed on the streaming → settled edge,
+      // not on done === total alone: the handshake's later snapshots repeat
+      // the settled pair and must not end a walk the user starts afterwards.
+      contactsStreaming = false;
+      if (isContactWalkInFlight()) endContactWalk();
+    }
     emit.syncProgress(p);
-    const finished = p.phase === 'done' && syncPhase !== 'done';
-    syncPhase = p.phase;
-    // The library's handshake asks for device info, contacts, channels and
-    // battery — never CMD_GET_AUTO_ADD_CONFIG. Without this the per-kind flags
-    // and `autoadd_max_hops` the Contacts panel presents as the RADIO's prefs
-    // are only ever whatever coresense last wrote locally, and a limit set from
-    // the repeater CLI or another client is reported as "no limit" until the
-    // user happens to press Refresh in Device Info. Issued after the handshake
-    // rather than on 'connected' so it can't race CMD_APP_START — the radio has
-    // to have a session before it will answer anything else.
-    if (finished) void session.requestAutoAddConfig();
+    // No post-handshake CMD_GET_AUTO_ADD_CONFIG here any more: since
+    // meshcore-ts 0.11.0 the library's own handshake sends it right after
+    // APP_START, and its reply lands on the `autoAddConfig` handler above.
     // 'idle' after a handshake is the disconnect edge: the next radio may hold
     // a different policy, and nothing may re-send ours until it is read again.
     if (p.phase === 'idle') forgetRadioTelemetryPolicy();
@@ -134,6 +142,7 @@ function wireContacts(session: MeshCoreSession): void {
   const ev = session.events;
   ev.on('contactObserved', (record, source) => {
     ingestObservedContact(record, source);
+    adoptPlaceholderRows(session, record.publicKeyHex);
     // A live advert is the one moment the radio's 16-slot advert-path ring is
     // guaranteed to hold this node, so it is the only trigger that makes the
     // inbound hop count fill in on its own (#45 item 7). A 'sync' record is the
@@ -210,11 +219,43 @@ function wireContacts(session: MeshCoreSession): void {
   });
 }
 
+/** Move DMs an earlier run stored under this contact's placeholder key to the
+ *  real key, once the radio holds the contact (only then does the library file
+ *  that sender's next DM under the full key too; a discovered-only node's DMs
+ *  keep going to the placeholder). The library re-keys what it holds in
+ *  memory itself; this covers rows from before a restart. */
+function adoptPlaceholderRows(session: MeshCoreSession, publicKeyHex: string): void {
+  const to = `c:${publicKeyHex.toLowerCase()}`;
+  if (session.state.getContact(to) === null) return;
+  const ids = messagesStore.rekeyPlaceholder(publicKeyHex);
+  if (ids.length === 0) return;
+  const from = `c:${publicKeyHex.toLowerCase().slice(0, 12)}`;
+  emit.conversationRekeyed({ from, to, ids });
+  emit.messages(to, stateHolder().getMessagesForKey(to));
+}
+
 function wireMessages(session: MeshCoreSession): void {
   const ev = session.events;
   const holder = stateHolder();
   ev.on('messageUpserted', (m) => {
-    holder.recordLibMessage(m);
+    // Deleted by the user (only a pre-0.12 channel tombstone gets this far;
+    // other deleted ids are suppressed inside the library). Drop it from the
+    // library's store too and suppress the id, so it stays gone.
+    // Read before the write: a row whose key changes is a placeholder-sender
+    // DM the library just re-keyed to the real contact (meshcore-ts 0.11.0).
+    // A legacy-id channel row this re-delivery matches takes the new id first,
+    // so the write below merges into it.
+    const legacyId = messagesStore.adoptLegacyChannelRow(m);
+    const previousKey = messagesStore.findById(m.id)?.key;
+    if (!holder.recordLibMessage(m)) {
+      session.state.removeMessage(m.id);
+      return;
+    }
+    if (previousKey !== undefined && previousKey !== m.key) {
+      emit.conversationRekeyed({ from: previousKey, to: m.key, ids: [m.id] });
+    }
+    // The renderer merges snapshots by id; drop the old one it holds.
+    if (legacyId !== null) emit.messagesDeleted({ key: m.key, ids: [legacyId] });
     // An inbound DM is a reception from its sender. `noteHeard` filters the
     // cases that aren't: a channel post carries `name:<n>` rather than a pubkey,
     // and coresense's own outbound messages never come through here at all (the

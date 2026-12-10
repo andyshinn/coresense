@@ -172,10 +172,11 @@ describe('contact auto-refresh', () => {
     await manual;
   });
 
-  it('makes a manual refresh skip while its own walk is still streaming', async () => {
+  // meshcore-ts 0.12.0: getContacts() resolving means the walk is over, so a
+  // manual refresh after an automatic one is allowed straight away.
+  it('lets a manual refresh run once the automatic walk has resolved', async () => {
     const { getContacts } = spySession({
       contacts: () => {
-        // The lib's 10s END_OF_CONTACTS waiter resolving mid-stream.
         noteContactWalkStreaming();
         return Promise.resolve([]);
       },
@@ -185,8 +186,8 @@ describe('contact auto-refresh', () => {
     await vi.advanceTimersByTimeAsync(INTERVAL);
     expect(getContacts).toHaveBeenCalledTimes(1);
 
-    expect(await refreshContacts()).toEqual({ status: 'skipped' });
-    expect(getContacts).toHaveBeenCalledTimes(1);
+    expect(await refreshContacts()).toEqual({ status: 'ok', count: 0 });
+    expect(getContacts).toHaveBeenCalledTimes(2);
   });
 
   it('is idempotent to start and safe to stop twice', async () => {

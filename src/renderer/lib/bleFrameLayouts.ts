@@ -116,6 +116,7 @@ const FRAME_PURPOSE: Record<string, string> = {
   RESP_BATT_AND_STORAGE: 'Battery voltage and flash-storage usage.',
   RESP_DEVICE_INFO: 'Firmware version, model, and capabilities.',
   RESP_CHANNEL_INFO: 'A configured group channel (name + secret).',
+  RESP_CLI_REPLY: 'The radio’s own CLI answered a command (firmware 1.18+).',
   // Firmware's is_new flag is inverted from its name: 0x80 also announces a
   // contact the radio just auto-added, and 0x8A is an advert it did NOT store.
   PUSH_ADVERT: 'A node in the radio’s contact store advertised (including one it just auto-added).',

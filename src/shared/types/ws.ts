@@ -137,6 +137,9 @@ export type WsMessage =
   | { type: 'messageState'; payload: { id: string; state: MessageState } }
   | { type: 'messagePathHeard'; payload: { id: string; path: MessagePath; state: MessageState } }
   | { type: 'messagesDeleted'; payload: { key: string; ids: string[] } }
+  /** DMs filed under a placeholder sender (`c:<6-byte-prefix>`) moved to the
+   *  real contact's key once it became known (meshcore-ts 0.11.0). */
+  | { type: 'conversationRekeyed'; payload: { from: string; to: string; ids: string[] } }
   | { type: 'owner'; payload: Owner | null }
   | { type: 'appSettings'; payload: AppSettings }
   | { type: 'radioSettings'; payload: RadioSettings }

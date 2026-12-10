@@ -7,8 +7,8 @@ import { fmtDateTime, messageClockSkew, RECEIVED_LABEL, SENDER_CLOCK_LABEL } fro
 /** Per-message metadata: received + sender-clock times, state, sender, RSSI/SNR/hops, signature. */
 export function MessageInfoSection({ message }: { message: Message }) {
   const timeFormat = useStore((s) => s.appSettings.timeFormat);
-  // Same derivation as the message row's own hop chip. Gating this row on the
-  // bare `meta.hops` scalar meant it never rendered at all — nothing writes it.
+  // Same derivation as the message row's own hop chip: `meta.paths` first,
+  // then the bare `meta.hops` (set on flood arrivals only).
   const hops = firstPathStats(message).hops;
   const skew = messageClockSkew(message);
   return (

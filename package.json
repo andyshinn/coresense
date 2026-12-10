@@ -39,8 +39,8 @@
   "homepage": "https://github.com/andyshinn/coresense",
   "devDependencies": {
     "@andyshinn/hostname-sources": "^0.1.1",
-    "@andyshinn/meshcore-mock-radio": "^0.1.2",
-    "@andyshinn/meshcore-ts": "^0.10.1",
+    "@andyshinn/meshcore-mock-radio": "^0.3.0",
+    "@andyshinn/meshcore-ts": "^0.12.0",
     "@biomejs/biome": "^2.5.5",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",

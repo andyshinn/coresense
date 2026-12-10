@@ -83,6 +83,15 @@ durable "this is deleted" fact lives in the consumer's database and must be repl
 before packets flow. When that lands, the tombstone table becomes the seed source and the guard
 below is deleted.
 
+**Update (meshcore-ts 0.12.0):** it landed. `SessionAdapter.start()` seeds
+`session.state.suppressMessageIds` from `deleted_messages`, and the DELETE route calls
+`session.state.removeMessage`. The `recordLibMessage` guard stays, for one case the library can't
+see: 0.12.0 re-ids inbound channel messages (`chmsg-` → `chmsg2-`, now hashing the sender too),
+and a tombstone written before that holds only the old id, with no sender to recompute the new
+one from. The guard recomputes the old id from a re-delivered message and, on a match, re-records
+the tombstone under the new id (`messagesStore.isDeletedMessage`). Stored rows are migrated once
+at DB open (`src/main/storage/channelIdMigration.ts`).
+
 ## Data layer
 
 ### Tombstone table

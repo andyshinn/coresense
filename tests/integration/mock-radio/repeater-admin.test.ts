@@ -175,7 +175,7 @@ describe.each(PROFILES)('repeater admin over a mock radio (%s)', (profile) => {
       const get = await admin(app, key, 'cli', { command: 'get name' });
 
       expect(ver.status).toBe(200);
-      expect(String(ver.body.reply)).toMatch(/v1\.1[78]/);
+      expect(String(ver.body.reply)).toMatch(/v1\.1[789]/);
       expect(set).toMatchObject({ status: 200, body: { reply: 'OK' } });
       expect(get).toMatchObject({ status: 200, body: { reply: '> Summit' } });
       expect(hill.cli('get name')).toBe('> Summit');

@@ -180,6 +180,25 @@ describe('createSender', () => {
       expect(h.session.sendDmTextWithRetry).toHaveBeenCalledTimes(1);
     });
 
+    it('DM: refuses a control character a v1.19 recipient would drop, before recording anything', async () => {
+      const h = harness({ ownerName: 'Node' });
+      const res = await h.send('c:abcd', 'colour \u001b[31mred');
+      expect(res).toMatchObject({ ok: false, refused: 'control_char', error: expect.stringContaining('U+001B') });
+      expect(h.session.sendDmTextWithRetry).not.toHaveBeenCalled();
+      expect(h.inserted).toEqual([]);
+    });
+
+    it('DM: tab, LF and CR are allowed', async () => {
+      const h = harness({ ownerName: 'Node' });
+      expect((await h.send('c:abcd', 'a\tb\nc\rd')).ok).toBe(true);
+    });
+
+    it('channel: control characters are not refused (firmware does not check channel text)', async () => {
+      const h = harness({ ownerName: 'Node' });
+      expect((await h.send('ch:General', 'bell \u0007')).ok).toBe(true);
+      expect(h.session.sendChannelText).toHaveBeenCalledTimes(1);
+    });
+
     it('a notification inline reply goes through the same refusal', async () => {
       const h = harness({ ownerName: 'Node' });
       const actions = createNotificationActions({ sendMessage: h.send } as unknown as ActionDeps);

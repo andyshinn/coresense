@@ -1,4 +1,5 @@
-import { isChannelKey } from '../../shared/conversationKey';
+import { Protocol } from '@andyshinn/meshcore-ts';
+import { isChannelKey, isContactKey } from '../../shared/conversationKey';
 import { errorMessage } from '../../shared/errors';
 import { checkMessageFits } from '../../shared/messageBudget';
 import type { Message, MessageState } from '../../shared/types';
@@ -12,9 +13,10 @@ const log = child('messaging');
 export type SendResult =
   | { ok: boolean; id: string; error?: string }
   /** Refused before anything was recorded or written: the text can't fit in
-   *  one packet. No row exists, so callers keep the text for the user to edit
-   *  (the HTTP route answers 413). */
-  | { ok: false; refused: 'too_long'; error: string };
+   *  one packet (`too_long`, HTTP 413), or it is a DM holding a control
+   *  character a firmware ≥ v1.19 recipient silently drops (`control_char`,
+   *  HTTP 422). No row exists, so callers keep the text for the user to edit. */
+  | { ok: false; refused: 'too_long' | 'control_char'; error: string };
 
 export interface SenderDeps {
   getSession(): Pick<SessionAdapter, 'sendChannelText' | 'sendDmTextWithRetry' | 'registerChannelSend'>;
@@ -42,6 +44,11 @@ export function createSender(deps: SenderDeps): (key: string, body: string) => P
     const holder = deps.getHolder();
     const fit = checkMessageFits(key, body, holder.getOwner()?.name);
     if (!fit.ok) return { ok: false, refused: 'too_long', error: fit.error };
+    // meshcore-ts 0.12.0 resolves such a DM `ok: false` without writing, which
+    // would surface as a failed row and a generic "send failed". Refuse it
+    // here instead, before a row exists, with the reason.
+    const refused = isContactKey(key) ? Protocol.refusedTextError(body, 'message') : undefined;
+    if (refused) return { ok: false, refused: 'control_char', error: refused };
     const session = deps.getSession();
     const id = deps.genId();
     holder.insertMessage({ id, key, body, ts: deps.now(), state: 'sending' });
