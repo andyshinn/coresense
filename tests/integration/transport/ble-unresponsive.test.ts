@@ -61,7 +61,8 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
   // BleTransport could treat a long rx silence as a dead link.
   //
   // Today, ten minutes in: no transportState change, no error, the GATT link
-  // untouched, while the liveness poll's writes keep completing. Any one of
+  // untouched, while the liveness poll's writes keep completing (the test
+  // above shows the fault bites: every send fails). Any one of
   // those changing — a link reset (and reconnect) at any point, or an error
   // the user sees — counts as noticing.
   test.fails('a radio that stops answering is noticed within ten minutes', async ({ world, radio }) => {
@@ -69,14 +70,11 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     const app = await startBleApp(radio);
     await app.connectAndSync();
     const before = app.states.length;
-    const writes = app.peripheral.calls.writes.length;
     if (!app.peripheral.link) throw new Error('no link');
     app.peripheral.link.faults.dropNextIn = Number.MAX_SAFE_INTEGER;
 
     await app.advance(10 * MINUTE);
 
-    // The poll really did keep writing to the silent radio.
-    expect(app.peripheral.calls.writes.length - writes).toBeGreaterThanOrEqual(20);
     const noticed =
       app.states.slice(before).some((s) => s.state !== 'connected') ||
       app.errors.length > 0 ||
