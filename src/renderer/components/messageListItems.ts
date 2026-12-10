@@ -45,11 +45,22 @@ function dateItem(ts: number): DateListItem {
 // when the auto-mark-read pushed uiState back to main). Given the currently
 // rendered range, returns the max message ts to mark read, or null when nothing
 // should advance (window unfocused, or no newer message on screen).
-export function computeMarkReadTs(range: Item[], lastMarked: number, focused: boolean): number | null {
+//
+// Only messages belonging to `conversationKey` count. Virtuoso queues a
+// replace behind an in-flight scroll, so for a few frames after a conversation
+// switch the rendered range can still hold the PREVIOUS conversation's rows
+// while `onMarkRead` is already bound to the new one. Counting them would
+// advance the new conversation's cursor past unread messages it never showed.
+export function computeMarkReadTs(
+  range: Item[],
+  lastMarked: number,
+  focused: boolean,
+  conversationKey: string,
+): number | null {
   if (!focused) return null;
   let maxTs = 0;
   for (const it of range) {
-    if (it.kind === 'msg' && it.m.ts > maxTs) maxTs = it.m.ts;
+    if (it.kind === 'msg' && it.m.key === conversationKey && it.m.ts > maxTs) maxTs = it.m.ts;
   }
   return maxTs > lastMarked ? maxTs : null;
 }

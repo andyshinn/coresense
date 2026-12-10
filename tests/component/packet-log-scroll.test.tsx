@@ -85,10 +85,12 @@ describe('PacketLog scroll-to-newest', () => {
 });
 
 // What the list reports when the user has scrolled so that `index` is the bottom-most
-// visible row, its bottom edge `edge` px from the viewport's.
-const scrolledTo = (index: number, edge = -1.25) => ({
+// visible row, its bottom edge `edge` px from the viewport's. `item` is the packet the
+// list rendered at that index; by default the one at `index` in an unshifted range.
+const scrolledTo = (index: number, edge = -1.25, item: LivePacket = pkt(index)) => ({
   isAtBottom: false,
   lastVisibleItemIndex: index,
+  lastVisibleItem: item,
   lastItemBottomOffset: edge,
   listOffset: -1000,
   scrollHeight: 60000,
@@ -111,6 +113,17 @@ describe('PacketLog scroll position across view switches', () => {
     rerender(<div>another panel</div>);
     // The buffer trimmed 10 from the head and gained 10 at the tail: pkt-30 is now index 20.
     rerender(<PacketLog packets={range(10, 60)} />);
+    expect(listRecorder.mounts[1]).toEqual({ index: 20, align: 'end', offset: -1.25 });
+  });
+
+  it('remembers the packet the list rendered, not the one now at that index in the props', () => {
+    // A controlled update can wait behind a scroll, so the list may still be drawing an
+    // older snapshot: index 30 there is pkt-40, while index 30 of the new props is pkt-50.
+    const { rerender } = render(<PacketLog packets={range(10, 60)} />);
+    rerender(<PacketLog packets={range(20, 70)} />);
+    listRecorder.onScroll?.(scrolledTo(30, -1.25, pkt(40)));
+    rerender(<div>another panel</div>);
+    rerender(<PacketLog packets={range(20, 70)} />);
     expect(listRecorder.mounts[1]).toEqual({ index: 20, align: 'end', offset: -1.25 });
   });
 
@@ -190,8 +203,14 @@ describe('PacketLog follow policy', () => {
   const at = (atBottom: boolean, scrollHeight: number, scrollInProgress = false) =>
     ({ atBottom, scrollInProgress, scrollLocation: { scrollHeight } }) as Parameters<ItemLocationCallback>[0];
 
-  it('follows new packets from the bottom', () => {
-    expect(policy()(at(true, 4000))).toBeTruthy();
+  it('follows new packets from the bottom, instantly', () => {
+    // Since message-list 1.19 each snapshot waits for the previous scroll to finish, so
+    // a smooth follow per packet queued a burst behind each other's animations.
+    expect(policy()(at(true, 4000))).toBe('auto');
+  });
+
+  it("doesn't chase a scroll that is in progress away from the bottom", () => {
+    expect(policy()(at(false, 4000, true))).toBe(false);
   });
 
   it('leaves a user scrolled up to inspect an older packet where they are', () => {

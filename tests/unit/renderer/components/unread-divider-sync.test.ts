@@ -99,11 +99,11 @@ describe('mark-read is gated on window focus', () => {
   const range: Item[] = [{ kind: 'msg', m: from('a', T0) }];
 
   it('does not advance the cursor while the window is unfocused', () => {
-    expect(computeMarkReadTs(range, 0, false)).toBeNull();
+    expect(computeMarkReadTs(range, 0, false, 'ch:x')).toBeNull();
   });
 
   it('advances once focus returns', () => {
-    expect(computeMarkReadTs(range, 0, true)).toBe(T0);
+    expect(computeMarkReadTs(range, 0, true, 'ch:x')).toBe(T0);
   });
 });
 

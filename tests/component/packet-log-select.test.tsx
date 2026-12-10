@@ -40,6 +40,26 @@ describe('PacketLog list', () => {
     expect(useStore.getState().selectedPacketId).toBe('pkt-0');
   });
 
+  it('ignores a click on a coalesced row whose packet the live buffer has evicted', () => {
+    // The list shows a coalesced snapshot, so for up to one window a row can outlive
+    // its packet. Selecting it would open an empty details rail with a dangling id.
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<PacketLog packets={[pkt('pkt-0'), pkt('pkt-1')]} />);
+      rerender(<PacketLog packets={[pkt('pkt-0'), pkt('pkt-1'), pkt('pkt-2')]} />);
+      // A full buffer trims its head: same length, so this waits for the window.
+      rerender(<PacketLog packets={[pkt('pkt-1'), pkt('pkt-2'), pkt('pkt-3')]} />);
+      const rows = screen.getAllByTestId('packet-row');
+      expect(rows).toHaveLength(3); // still the pkt-0..pkt-2 snapshot
+      fireEvent.click(rows[0]); // pkt-0, already evicted
+      expect(useStore.getState().selectedPacketId).toBeNull();
+      fireEvent.click(rows[1]); // pkt-1, still live
+      expect(useStore.getState().selectedPacketId).toBe('pkt-1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('filters to RF only when source=rf', () => {
     useStore.getState().setPacketLogFilter({ source: 'rf' });
     render(<PacketLog packets={[pkt('pkt-0'), pkt('pkt-1', { kind: 'companion', codeName: 'PUSH_ADVERT' })]} />);

@@ -47,6 +47,8 @@ interface Props {
 }
 
 interface RowContext {
+  /** The conversation the callbacks below are bound to. */
+  conversationKey: string;
   contactByPk: Map<string, Contact>;
   style: MessageStyle;
   timeFormat: TimeFormatPref;
@@ -99,6 +101,11 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
   if (data.kind === 'divider') return <MessageDivider label="New" tone="accent" />;
   const m = data.m;
   const isSelf = m.fromPublicKeyHex === undefined;
+  // Virtuoso queues a replace behind an in-flight scroll, so for a few frames
+  // after a conversation switch it can still render the PREVIOUS conversation's
+  // rows while the context's callbacks already target the new one. Render those
+  // rows inert: a Re-send or reply from them would go to the wrong recipient.
+  const stale = m.key !== context.conversationKey;
   // Resolve the display name here (the row context already holds contactByPk)
   // and pass it down — MessageItem is name-only, not Contact-aware.
   const senderName =
@@ -113,14 +120,14 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
       timeFormat={context.timeFormat}
       selected={context.selectedId === m.id}
       flash={context.flashId === m.id}
-      onSelect={() => context.onSelect(m.id)}
-      onContextMenu={(e) => context.onContextMenu(m, e)}
-      onReply={context.onReply}
-      onReact={context.onReact}
-      onBlock={context.onBlock}
+      onSelect={stale ? undefined : () => context.onSelect(m.id)}
+      onContextMenu={stale ? (e) => e.preventDefault() : (e) => context.onContextMenu(m, e)}
+      onReply={stale ? undefined : context.onReply}
+      onReact={stale ? undefined : context.onReact}
+      onBlock={stale ? undefined : context.onBlock}
       contextMenuOpen={context.contextMenuOpen}
-      onMacro={context.onMacro}
-      onResend={context.onResend}
+      onMacro={stale ? undefined : context.onMacro}
+      onResend={stale ? undefined : context.onResend}
     />
   );
 };
@@ -390,12 +397,12 @@ export function MessageList({
   // while the window is backgrounded must stay unread so its notification isn't
   // cleared out from under the user (auto-mark-read → uiState → clear-on-read).
   const maybeMarkRead = useCallback(() => {
-    const ts = computeMarkReadTs(lastRangeRef.current, lastMarkedReadRef.current, windowFocused);
+    const ts = computeMarkReadTs(lastRangeRef.current, lastMarkedReadRef.current, windowFocused, conversationKey);
     if (ts !== null) {
       lastMarkedReadRef.current = ts;
       onMarkRead(ts);
     }
-  }, [onMarkRead, windowFocused]);
+  }, [onMarkRead, windowFocused, conversationKey]);
 
   const handleRenderedDataChange = (range: Item[]) => {
     lastRangeRef.current = range;
@@ -455,6 +462,7 @@ export function MessageList({
   };
 
   const context: RowContext = {
+    conversationKey,
     contactByPk,
     style,
     timeFormat,

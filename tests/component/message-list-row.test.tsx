@@ -85,4 +85,52 @@ describe('MessageList row hand-off', () => {
     expect(screen.getByText(fmtMessageTime(TS, '24h'))).toBeTruthy();
     expect(screen.queryByText(fmtMessageTime(TS, '12h'))).toBeNull();
   });
+
+  // Virtuoso 1.19+ queues a replace behind an in-flight scroll, so after a
+  // conversation switch the list can still paint the previous conversation's
+  // rows with the NEW conversation's callbacks. The stand-in above models that
+  // exactly: it keeps rendering the mount-time items with the latest context.
+  it('renders rows left over from the previous conversation inert', async () => {
+    const failed: Message = { id: 'a1', key: 'dm:a', body: 'secret for A', ts: TS, state: 'failed' };
+    const onResend = vi.fn();
+    const onSelect = vi.fn();
+    const props = {
+      contacts: [],
+      selectedId: null,
+      onSelect,
+      style: 'rich' as const,
+      lastReadMs: 0,
+      onMarkRead: () => {},
+      onResend,
+    };
+    const { rerender } = render(
+      <TooltipProvider>
+        <MessageList conversationKey="dm:a" messages={[failed]} {...props} />
+      </TooltipProvider>,
+    );
+    // Live in its own conversation: the row offers Re-send.
+    fireEvent.contextMenu(screen.getByText('secret for A'));
+    expect(screen.getByRole('menuitem', { name: /re-send/i })).toBeTruthy();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    rerender(
+      <TooltipProvider>
+        <MessageList
+          conversationKey="dm:b"
+          messages={[{ id: 'b1', key: 'dm:b', body: 'for B', ts: TS, state: 'received' }]}
+          {...props}
+        />
+      </TooltipProvider>,
+    );
+    const stale = screen.getByText('secret for A');
+    fireEvent.contextMenu(stale);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(stale);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /re-send/i })).toBeNull();
+    expect(onResend).not.toHaveBeenCalled();
+  });
 });

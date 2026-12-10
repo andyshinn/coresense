@@ -3,7 +3,6 @@ import {
   type ItemLocation,
   type ItemLocationCallback,
   type ListScrollLocation,
-  scrollToBottomIfAtBottom,
   VirtuosoMessageList,
   VirtuosoMessageListLicense,
   type VirtuosoMessageListProps,
@@ -11,6 +10,7 @@ import {
 import { Layers, Radio, Search, Waypoints } from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TimeFormatPref } from '../../shared/types';
+import { useCoalescedSnapshots } from '../hooks/useCoalescedSnapshots';
 import { summarizeBleFrame } from '../lib/bleFrameLayouts';
 import { type PacketSummary, summarizePacket } from '../lib/decodePacket';
 import { meshTypeName, spaceWords } from '../lib/packetInspect';
@@ -94,12 +94,20 @@ const COLUMN_LABELS: { column: PacketLogColumn | null; label: string; edge?: 'le
 const NEWEST: ItemLocation = { index: 'LAST', align: 'end' };
 
 /**
+ * Follow instantly while pinned to the bottom, never smoothly. Since message-list 1.19
+ * each controlled snapshot waits for the previous scroll to finish, so a smooth follow
+ * per packet (what `scrollToBottomIfAtBottom` returns) queued a burst of packets behind
+ * each other's animations and left the live log seconds behind the packet count.
+ */
+const followAtBottom: ItemLocationCallback = ({ atBottom }) => (atBottom ? 'auto' : false);
+
+/**
  * Follow new packets only while the viewport is at the bottom, so a user scrolled
  * up to inspect an older packet keeps their place.
  *
  * Also follow while the list hasn't reported a scroll location yet
  * (`scrollHeight` 0). That's the first few frames after a mount, while it's still
- * landing on NEWEST. `scrollToBottomIfAtBottom` alone reads "not at bottom" there,
+ * landing on NEWEST. `followAtBottom` alone reads "not at bottom" there,
  * so a packet arriving mid-landing would be skipped. The list would then settle a
  * row short, outside the at-bottom threshold, and never follow again. Measured in
  * Chromium: about one frame after a remount, several at low CPU.
@@ -109,7 +117,7 @@ const NEWEST: ItemLocation = { index: 'LAST', align: 'end' };
  * newest packet on every mount.
  */
 const followNewPackets: ItemLocationCallback = (params) =>
-  scrollToBottomIfAtBottom(params) || (params.scrollLocation.scrollHeight === 0 ? 'auto' : false);
+  followAtBottom(params) || (params.scrollLocation.scrollHeight === 0 ? 'auto' : false);
 
 function badge(packet: LivePacket, summary: PacketSummary | null): { letter: string; varName: string } {
   if (packet.kind === 'companion') return { letter: 'B', varName: '--cs-ble' };
@@ -179,19 +187,42 @@ export function PacketLog({ packets }: Props) {
   const fittedTime = useFittedTimeWidth(timeFormat);
   const [q, setQ] = useState('');
 
+  // Bursts publish at most one snapshot per window, so the list can't fall behind
+  // the feed; a Clear publishes at once, and the source filter and search apply
+  // immediately to the latest published packets.
+  const shown = useCoalescedSnapshots(packets);
   const visible = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return packets.filter((p) => {
+    return shown.filter((p) => {
       if (source === 'rf' && p.kind !== 'mesh') return false;
       if (source === 'ble' && p.kind !== 'companion') return false;
       if (!s) return true;
       return searchTextOf(p).includes(s);
     });
-  }, [packets, source, q]);
+  }, [shown, source, q]);
 
+  // The list shows a coalesced snapshot, so a row can stay on screen (and clickable) for
+  // up to one window after the live buffer evicted its packet. Selecting it would open an
+  // empty details rail and leave a dangling id once traffic stops. Read the buffer through
+  // a ref so onSelect stays stable between arrivals.
+  const packetsRef = useRef(packets);
+  packetsRef.current = packets;
   const onSelect = useCallback(
     (id: string) => {
-      setSelectedPacket(selectedId === id ? null : id);
+      if (selectedId === id) {
+        setSelectedPacket(null);
+        return;
+      }
+      const live = packetsRef.current;
+      let present = false;
+      for (let i = live.length - 1; i >= 0; i--) {
+        if (live[i].id === id) {
+          present = true;
+          break;
+        }
+      }
+      if (!present) return;
+      setSelectedPacket(id);
       if (!rightOpen) toggleRightRail();
     },
     [selectedId, setSelectedPacket, rightOpen, toggleRightRail],
@@ -214,8 +245,6 @@ export function PacketLog({ packets }: Props) {
     return view && index >= 0 ? { index, align: 'end', offset: view.anchorBottomOffset } : null;
   });
   const restoreDone = useRef(false);
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
   const viewRef = useRef<PacketLogView | null>(useStore.getState().packetLogView);
   const hasRows = visible.length > 0;
   useEffect(() => {
@@ -225,8 +254,11 @@ export function PacketLog({ packets }: Props) {
     viewRef.current = null;
   }, [hasRows]);
   const landing = restoreTo && !restoreDone.current ? restoreTo : NEWEST;
-  const onScroll = useCallback((loc: ListScrollLocation) => {
-    const anchor = loc.isAtBottom ? undefined : visibleRef.current[loc.lastVisibleItemIndex];
+  // Read the packet from the location itself, not by index into `visible`: the list
+  // can still be rendering an older snapshot while a controlled update waits behind
+  // a scroll, and the index only matches the snapshot `lastItemBottomOffset` came from.
+  const onScroll = useCallback((loc: ListScrollLocation<LivePacket>) => {
+    const anchor = loc.isAtBottom ? undefined : loc.lastVisibleItem;
     viewRef.current = anchor ? { anchorId: anchor.id, anchorBottomOffset: loc.lastItemBottomOffset } : null;
   }, []);
   // A selection that has rolled out of the log (while away, or evicted from the head
@@ -247,7 +279,7 @@ export function PacketLog({ packets }: Props) {
       data: visible,
       scrollModifier: {
         type: 'auto-scroll-to-bottom',
-        autoScroll: landing === NEWEST ? followNewPackets : scrollToBottomIfAtBottom,
+        autoScroll: landing === NEWEST ? followNewPackets : followAtBottom,
       },
     }),
     [visible, landing],
@@ -328,7 +360,7 @@ export function PacketLog({ packets }: Props) {
           hydrate, a clear, or a filter that empties and refills the list each
           mount a fresh one and land again. Keeping the list mounted through an
           empty state (its EmptyPlaceholder) would refill at the top instead:
-          `scrollToBottomIfAtBottom` won't scroll an empty list that isn't "at
+          the follow policy won't scroll an empty list that isn't "at
           the bottom".
 
           Don't replace this with an imperative scroll on mount. That scroll runs
