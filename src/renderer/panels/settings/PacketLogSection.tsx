@@ -51,11 +51,19 @@ export function PacketLogSection() {
       try {
         await flushUiState({ strict: true });
       } catch (err) {
-        // Main never got it. Don't show a setting main isn't applying: put the
-        // saved value back and keep the edit pending (the effect below rebases
-        // the draft onto it) so Save can retry. The caller toasts the error.
+        // Main never got it. Don't show a setting main isn't applying: put back
+        // the fields this save changed, and keep the edit pending (the effect
+        // below rebases the draft onto it) so Save can retry. The caller toasts
+        // the error. Only those fields, and only where they still hold this
+        // save's value: anything another window changed meanwhile came from
+        // main and stays, so the rollback's own write can't revert it.
+        const now = useStore.getState().ui.packetLog;
+        const rollback: Partial<PacketLogSettings> = {};
+        for (const k of Object.keys(pending) as (keyof PacketLogSettings)[]) {
+          if (now[k] === next[k]) Object.assign(rollback, { [k]: before[k] });
+        }
         edits.current = { ...pending, ...edits.current };
-        setPacketLogSettings(before);
+        if (Object.keys(rollback).length > 0) setPacketLogSettings(rollback);
         throw err;
       }
     },
