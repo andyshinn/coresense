@@ -48,6 +48,14 @@ function dropFrameAfterContact({ radio, transport }: Pick<Mesh, 'radio' | 'trans
   });
 }
 
+/** Types of the radio→client frames a fault dropped since `mark`. */
+function droppedOut(radio: Mesh['radio'], mark: ReturnType<Mesh['radio']['frameLog']['mark']>) {
+  return radio.frameLog
+    .since(mark)
+    .filter((e) => e.dir === 'out' && e.dropped?.length)
+    .map((e) => e.type);
+}
+
 const contactNames = () =>
   stateHolder()
     .getContacts()
@@ -326,22 +334,39 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
       expect(next).toEqual({ status: 200, body: { epochSecs: askedAt } });
     });
 
-    test('a clock reply later than the timeout answers 503 at the timeout, and the late reply is not given to the next read', async ({
+    test('a clock reply later than the timeout answers 503 at the timeout', async ({ transport }) => {
+      const app = await connectApp(transport);
+      transport.faults.replyTo('GET_DEVICE_TIME', { delay: '7s' });
+
+      const late = await timed(app, app.get('/api/device/clock'), 10_000);
+
+      expect(late.answer.status).toBe(503);
+      expect(late.afterMs).toBe(REQUEST_TIMEOUT_MS);
+    });
+
+    // meshcore-ts: when a typed request (here GET_DEVICE_TIME → CURR_TIME)
+    // times out, its ack-FIFO tombstone is retired with consumeAnswer: false,
+    // so the late CURR_TIME is not swallowed: it resolves the next pending
+    // CURR_TIME request instead. GET /api/device/clock then answers 200 with
+    // the radio's time from 5 s earlier (the first read's), and the second
+    // read's own reply goes unclaimed. Right behaviour: the late reply is
+    // dropped and the second read gets its own answer, as the radio CLI does
+    // (see the 504 test below).
+    test.fails('a clock reply later than the timeout is not given to the read asked while it was on its way', async ({
       radio,
       transport,
     }) => {
       const app = await connectApp(transport);
       transport.faults.replyTo('GET_DEVICE_TIME', { delay: '7s' });
 
-      const late = await timed(app, app.get('/api/device/clock'), 5_500);
-      // Asked while the late CURR_TIME is still on its way, which then
-      // arrives first; this read must still get its own answer.
-      await app.advance(10_000);
+      const first = app.get('/api/device/clock');
+      await app.advance(5_500);
+      expect((await first).status).toBe(503);
+      // Asked at 5.5 s; the first read's CURR_TIME arrives at 7 s, before this
+      // read's own.
       const askedAt = radio.rtc.now();
       const next = await timed(app, app.get('/api/device/clock'), 10_000);
 
-      expect(late.answer.status).toBe(503);
-      expect(late.afterMs).toBe(REQUEST_TIMEOUT_MS);
       expect(next.answer).toEqual({ status: 200, body: { epochSecs: askedAt } });
     });
 
@@ -398,16 +423,21 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
       const nodes = ['Alice', 'Bob', 'Carol'].map((name) => world.companion({ name }));
       radio.knows(...nodes);
       const app = await connectApp(transport);
+      const mark = radio.frameLog.mark('handshake done');
       // Carol is the last record, so the lost frame is END_OF_CONTACTS.
       dropFrameAfterContact({ radio, transport }, 'Carol');
 
       const lost = await timed(app, app.post('/api/contacts/refresh'), 15_000);
-      const next = await app.settle(app.post('/api/contacts/refresh'));
 
-      expect(lost.answer).toEqual({ status: 200, body: { ok: true, count: 3 } });
+      expect(droppedOut(radio, mark)).toEqual(['END_OF_CONTACTS']);
+      // Held until meshcore-ts gives the silent walk up (10 s idle), not
+      // answered as soon as the records were in.
+      expect(lost.afterMs).toBeGreaterThanOrEqual(9_000);
       expect(lost.afterMs).toBeLessThanOrEqual(10_000);
+      expect(lost.answer).toEqual({ status: 200, body: { ok: true, count: 3 } });
       expect(contactNames()).toEqual(['Alice', 'Bob', 'Carol']);
-      // The refresh guard was released: the next one ran instead of 'skipped'.
+      // The refresh guard was released: the next one runs instead of 'skipped'.
+      const next = await app.settle(app.post('/api/contacts/refresh'));
       expect(next).toEqual({ status: 200, body: { ok: true, count: 3 } });
     });
 
@@ -419,55 +449,103 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
       const nodes = ['Alice', 'Bob', 'Carol'].map((name) => world.companion({ name }));
       radio.knows(...nodes);
       const app = await connectApp(transport);
+      const mark = radio.frameLog.mark('handshake done');
       dropFrameAfterContact({ radio, transport }, 'Alice');
 
       const res = await app.settle(app.post('/api/contacts/refresh'), 15_000);
 
+      expect(droppedOut(radio, mark)).toEqual(['CONTACT']);
       expect(res).toEqual({ status: 200, body: { ok: true, count: 3 } });
-      expect(radio.frames.filter((f) => f.type === 'CONTACT' && f.dropped?.length)).toHaveLength(1);
       expect(contactNames()).toEqual(['Alice', 'Bob', 'Carol']);
     });
   });
 
   describe('lost frames while draining messages', () => {
+    /** Alice, known to the radio, and a connected app with a mark after its
+     *  handshake. */
+    async function aliceAndApp({ world, radio, transport }: Mesh) {
+      const alice = world.companion({ name: 'Alice' });
+      world.link(radio, alice, DEFAULT_LINK);
+      radio.knows(alice);
+      const app = await connectApp(transport);
+      const mark = radio.frameLog.mark('handshake done');
+      return { alice, app, mark };
+    }
+
+    /** A DM from Alice whose drain reply (the message itself) is lost. */
+    async function loseSyncReply(mesh: Mesh) {
+      const setup = await aliceAndApp(mesh);
+      mesh.transport.faults.replyTo('SYNC_NEXT_MESSAGE', { drop: true });
+      await mesh.world.play((s) => s.dm({ from: setup.alice, text: 'lost' }).wait('5s'));
+      return setup;
+    }
+
+    /** A DM from Alice whose drain request (GET_NEXT_MSG) is lost. */
+    async function loseSyncRequest(mesh: Mesh) {
+      const setup = await aliceAndApp(mesh);
+      mesh.transport.faults.dropNextIn = 1;
+      await mesh.world.play((s) => s.dm({ from: setup.alice, text: 'held' }).wait('5s'));
+      return setup;
+    }
+
+    // The setup the first pin below starts from, checked where a failure counts.
+    test('a message whose sync reply is lost is gone: the radio had already handed it over', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const mesh = { world, radio, transport };
+      const { app, alice, mark } = await loseSyncReply(mesh);
+
+      expect(mesh.radio).toHaveReceivedCommand('SYNC_NEXT_MESSAGE', undefined, { since: mark });
+      expect(droppedOut(mesh.radio, mark)).toEqual([expect.stringMatching(/^CONTACT_MSG_RECV/)]);
+      expect(mesh.radio.state.offlineQueue).toHaveLength(0);
+      expect(app.dms(alice)).toEqual([]);
+    });
+
     // meshcore-ts's drain (scheduleDrain) sets `busy` when it writes
     // GET_NEXT_MSG and clears it only on a message or NO_MORE_MESSAGES. Lose
     // that reply and nothing ever clears it: every later MSG_WAITING just
     // marks a round "pending", so no message reaches the app again until a
     // reconnect. The message whose reply was lost is gone for good (the radio
-    // dequeued it), but the next one should arrive. Right behaviour: the
-    // drain gives up on an unanswered GET_NEXT_MSG after a timeout and drains
-    // again on the next MSG_WAITING.
+    // dequeued it, as the test above shows), but the next one should arrive.
+    // Right behaviour: the drain gives up on an unanswered GET_NEXT_MSG after
+    // a timeout and drains again on the next MSG_WAITING.
     test.fails('a message whose sync reply is lost does not stop later messages arriving', async ({
       world,
       radio,
       transport,
     }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(transport);
-      transport.faults.replyTo('SYNC_NEXT_MESSAGE', { drop: true });
+      const mesh = { world, radio, transport };
+      const { app, alice } = await loseSyncReply(mesh);
 
-      await world.play((s) => s.dm({ from: alice, text: 'lost' }).wait('5s'));
-      await world.play((s) => s.dm({ from: alice, text: 'after' }).wait('60s'));
+      await mesh.world.play((s) => s.dm({ from: alice, text: 'after' }).wait('60s'));
 
       expect(app.dms(alice).map((m) => m.body)).toEqual(['after']);
     });
 
-    // The same wedge, with the GET_NEXT_MSG command itself lost: the radio
-    // still holds the message, so the protocol can recover both on the next
-    // MSG_WAITING. Right behaviour: both arrive.
-    test.fails('a lost sync request is recovered on the next message-waiting push', async ({ world, radio, transport }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(transport);
-      transport.faults.dropNextIn = 1;
+    // The setup the second pin starts from, and the recovery that works today:
+    // a reconnect's handshake drains again. Disconnected as soon as the
+    // request is lost, so the result does not depend on whether the drain
+    // ever recovers on its own.
+    test('a message held back by a lost sync request arrives after a reconnect, with one sent meanwhile', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const mesh = { world, radio, transport };
+      const { app, alice, mark } = await loseSyncRequest(mesh);
+      const lostRequests = mesh.radio.frameLog
+        .since(mark)
+        .filter((e) => e.dir === 'in' && e.type === 'SYNC_NEXT_MESSAGE' && e.dropped?.length);
+      expect(lostRequests).toHaveLength(1);
+      expect(mesh.radio.state.offlineQueue).toHaveLength(1);
+      expect(app.dms(alice)).toEqual([]);
 
-      await world.play((s) => s.dm({ from: alice, text: 'held' }).wait('5s'));
-      expect(radio).toHaveReceivedCommand('SYNC_NEXT_MESSAGE');
-      await world.play((s) => s.dm({ from: alice, text: 'next' }).wait('60s'));
+      mesh.transport.faults.disconnect();
+      await mesh.world.play((s) => s.dm({ from: alice, text: 'next' }).wait('5s'));
+      mesh.transport.reconnect();
+      await app.advance(10_000);
 
       expect(
         app
@@ -477,20 +555,15 @@ describe.each(PROFILES)('a slow or lossy link to a mock radio (%s)', (profile) =
       ).toEqual(['held', 'next']);
     });
 
-    test('messages held back by a lost sync request arrive after a reconnect', async ({ world, radio, transport }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(transport);
-      transport.faults.dropNextIn = 1;
-      await world.play((s) => s.dm({ from: alice, text: 'held' }).wait('5s'));
-      await world.play((s) => s.dm({ from: alice, text: 'next' }).wait('5s'));
-      expect(app.dms(alice)).toEqual([]);
+    // The same wedge, with the GET_NEXT_MSG command itself lost (setup checked
+    // by the test above): the radio still holds the message, so the protocol
+    // can recover it on the next MSG_WAITING. Right behaviour: both arrive
+    // without a reconnect.
+    test.fails('a lost sync request is recovered on the next message-waiting push', async ({ world, radio, transport }) => {
+      const mesh = { world, radio, transport };
+      const { app, alice } = await loseSyncRequest(mesh);
 
-      transport.faults.disconnect();
-      await app.advance(1_000);
-      transport.reconnect();
-      await app.advance(10_000);
+      await mesh.world.play((s) => s.dm({ from: alice, text: 'next' }).wait('60s'));
 
       expect(
         app
