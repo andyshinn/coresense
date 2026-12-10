@@ -70,6 +70,18 @@ const ADAPTER_READY_TIMEOUT_MS = 5_000;
 
 const BLUETOOTH_OFF_ERROR = 'Bluetooth is off';
 
+function adapterState(): string {
+  return (noble as unknown as { state: string }).state;
+}
+
+/** The error an adapter in `state` fails a power-on wait with straight away,
+ *  or null if the wait goes on (or is already over). */
+function adapterStateError(state: string, waitWhileOff: boolean): Error | null {
+  if (state === 'unsupported' || state === 'unauthorized') return new Error(`BLE adapter state: ${state}`);
+  if (state === 'poweredOff' && !waitWhileOff) return new Error(BLUETOOTH_OFF_ERROR);
+  return null;
+}
+
 /** A connect that disconnect() (or a newer connect) overtook. */
 export class ConnectCancelledError extends Error {
   constructor(deviceId: string) {
@@ -88,12 +100,8 @@ export class ConnectCancelledError extends Error {
  *  moved on from doesn't spring back to life when Bluetooth is switched on. */
 function waitForPoweredOn({ waitWhileOff, signal }: { waitWhileOff: boolean; signal?: AbortSignal }): Promise<void> {
   if (signal?.aborted) return Promise.reject(new Error('BLE wait aborted'));
-  const failure = (state: string): Error | null => {
-    if (state === 'unsupported' || state === 'unauthorized') return new Error(`BLE adapter state: ${state}`);
-    if (state === 'poweredOff' && !waitWhileOff) return new Error(BLUETOOTH_OFF_ERROR);
-    return null;
-  };
-  const current = (noble as unknown as { state: string }).state;
+  const failure = (state: string) => adapterStateError(state, waitWhileOff);
+  const current = adapterState();
   if (current === 'poweredOn') return Promise.resolve();
   const early = failure(current);
   if (early) return Promise.reject(early);
@@ -118,7 +126,7 @@ function waitForPoweredOn({ waitWhileOff, signal }: { waitWhileOff: boolean; sig
     signal?.addEventListener('abort', onAbort, { once: true });
     if (!waitWhileOff) {
       timer = setTimeout(() => {
-        const state = (noble as unknown as { state: string }).state;
+        const state = adapterState();
         finish(new Error(`Bluetooth adapter not ready (state: ${state})`));
       }, ADAPTER_READY_TIMEOUT_MS);
     }
@@ -270,6 +278,12 @@ export class BleTransport implements ITransport {
   }
 
   private async connectTo(deviceId: string, { waitWhileOff }: { waitWhileOff: boolean }): Promise<void> {
+    // A user connect the adapter state already rules out fails before it
+    // touches anything. Past this point it would cancel the attempt in flight —
+    // e.g. the reconnect loop's, waiting for Bluetooth to come back — and then
+    // fail itself, leaving nothing to reconnect when Bluetooth returns.
+    const refused = waitWhileOff ? null : adapterStateError(adapterState(), false);
+    if (refused) throw refused;
     this.userDisconnected = false;
     this.disconnectHandled = false;
     // This attempt's ticket. disconnect() (or a newer connect) bumps the

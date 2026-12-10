@@ -338,13 +338,37 @@ describe('the Bluetooth adapter turning off and on', () => {
     const res = await app.settle(app.connect(), 100);
 
     expect(res).toEqual({ status: 503, body: { error: 'Bluetooth is off' } });
-    expect(app.states.map((s) => s.state)).toEqual(['idle', 'connecting', 'idle']);
+    expect(app.states).toEqual([]);
     expect(await app.transportState()).toEqual({ state: 'idle' });
     expect(app.peripheral.calls.connect).toBe(0);
     // Not retried behind the user's back: turning Bluetooth on connects nothing.
     fakeNoble.setAdapterState('poweredOn');
     await app.advance(120_000);
     expect(app.peripheral.calls.connect).toBe(0);
+    expect(app.errors).toEqual([]);
+  });
+
+  // The refused connect must not cancel the reconnect loop's attempt that is
+  // waiting for Bluetooth: it is the only thing that brings the link back.
+  test('a connect refused while Bluetooth is off leaves the reconnect waiting for it', async ({ radio }) => {
+    const app = await startBleApp(radio);
+    await app.connectAndSync();
+    fakeNoble.setAdapterState('poweredOff');
+    await app.advance(120_000);
+    expect(await app.transportState()).toEqual({ state: 'connecting', deviceId: 'radio-1' });
+    const before = app.states.length;
+
+    const res = await app.settle(app.connect(), 100);
+
+    expect(res).toEqual({ status: 503, body: { error: 'Bluetooth is off' } });
+    expect(app.states.slice(before)).toEqual([]);
+    expect(await app.transportState()).toEqual({ state: 'connecting', deviceId: 'radio-1' });
+
+    fakeNoble.setAdapterState('poweredOn');
+    await app.advance(10_000);
+
+    expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
     expect(app.errors).toEqual([]);
   });
 
