@@ -52,6 +52,10 @@ const WRITE_TIMEOUT_MS = 15_000;
 // keep it from ever firing. The window is the user's "silent radio" setting
 // (AppSettings.connection.silentRadioResetMin, default 3 minutes, bounds in
 // shared/silentRadio.ts), read live: see armReplyTimer.
+// The silence is counted in ticks of this length rather than by reading a
+// clock: timers run on a monotonic clock, so a wall-clock correction can't
+// stretch or shrink the window, and each tick re-reads the setting.
+const REPLY_SILENCE_TICK_MS = 5_000;
 const defaultReplySilenceMs = (): number => silentRadioResetMinOf(stateHolder().getAppSettings()) * 60_000;
 // Reconnect backoff. Doubles after each failure, capped, with a small jitter
 // so we don't sync up with other clients hammering the same peripheral.
@@ -175,11 +179,10 @@ export class BleTransport implements ITransport {
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
   // Armed by a write, cleared by the next response frame from the radio. See
-  // defaultReplySilenceMs. `replyArmedAt` is when the oldest unanswered write
-  // went out; `replyDeadline` is when the running timer fires.
+  // defaultReplySilenceMs. `replySilentMs` is how long the oldest unanswered
+  // write has gone unanswered, in whole ticks.
   private replyTimer: NodeJS.Timeout | null = null;
-  private replyArmedAt = 0;
-  private replyDeadline = 0;
+  private replySilentMs = 0;
   private readonly replySilenceMs: () => number;
 
   private libStateCb: ((s: Models.TransportState) => void) | null = null;
@@ -483,39 +486,26 @@ export class BleTransport implements ITransport {
   // Start the reply-silence clock for a write unless one is already running
   // (the oldest unanswered write decides). Any response frame stops it.
   //
-  // The window is read live, so a changed setting needs no restart: a later
-  // write (the liveness poll writes every minute) pulls a running timer in to
-  // a shorter window, and the timer re-reads the window when it fires and
-  // waits out the rest of a longer one.
+  // The window is re-read on every tick, so a changed setting applies within
+  // one tick without a restart, whether it was raised or lowered.
   private armReplyTimer(): void {
-    if (!this.peripheral) return;
-    const now = Date.now();
-    if (!this.replyTimer) {
-      this.replyArmedAt = now;
-      this.scheduleReplyTimer(now + this.replySilenceMs());
-      return;
-    }
-    const deadline = this.replyArmedAt + this.replySilenceMs();
-    if (deadline < this.replyDeadline) this.scheduleReplyTimer(deadline);
+    if (this.replyTimer || !this.peripheral) return;
+    this.replySilentMs = 0;
+    this.scheduleReplyTick();
   }
 
-  private scheduleReplyTimer(deadline: number): void {
-    if (this.replyTimer) clearTimeout(this.replyTimer);
-    this.replyDeadline = deadline;
-    this.replyTimer = setTimeout(
-      () => {
-        this.replyTimer = null;
-        const silenceMs = this.replySilenceMs();
-        const due = this.replyArmedAt + silenceMs;
-        if (Date.now() < due) {
-          this.scheduleReplyTimer(due);
-          return;
-        }
-        logger.warn(`no reply from the radio for ${silenceMs}ms after a write; assuming link is dead`);
-        this.forceLinkDead('reply-silence');
-      },
-      Math.max(0, deadline - Date.now()),
-    );
+  private scheduleReplyTick(): void {
+    this.replyTimer = setTimeout(() => {
+      this.replyTimer = null;
+      this.replySilentMs += REPLY_SILENCE_TICK_MS;
+      const silenceMs = this.replySilenceMs();
+      if (this.replySilentMs < silenceMs) {
+        this.scheduleReplyTick();
+        return;
+      }
+      logger.warn(`no reply from the radio for ${this.replySilentMs}ms after a write; assuming link is dead`);
+      this.forceLinkDead('reply-silence');
+    }, REPLY_SILENCE_TICK_MS);
   }
 
   private clearReplyTimer(): void {

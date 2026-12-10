@@ -143,6 +143,26 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     expect(await app.transportState()).toEqual({ state: 'connected', deviceId: 'radio-1' });
   });
 
+  // The silence is measured on a monotonic clock: a wall-clock correction
+  // while it runs neither stretches nor shortens it.
+  test.for([
+    ['back', -60],
+    ['forward', 60],
+  ] as const)('a wall clock set an hour %s mid-silence does not move the reset', async ([, shiftMin], { world, radio }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    const before = await silenced(app);
+
+    await app.advance(1.5 * MINUTE);
+    vi.setSystemTime(Date.now() + shiftMin * MINUTE);
+    await app.advance(2 * MINUTE);
+    expect(app.states.slice(before)).toEqual([]);
+
+    await app.advance(MINUTE + 10_000);
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
+    expect(app.peripheral.calls.connect).toBe(2);
+  });
+
   // The window is the user's setting. In each case the first write to go
   // unanswered is the liveness poll's, a minute after the sync.
   test('the reset waits for the configured threshold', async ({ world, radio }) => {

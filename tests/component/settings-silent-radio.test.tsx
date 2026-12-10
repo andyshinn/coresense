@@ -22,15 +22,8 @@ import { renderWithClient } from '../support/renderWithClient';
 const sentThreshold = () =>
   ((api.putAppSettings.mock.calls.at(-1) as unknown[])[1] as AppSettings).connection.silentRadioResetMin;
 
-/** The threshold's number input: the one in the row the label heads. */
-function thresholdInput(): HTMLInputElement {
-  const label = screen.getByText('Reset a silent radio after');
-  let row: HTMLElement | null = label;
-  while (row && !row.querySelector('input[type="number"]')) row = row.parentElement;
-  const input = row?.querySelector('input[type="number"]');
-  if (!(input instanceof HTMLInputElement)) throw new Error('no threshold input');
-  return input;
-}
+/** The threshold's number input, found by its accessible name. */
+const thresholdInput = () => screen.getByRole('spinbutton', { name: 'Reset a silent radio after' }) as HTMLInputElement;
 
 async function save() {
   await act(async () => {

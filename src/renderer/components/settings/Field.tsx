@@ -109,13 +109,27 @@ interface NumberInputProps {
   disabled?: boolean;
   width?: string;
   suffix?: string;
+  /** Accessible name; pass the row's label, which is not otherwise tied to
+   *  the input. */
+  ariaLabel?: string;
 }
 
-export function NumberInput({ value, onChange, min, max, step, disabled, width = 'w-24', suffix }: NumberInputProps) {
+export function NumberInput({
+  value,
+  onChange,
+  min,
+  max,
+  step,
+  disabled,
+  width = 'w-24',
+  suffix,
+  ariaLabel,
+}: NumberInputProps) {
   return (
     <span className="flex items-baseline gap-1">
       <input
         type="number"
+        aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         min={min}

@@ -97,6 +97,7 @@ export function BehaviorSection() {
             min={SILENT_RADIO_RESET_BOUNDS_MIN.min}
             max={SILENT_RADIO_RESET_BOUNDS_MIN.max}
             suffix="min"
+            ariaLabel="Reset a silent radio after"
             onChange={(v) => setGroup('connection', { silentRadioResetMin: v })}
           />
         }
