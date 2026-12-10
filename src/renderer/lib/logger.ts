@@ -45,7 +45,7 @@ log.attachTransport((logObj: unknown) => {
   if (!sink) return;
   try {
     const obj = logObj as TslogObj;
-    const meta = obj._meta as {
+    const meta = obj._logMeta as {
       logLevelId: number;
       logLevelName: string;
       name?: string;

@@ -24,8 +24,9 @@ export const log = new Logger({
   name: 'coresense',
   minLevel,
   type: 'pretty',
-  prettyLogTemplate: '{{hh}}:{{MM}}:{{ss}}.{{ms}} {{logLevelName}} [{{name}}] ',
-  hideLogPositionForProduction: true,
+  pretty: { template: '{{hh}}:{{MM}}:{{ss}}.{{ms}} {{logLevelName}} [{{name}}] ' },
+  // v4's hideLogPositionForProduction: never capture a call-site stack.
+  stack: { capture: 'off' },
 });
 
 export function child(name: string): Logger<unknown> {
@@ -57,7 +58,7 @@ export function getLogBuffer(): readonly LogEntry[] {
 type TslogObj = Record<string | number, unknown> & ILogObjMeta;
 
 export function toLogEntry(logObj: TslogObj): LogEntry {
-  const meta = logObj._meta as {
+  const meta = logObj._logMeta as {
     logLevelId: number;
     logLevelName: string;
     name?: string;
