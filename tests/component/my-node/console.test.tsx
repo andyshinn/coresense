@@ -21,6 +21,7 @@ vi.mock('../../../src/renderer/lib/api', async (orig) => ({
 }));
 
 import { nodeConsoleHistory } from '../../../src/renderer/features/node-console/useNodeConsole';
+import { ApiError } from '../../../src/renderer/lib/api';
 import { dispatchShortcut } from '../../../src/renderer/lib/shortcut-dispatch';
 import { useStore } from '../../../src/renderer/lib/store';
 import { normalizeNodeConsole } from '../../../src/renderer/lib/store/ui';
@@ -349,6 +350,19 @@ describe('the radio CLI', () => {
     expect(screen.getByText('set wifi.pwd ••••••')).toBeTruthy();
     expect(screen.queryByText(/hunter2/)).toBeNull();
     expect(localStorage.getItem(`coresense.console.history.${OWN}`) ?? '').not.toContain('hunter2');
+  });
+
+  it('a poweroff that times out is sent, not confirmed', async () => {
+    setFirmware('v1.19.0', 14);
+    api.runDeviceCli.mockRejectedValueOnce(new ApiError('no reply', 504, 'cli_timeout'));
+    setConsole(true);
+    renderConsole();
+    run('poweroff');
+    fireEvent.mouseDown(await screen.findByRole('button', { name: 'Hold to send' }));
+    expect(await screen.findByText(/sent · no reply expected/i, undefined, { timeout: 3_000 })).toBeTruthy();
+    await waitFor(() =>
+      expect(nodeConsoleHistory.load(OWN)).toEqual([expect.objectContaining({ text: 'poweroff', status: 'sent' })]),
+    );
   });
 
   it('masks a PIN the radio echoes back', async () => {

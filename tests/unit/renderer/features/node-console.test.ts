@@ -364,6 +364,7 @@ describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
     expect(await runConsoleLine('poweroff', port)).toMatchObject({
       kind: 'ok',
       lines: [expect.stringMatching(/powers off, but delivery is not confirmed/)],
+      unconfirmed: true,
     });
   });
 

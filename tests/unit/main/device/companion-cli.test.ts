@@ -75,6 +75,11 @@ describe('runLocalCli', () => {
     await runLocalCli(s, 14, 'gps on');
     vi.mocked(s.runCli).mockResolvedValueOnce('Unknown command');
     await runLocalCli(s, 14, 'gps on');
+    // A tagged refusal comes back under the caller's tag; it is still a refusal.
+    vi.mocked(s.runCli).mockResolvedValueOnce('ab|Unknown command');
+    await expect(runLocalCli(s, 14, 'ab|gps on')).resolves.toBe('ab|Unknown command');
+    vi.mocked(s.runCli).mockResolvedValueOnce('ab|Error, gps provider not found');
+    await runLocalCli(s, 14, 'ab|gps period 60');
     expect(s.requestCustomVars).toHaveBeenCalledTimes(5);
     // Best effort: a failed re-read still answers the line's reply.
     vi.mocked(s.requestCustomVars).mockRejectedValueOnce(new Error('timeout'));

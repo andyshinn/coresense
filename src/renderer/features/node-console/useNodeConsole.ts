@@ -115,7 +115,9 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
       secretLines.current.delete(next.id);
       const result = hideSecret(await runConsoleLine(credential?.line ?? next.text, port), credential?.hide);
       runningRef.current = false;
-      const status = result.kind === 'error' ? 'error' : 'ok';
+      // `sent`: the shared "no reply expected" outcome, neither ✓ ok nor a failure.
+      const unconfirmed = result.kind === 'ok' && result.unconfirmed === true;
+      const status = result.kind === 'error' ? 'error' : unconfirmed ? 'sent' : 'ok';
       if (!mountedRef.current) {
         // The page went away mid-run. The transcript goes with it, but the
         // line's history entry was saved as `sent` at submit: settle it in
@@ -136,7 +138,7 @@ export function useNodeConsole({ ownerKey, port, commands = NODE_COMMANDS, stora
               reply: result.message,
               error: { kind: result.refused ? 'refused' : 'transport', message: result.message },
             }
-          : { state: 'ok', endedAt, reply: result.kind === 'ok' ? result.lines.join('\n') : null };
+          : { state: unconfirmed ? 'sent' : 'ok', endedAt, reply: result.kind === 'ok' ? result.lines.join('\n') : null };
       setQueue((q) => settle(q, next.id, patch));
       updateHistory((h) => patchStatusById(h, next.id, status));
     })();

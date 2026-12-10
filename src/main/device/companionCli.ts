@@ -116,7 +116,10 @@ export async function runLocalCli(
       return '';
     }
     const reply = await session.runCli(command, { signal: opts.signal });
-    await followGpsSwitch(session, bareCommand(command), reply);
+    const tag = cliCallerTag(command);
+    // The library restores a caller's tag on the reply: classify what follows it.
+    const body = tag && reply.startsWith(tag) ? reply.slice(tag.length) : reply;
+    await followGpsSwitch(session, bareCommand(command), body);
     return reply;
   } catch (err) {
     throw classifyCliError(err);

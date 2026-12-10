@@ -38,6 +38,8 @@ export interface ConsolePort {
 /** A command's output: one or more transcript lines. */
 export interface ConsoleOutput {
   lines: string[];
+  /** Sent, but nothing confirms it arrived (a command that never replies). */
+  unconfirmed?: true;
 }
 
 export interface NodeCommand extends ConsoleCommand {

@@ -264,7 +264,7 @@ export const NODE_COMMANDS: readonly NodeCommand[] = [
 
 export type ConsoleResult =
   | { kind: 'empty' }
-  | { kind: 'ok'; cmd: NodeCommand; lines: string[] }
+  | { kind: 'ok'; cmd: NodeCommand; lines: string[]; unconfirmed?: true }
   /** `refused`: nothing reached the radio (an unknown command, bad
    *  arguments, no radio). Otherwise the radio or the app failed the call. */
   | { kind: 'error'; cmd: NodeCommand | null; message: string; refused: boolean };
@@ -303,7 +303,7 @@ export async function runConsoleLine(
   }
   try {
     const result = cmd.runLine ? await cmd.runLine(port, line) : await cmd.run(port, args);
-    return { kind: 'ok', cmd, lines: result.lines };
+    return { kind: 'ok', cmd, lines: result.lines, ...(result.unconfirmed ? { unconfirmed: true as const } : {}) };
   } catch (err) {
     if (err instanceof RadioCliRefusal) {
       // The radio didn't know a line we couldn't match either: our suggestion

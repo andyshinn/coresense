@@ -113,7 +113,10 @@ async function sendLine(port: ConsolePort, line: string, cmd: CompanionCliComman
       // wait times out or the link drops. Neither proves the frame went out.
       // A timeout can't tell a radio that went dark from a write still queued.
       if (err.code === 'cli_timeout') {
-        return { lines: ['No reply · expected once the radio powers off, but delivery is not confirmed'] };
+        return {
+          lines: ['No reply · expected once the radio powers off, but delivery is not confirmed'],
+          unconfirmed: true,
+        };
       }
       if (err.status === 503)
         throw new Error(`Not confirmed · the link dropped (${err.message}); the radio may have powered off`);
