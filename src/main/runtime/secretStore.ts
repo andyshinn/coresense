@@ -24,3 +24,22 @@ export function secretStore(): SecretStore {
   }
   return injected;
 }
+
+// Chromium's async OSCrypt prefixes ciphertext with the tag of the key provider
+// that encrypted it. On Linux the providers are the Secret Portal (`v12`), the
+// Secret Service / kwallet (`v11`), and a last-resort PosixKeyProvider (`v10`)
+// whose key is hardcoded ("peanuts") — i.e. no protection at all. Electron 44's
+// sync isEncryptionAvailable() returned false in that case (we never opted into
+// the basic_text fallback), so we refused to store secrets; the async API
+// silently uses the fallback instead. macOS and Windows also tag with `v10`
+// but there it is the real Keychain/DPAPI key, so this is Linux-only.
+const LINUX_HARDCODED_KEY_TAG = 'v10';
+
+/** Throws if `cipher` was produced by the hardcoded-key Linux fallback, so
+ *  callers keep the pre-Electron-45 "never persist without an OS keyring" policy. */
+export function assertOsBackedCipher(cipher: Buffer, platform: NodeJS.Platform = process.platform): Buffer {
+  if (platform === 'linux' && cipher.subarray(0, 3).toString('latin1') === LINUX_HARDCODED_KEY_TAG) {
+    throw new Error('OS encryption (libsecret/kwallet) is not available; refusing the hardcoded-key fallback');
+  }
+  return cipher;
+}

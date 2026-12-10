@@ -70,29 +70,53 @@ describe('map api-key', () => {
     expect(readFileSync(join(dir, BLOB), 'utf8')).toBe('v1:abc123');
   });
 
+  it('keeps the existing blob and rejects new writes when encryption is refused', async () => {
+    setSecretStore(taggedStore('v1'));
+    await setApiKey('abc123');
+    // What the seam does on Linux when safeStorage falls back to its hardcoded key.
+    const refusing: SecretStore = {
+      ...taggedStore('v2', { rotateFrom: 'v1' }),
+      encryptString: async () => {
+        throw new Error('OS encryption (libsecret/kwallet) is not available');
+      },
+    };
+    setSecretStore(refusing);
+    await expect(setApiKey('newkey')).rejects.toThrow(/not available/);
+    expect(await getApiKey()).toBe('abc123'); // rotation attempted and refused
+    expect(readFileSync(join(dir, BLOB), 'utf8')).toBe('v1:abc123');
+  });
+
   describe('rotation racing other mutations', () => {
     function deferred() {
-      let release!: () => void;
-      const gate = new Promise<void>((r) => {
-        release = r;
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => {
+        resolve = r;
       });
-      return { gate, release };
+      return { promise, resolve };
     }
 
-    /** v2 store that rotates v1 blobs; decrypt/encrypt can be held open. */
-    function gatedStore(gates: { decrypt?: Promise<void>; encrypt?: Promise<void> }): SecretStore {
+    /** v2 store that rotates v1 blobs. A held step signals `entered` once the
+     *  call reaches it, then waits for `release`. */
+    function gatedStore(step: 'decrypt' | 'encrypt') {
+      const entered = deferred();
+      const release = deferred();
       const base = taggedStore('v2', { rotateFrom: 'v1' });
-      return {
+      const hold = async () => {
+        entered.resolve();
+        await release.promise;
+      };
+      const store: SecretStore = {
         ...base,
         decryptString: async (b) => {
-          await gates.decrypt;
+          if (step === 'decrypt') await hold();
           return base.decryptString(b);
         },
         encryptString: async (s) => {
-          if (s === 'abc123') await gates.encrypt;
+          if (step === 'encrypt' && s === 'abc123') await hold();
           return base.encryptString(s);
         },
       };
+      return { store, entered: entered.promise, release: release.resolve };
     }
 
     beforeEach(async () => {
@@ -101,33 +125,34 @@ describe('map api-key', () => {
     });
 
     it('does not resurrect a blob cleared while decrypting', async () => {
-      const d = deferred();
-      setSecretStore(gatedStore({ decrypt: d.gate }));
+      const g = gatedStore('decrypt');
+      setSecretStore(g.store);
       const read = getApiKey();
+      await g.entered;
       await clearApiKey();
-      d.release();
+      g.release();
       expect(await read).toBe('abc123');
       expect(existsSync(join(dir, BLOB))).toBe(false);
     });
 
     it('does not overwrite a key replaced while decrypting', async () => {
-      const d = deferred();
-      setSecretStore(gatedStore({ decrypt: d.gate }));
+      const g = gatedStore('decrypt');
+      setSecretStore(g.store);
       const read = getApiKey();
+      await g.entered;
       await setApiKey('newkey');
-      d.release();
+      g.release();
       expect(await read).toBe('abc123');
       expect(readFileSync(join(dir, BLOB), 'utf8')).toBe('v2:newkey');
     });
 
     it('orders a clear issued mid-rewrite after the rewrite', async () => {
-      const e = deferred();
-      setSecretStore(gatedStore({ encrypt: e.gate }));
+      const g = gatedStore('encrypt');
+      setSecretStore(g.store);
       const read = getApiKey();
-      // Let getApiKey reach the rewrite's held encrypt before clearing.
-      await new Promise((r) => setTimeout(r, 20));
+      await g.entered;
       const cleared = clearApiKey();
-      e.release();
+      g.release();
       await Promise.all([read, cleared]);
       expect(existsSync(join(dir, BLOB))).toBe(false);
     });

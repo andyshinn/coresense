@@ -8,7 +8,7 @@ import { app, safeStorage } from 'electron';
 import { setTileCacheOpener } from '../map/tile-cache';
 import { setAppInfo } from '../runtime/appInfo';
 import { setAppLifecycle } from '../runtime/appLifecycle';
-import { setSecretStore } from '../runtime/secretStore';
+import { assertOsBackedCipher, setSecretStore } from '../runtime/secretStore';
 import { revealPath } from '../runtime/shell';
 import { setUserDataDir } from '../runtime/userData';
 
@@ -20,7 +20,7 @@ setAppLifecycle({
 });
 setSecretStore({
   available: () => safeStorage.isAsyncEncryptionAvailable(),
-  encryptString: (s) => safeStorage.encryptStringAsync(s),
+  encryptString: async (s) => assertOsBackedCipher(await safeStorage.encryptStringAsync(s)),
   decryptString: (b) => safeStorage.decryptStringAsync(b),
 });
 setTileCacheOpener((dir) => {
