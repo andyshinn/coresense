@@ -11,6 +11,7 @@ import type { NewBlockRule } from '../../../src/shared/api/contract';
 import type { BlockRule, DiscoveredContact, Message } from '../../../src/shared/types';
 import type { SearchResults } from '../../../src/shared/types/search';
 import { captureBus } from '../../support/bus';
+import { contactManagerBlockRules } from '../../support/contactManagerBlock';
 import { connectApp, DEFAULT_LINK, keyOf, type Mesh, type MockApp, mockRadioTest, PROFILES } from '../../support/mock-radio';
 
 // Blocked senders end to end: a live session against a mock radio, real
@@ -203,6 +204,60 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(ruleById(rule.id)?.matchCount).toBe(1);
     });
 
+    type RuleChange = 'adding' | 'disabling' | 'removing';
+    /** Mallory's DM is already on screen (the renderer was sent it), then a
+     *  block rule for Mallory is added, disabled or removed. Returns the last
+     *  copy of that conversation the renderer was sent after the change, and
+     *  whether the DM should now be hidden. */
+    async function ruleChangeAfterDm(change: RuleChange, { world, radio, transport }: Mesh) {
+      const mallory = world.companion({ name: 'Mallory' });
+      world.link(radio, mallory, DEFAULT_LINK);
+      radio.knows(mallory);
+      const app = await connectApp(transport);
+      const rule: RuleInput = { type: 'pubkey', pattern: pk(mallory) };
+      const [existing] = change === 'adding' ? [] : await block(app, rule);
+      await world.play((s) => s.dm({ from: mallory, text: 'already on screen' }).wait('3s'));
+
+      const pushed = captureBus('messages');
+      if (change === 'adding') await block(app, rule);
+      else if (change === 'disabling') await app.put(`/api/blocks/${existing.id}`, { enabled: false });
+      else await app.del(`/api/blocks/${existing.id}`);
+      await app.advance(3_000);
+
+      const toRenderer = pushed.calls.filter(([key]) => key === keyOf(mallory)).at(-1)?.[1];
+      return { app, mallory, toRenderer, hidden: change === 'adding' };
+    }
+
+    // Checks the pin's setup below: main itself has the new answer.
+    test.for(['adding', 'disabling', 'removing'] as const)(
+      '%s a rule changes whether an already-received DM reads as hidden',
+      async (change, { world, radio, transport }) => {
+        const { app, mallory, hidden } = await ruleChangeAfterDm(change, { world, radio, transport });
+
+        expect(shownAs(app.dms(mallory))).toEqual([['already on screen', hidden]]);
+      },
+    );
+
+    // BUG (coresense): a rule change broadcasts only `blockRules`. `meta.blocked`
+    // is stamped per read, and the renderer's applyBlockRules only trims its
+    // cached history ("the next broadcast repairs every row") — but no
+    // `messages` broadcast follows until something new arrives in that
+    // conversation. So a message the user just blocked from its right-click
+    // menu stays on screen (and counted unread), and an unblocked or disabled
+    // sender's messages stay hidden.
+    // Right: a rule change re-pushes the conversations it affects
+    // (emit.messages(key, getMessagesForKey(key))). If it is fixed instead by
+    // the renderer re-fetching on `blockRules`, replace this pin with a
+    // renderer test of that.
+    test.fails.for(['adding', 'disabling', 'removing'] as const)(
+      '%s a rule re-sends the open conversation with the new blocked flags',
+      async (change, { world, radio, transport }) => {
+        const { toRenderer, hidden } = await ruleChangeAfterDm(change, { world, radio, transport });
+
+        expect(shownAs(toRenderer ?? [])).toEqual([['already on screen', hidden]]);
+      },
+    );
+
     test('our own DMs to a blocked contact are never hidden', async ({ world, radio, transport }) => {
       const mallory = world.companion({ name: 'Mallory' });
       world.link(radio, mallory, DEFAULT_LINK);
@@ -294,15 +349,16 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       ]);
     });
 
-    /** A contact blocked the way the Contact Manager's "Block selected" does
-     *  it — ONE `pubkey` rule, tsFrom 0 — that then DMs us and posts in
-     *  Public. */
+    /** A contact blocked with the rules the Contact Manager's "Block selected"
+     *  posts (contactManagerBlockRules, checked against the real button by
+     *  tests/component/contact-manager-block-selected.test.tsx), that then DMs
+     *  us and posts in Public. */
     async function blockedFromContactManager({ world, radio, transport }: Mesh) {
       const mallory = world.companion({ name: 'Mallory' });
       world.link(radio, mallory, DEFAULT_LINK);
       radio.knows(mallory);
       const app = await connectApp(transport);
-      await block(app, { type: 'pubkey', pattern: pk(mallory), tsFrom: 0, enabled: true });
+      await block(app, ...contactManagerBlockRules({ publicKeyHex: pk(mallory), name: 'Mallory' }));
       await world.play((s) =>
         s
           .dm({ from: mallory, text: 'in a DM' })
@@ -332,7 +388,9 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
     // is hidden (above); the channel post still shows.
     // Right: either "Block selected" adds a `name` rule for the contact
     // alongside the key rule, or meshcore-ts resolves the origin hop's `pk`
-    // (from the advert it matched) so the key rule applies to posts.
+    // (from the advert it matched) so the key rule applies to posts. Either
+    // fix flips this pin: the first through contactManagerBlockRules (the
+    // component test fails until that helper matches the button again).
     test.fails('a contact blocked from the Contact Manager has its channel posts hidden too', async ({
       world,
       radio,
