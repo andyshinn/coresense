@@ -2,6 +2,7 @@ import { resolveChannel } from '@andyshinn/meshcore-mock-radio';
 import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { beforeEach, describe, vi } from 'vitest';
 import { adminSessions } from '../../../src/main/bridge/adminSession';
+import { emit } from '../../../src/main/events/bus';
 import { isContactAutoRefreshRunning } from '../../../src/main/state/contactRefresh';
 import { isContactWalkInFlight } from '../../../src/main/state/contactWalk';
 import { stateHolder } from '../../../src/main/state/holder';
@@ -198,6 +199,28 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
       expect(app.channelMessages('#new').map((m) => m.body)).toEqual(['first post']);
     });
 
+    /** #ops's slot (1) emptied on the radio while the link was down, then a
+     *  send to it. */
+    async function sendToEmptiedSlot({ world }: Pick<Mesh, 'world'>) {
+      const { radio, transport, app } = await channelsMesh({ world });
+      await dropLink(app, transport);
+      radio.state.setChannel(1, EMPTY_SLOT);
+      await restoreLink(app, transport);
+      const mark = radio.frameLog.mark('slot 1 emptied');
+      const res = await app.settle(app.send('ch:#ops', 'into the void'));
+      return { radio, app, mark, res };
+    }
+
+    test('a channel whose slot was emptied while disconnected is kept but no longer on the radio', async ({ world }) => {
+      const { app } = await sendToEmptiedSlot({ world });
+
+      expect(appChannel('ch:#ops')).toBeDefined();
+      expect(app.adapter.getDevicePresence().sort()).toEqual(['ch:#old', 'ch:Public']);
+      expect(app.adapter.getSyncProgress()).toMatchObject({ phase: 'done' });
+      // Today's answer, which the pin below says is wrong: one row, sent.
+      expect(app.channelMessages('#ops').map((m) => m.body)).toEqual(['into the void']);
+    });
+
     // BUG (meshcore-ts 0.12.0): when a slot comes back empty on the next
     // handshake, applyChannelInfo's empty-slot branch drops the slot from the
     // live index and the presence set but leaves the persisted channel's `idx`
@@ -205,19 +228,18 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
     // occupant in the slot, and sends on the empty slot: the radio answers OK
     // and the row reads 'sent' though the channel is gone and nobody can hear
     // it. A renamed slot is caught (the test above), only an emptied one is
-    // not. Right behaviour: an emptied slot clears the channel's idx, and the
-    // send fails 503 with a 'failed' row, like '#old' above.
-    test.fails('a channel whose slot was emptied while disconnected cannot be sent to', async ({ world }) => {
-      const { radio, transport, app } = await channelsMesh({ world });
+    // not. Right behaviour: an emptied slot clears the channel's idx, the send
+    // never reaches the radio, and it fails 503 with a 'failed' row, like
+    // '#old' above. The setup is checked by the passing test above; this one
+    // asserts only the send.
+    test.fails('a send to a channel whose slot was emptied while disconnected is refused', async ({ world }) => {
+      const { radio, app, mark, res } = await sendToEmptiedSlot({ world });
 
-      await dropLink(app, transport);
-      radio.state.setChannel(1, EMPTY_SLOT);
-      await restoreLink(app, transport);
-      const res = await app.settle(app.send('ch:#ops', 'into the void'));
-
-      expect(app.adapter.getDevicePresence()).not.toContain('ch:#ops');
-      expect(res.status).toBe(503);
-      expect(app.channelMessages('#ops').map((m) => m.state)).toEqual(['failed']);
+      expect({
+        status: res.status,
+        states: app.channelMessages('#ops').map((m) => m.state),
+        sentToRadio: radio.frameLog.since(mark).some((e) => e.kind === 'command' && e.type === 'SEND_CHANNEL_TXT_MSG'),
+      }).toEqual({ status: 503, states: ['failed'], sentToRadio: false });
     });
 
     test('channel order and mute set in the app survive the reconnect’s re-enumeration', async ({ world }) => {
@@ -268,6 +290,8 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
           .wait('20s'),
       );
       expect(app.dms(alice).map((m) => m.body)).toEqual(['one']);
+      const queuedOnRadio = radio.state.offlineQueue.length;
+      const announced = captureBus('messages');
       await restoreLink(app, transport);
 
       const dms = app.dms(alice);
@@ -281,10 +305,17 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
       // The rows from before the drop are the same rows, not re-stored copies.
       expect([dms[0].id, posts[0].id]).toEqual(storedIds);
       expect(new Set([...dms, ...posts].map((m) => m.id)).size).toBe(6);
-      // The radio's queue is empty: a later drain finds nothing to add.
-      await dropLink(app, transport);
-      await restoreLink(app, transport);
-      expect([app.dms(alice).length, app.channelMessages('Public').length]).toEqual([3, 3]);
+      // Each queued message was handled once: one broadcast apiece (a second
+      // handling of the same id would upsert silently but announce again),
+      // and the radio's queue is empty.
+      expect(queuedOnRadio).toBe(4);
+      expect(announced.calls.map(([key, rows]) => [key, rows.at(-1)?.body])).toEqual([
+        [keyOf(alice), 'two'],
+        ['ch:Public', 'p2'],
+        [keyOf(alice), 'three'],
+        ['ch:Public', 'p3'],
+      ]);
+      expect(radio.state.offlineQueue).toEqual([]);
     });
   });
 
@@ -296,6 +327,10 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
       await bootTestServer();
       announceTransportState(transport);
       const app = await connectApp(transport);
+      // The in-process link starts out connected without a notification, so
+      // announce the first connect the way a coresense transport would.
+      emit.transportState('connected', 'mock-radio');
+      const upFirst = isContactAutoRefreshRunning();
       const states = captureBus('transportState');
       const phases = captureBus('syncProgress');
       const snapshot = async () =>
@@ -316,6 +351,7 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
       const sent = await app.send(keyOf(alice), 'back online');
       await app.advance(10_000);
 
+      expect(upFirst).toBe(true);
       expect(down).toEqual({ snapshot: { state: 'idle', deviceId: 'mock-radio' }, autoRefresh: false });
       expect(refused).toMatchObject({
         state: 'error',
@@ -496,6 +532,8 @@ describe.each(PROFILES)('reconnecting to a mock radio (%s)', (profile) => {
 
       expect(holder).toMatchObject({ owner: 'telemetry' });
       expect(res).toMatchObject({ status: 200, body: { outcome: 'error', repliedAt: null } });
+      const history = (await app.get(`/api/telemetry/${key}`)).body as { id: string; outcome: string }[];
+      expect(history.find((r) => r.id === res.body.id)).toMatchObject({ outcome: 'error' });
       expect(lockAfterDrop).toBeNull();
       expect(retry).toMatchObject({ status: 200, body: { outcome: 'ok' } });
       expect(meshLockHolder()).toBeNull();
