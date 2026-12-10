@@ -65,7 +65,7 @@ No new endpoints, no new store fields. The flow is two existing API calls in seq
 
 ## Atomicity & rollback
 
-If the PUT succeeds but the push fails (409 no free slots, 503 radio rejected, network error), the client issues `DELETE /api/channels/:key` to remove the orphan app-storage row before surfacing the error. This keeps app state and device state consistent.
+If the PUT succeeds but the push fails (409 no free slots, 503 radio rejected, network error), the client issues `DELETE /api/channels/:key` to remove the orphan app-storage row before surfacing the error. This keeps app state and device state consistent. The rollback passes `?keepHistory=1`: a plain delete is "Delete from app (clears history)" and also deletes the channel's stored posts, which undoing a failed add must not do.
 
 The reverse case (push succeeds, but client somehow doesn't see the 200) is not handled specially — the next radio enumeration via `RESP_CHANNEL_INFO` will reflect the truth, and `session.markChannelPresent` will have already updated local presence.
 

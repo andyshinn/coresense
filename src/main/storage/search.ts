@@ -120,9 +120,12 @@ export interface SearchBlockContext {
   regexCache: Map<string, RegExp>;
 }
 
-const CONVERSATION_SQL = `SELECT kind, key, name, pk_prefix, contact_kind, bm25(conversations_fts) AS score
+/** Conversation-index rows of the given kinds; each kind set gets its own
+ *  50-row budget, so hidden 'dm-history' rows can't crowd out visible hits. */
+const conversationSql = (kinds: readonly ConversationRow['kind'][]) =>
+  `SELECT kind, key, name, pk_prefix, contact_kind, bm25(conversations_fts) AS score
        FROM conversations_fts
-       WHERE conversations_fts MATCH ?
+       WHERE conversations_fts MATCH ? AND kind IN (${kinds.map((k) => `'${k}'`).join(', ')})
        ORDER BY bm25(conversations_fts) ASC
        LIMIT 50`;
 
@@ -137,10 +140,15 @@ const SNIPPET_END = '\u{1F539}END\u{1F539}';
 /** Conversation hits, keyed by conversation key. Two passes: forward match on
  *  name + pk_prefix, then a separate pass on pk_suffix_rev for hex tokens.
  *  Results are merged by key with the better (more negative) score winning. */
-function searchConversations(db: DatabaseSync, built: MatchExpression): Map<string, ConversationRow> {
+function searchConversations(
+  db: DatabaseSync,
+  built: MatchExpression,
+  kinds: readonly ConversationRow['kind'][],
+): Map<string, ConversationRow> {
   const byKey = new Map<string, ConversationRow>();
+  const sql = conversationSql(kinds);
   const merge = (match: string) => {
-    for (const r of all<ConversationRow>(db.prepare(CONVERSATION_SQL), match)) {
+    for (const r of all<ConversationRow>(db.prepare(sql), match)) {
       const prev = byKey.get(r.key);
       if (!prev || r.score < prev.score) byKey.set(r.key, r);
     }
@@ -289,7 +297,9 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
   const msgKinds = categories.filter((c) => c === 'channel' || c === 'dm');
 
   // ---- Conversation hits (run first; feeds the sender-union) -------------
-  const convoByKey = searchConversations(db, built);
+  const convoByKey = searchConversations(db, built, ['channel', 'contact']);
+  // Searched apart, with a budget of its own, because these are never hits.
+  const historyByKey = searchConversations(db, built, ['dm-history']);
 
   // Pubkeys of matched *contact* conversations — these become the sender
   // expansion. A search for "Alice" pulls every message where she's the
@@ -303,7 +313,7 @@ export function searchMessages(opts: SearchOptions, block: SearchBlockContext): 
   // A removed contact whose DMs were kept ('dm-history') expands the same way,
   // so its history stays reachable by name after "Remove from radio".
   const senderPks: string[] = [];
-  for (const r of convoByKey.values()) {
+  for (const r of [...convoByKey.values(), ...historyByKey.values()]) {
     if (r.kind !== 'channel' && isContactKey(r.key)) senderPks.push(pubkeyFromKey(r.key));
   }
 

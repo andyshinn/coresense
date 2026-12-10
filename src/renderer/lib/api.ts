@@ -229,7 +229,10 @@ export const api = {
     post<OkResponse>(c, apiPath`/api/channels/${key}/remove-from-device`),
   reorderChannels: (c: ApiClient, keys: string[]) => post<OkResponse>(c, '/api/channels/reorder', { keys }),
   putChannel: (c: ApiClient, channel: Channel) => put<OkResponse>(c, apiPath`/api/channels/${channel.key}`, channel),
-  deleteChannel: (c: ApiClient, key: string) => del<OkResponse>(c, apiPath`/api/channels/${key}`),
+  /** Forget a channel and clear its history ("Delete from app"). `keepHistory`
+   *  forgets it but keeps the posts — the add-channel rollback. */
+  deleteChannel: (c: ApiClient, key: string, opts: { keepHistory?: boolean } = {}) =>
+    del<OkResponse>(c, `${apiPath`/api/channels/${key}`}${opts.keepHistory ? '?keepHistory=1' : ''}`),
   putContact: (c: ApiClient, contact: Contact) => put<OkResponse>(c, apiPath`/api/contacts/${contact.key}`, contact),
   deleteContact: (c: ApiClient, key: string) => del<OkResponse>(c, apiPath`/api/contacts/${key}`),
   sendAdvert: (c: ApiClient, flood = true) => post<OkResponse>(c, '/api/transport/advert', { flood }),

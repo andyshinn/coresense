@@ -120,6 +120,33 @@ describe('DELETE /api/channels/:key', () => {
     await testRoutes().request('/api/channels/ch%3AGeneral', json('PUT', general));
     expect(stateHolder().getMessagesForKey('ch:General')).toEqual([]);
   });
+
+  it('400s a DM key and leaves that conversation alone', async () => {
+    messagesStore.insert({ id: 'd1', key: 'c:deadbeef', ts: 1, body: 'dm', state: 'received' });
+    installSessionStub({ forgetDeletedMessages: vi.fn() });
+
+    const res = await testRoutes().request('/api/channels/c%3Adeadbeef', { method: 'DELETE' });
+
+    expect(res.status).toBe(400);
+    expect(messagesStore.findById('d1')).not.toBeNull();
+    expect(messagesStore.isDeleted('d1')).toBe(false);
+  });
+
+  // The add-channel popover's rollback undoes only its own PUT.
+  it('keeps the history with ?keepHistory=1', async () => {
+    stateHolder().setChannels([general]);
+    messagesStore.insert({ id: 'p1', key: general.key, ts: 1, body: 'kept', state: 'received' });
+    installSessionStub({ forgetDeletedMessages: vi.fn() });
+    const deleted = captureBus('messagesDeleted');
+
+    const res = await testRoutes().request('/api/channels/ch%3AGeneral?keepHistory=1', { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(stateHolder().getChannels()).toEqual([]);
+    expect(messagesStore.findById('p1')).not.toBeNull();
+    expect(messagesStore.isDeleted('p1')).toBe(false);
+    expect(deleted.values).toEqual([]);
+  });
 });
 
 describe('POST /api/channels/reorder', () => {

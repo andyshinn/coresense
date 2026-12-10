@@ -202,6 +202,12 @@ export const discoveredStore = {
     return get<Row>(db.prepare(`SELECT * FROM discovered_contacts WHERE pubkey = ?`), pubkey) ?? null;
   },
 
+  /** The stored name, or null when we have no row for this pubkey. */
+  nameOf(pubkey: string): string | null {
+    const db = openDb();
+    return get<{ name: string }>(db.prepare(`SELECT name FROM discovered_contacts WHERE pubkey = ?`), pubkey)?.name ?? null;
+  },
+
   /** The stored on_radio flag, or null when we have no row for this pubkey —
    *  which callers read as "never discovered", so the two must not collapse
    *  into one `false`. */

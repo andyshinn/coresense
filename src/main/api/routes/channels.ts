@@ -36,13 +36,17 @@ export function registerChannelRoutes(api: Hono): void {
   });
   api.delete('/api/channels/:key', (c) => {
     const key = c.req.param('key');
+    // This clears the key's history, so a DM key must not get this far.
+    if (!isChannelKey(key)) return c.json({ error: 'not a channel key' }, 400);
     const holder = stateHolder();
     holder.removeChannel(key);
     emit.channels(holder.getChannels());
     // "Delete from app (clears history)": the posts go too, tombstoned so a
     // late copy can't bring one back and re-adding a channel of the same name
-    // starts empty.
-    announceDeletedMessages(key, holder.clearConversation(key));
+    // starts empty. `?keepHistory=1` is for the add-channel rollback, which
+    // only undoes its own PUT: a failed re-add of a channel whose history the
+    // user kept ("Remove from device") must not wipe that history.
+    if (c.req.query('keepHistory') !== '1') announceDeletedMessages(key, holder.clearConversation(key));
     return c.json({ ok: true });
   });
 

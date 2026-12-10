@@ -6,7 +6,7 @@ import {
   favouriteBodySchema,
   telemetryPermsSchema,
 } from '../../../shared/api/schemas';
-import { pubkeyFromKey } from '../../../shared/conversationKey';
+import { contactKey, pubkeyFromKey } from '../../../shared/conversationKey';
 import { emit } from '../../events/bus';
 import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { protocolSession } from '../../protocol';
@@ -30,8 +30,11 @@ export function registerContactRoutes(api: Hono): void {
     return c.json({ ok: true });
   });
   api.delete('/api/contacts/:key', async (c) => {
-    const key = c.req.param('key');
-    const pubkey = pubkeyFromKey(key);
+    // Canonical `c:<lowercase pubkey>`, whatever form the path used (a bare
+    // pubkey works for the radio command), so the local removal and the
+    // history clear below hit the key the contact and its DMs are stored under.
+    const pubkey = pubkeyFromKey(c.req.param('key')).toLowerCase();
+    const key = contactKey(pubkey);
     // Tell the radio to drop the contact first (CMD_REMOVE_CONTACT). Strict: if
     // the radio op fails (disconnected, not on radio) we leave local state alone
     // so the app and radio can't desync — a local-only delete would just resync
@@ -198,6 +201,8 @@ export function registerContactRoutes(api: Hono): void {
   api.post('/api/discovered-contacts/clear', (c) => {
     discoveredStore.clearDiscoveredOnly();
     const holder = stateHolder();
+    // Removed contacts with kept DMs are indexed under their discovered name.
+    holder.invalidateConversationsIndex();
     emit.discovered(discoveredStore.list(holder.getBlockRules()));
     return c.json({ ok: true });
   });

@@ -75,4 +75,18 @@ describe('search — DMs of a removed contact', () => {
 
     expect(search('Alice').messages).toEqual([]);
   });
+
+  // Hidden rows get their own budget: 60 better-scoring removed contacts must
+  // not push a current contact out of the (50-row) visible results.
+  it('does not crowd visible contacts out of the results', () => {
+    for (let i = 0; i < 60; i++) {
+      const pk = i.toString(16).padStart(2, '0').repeat(32);
+      discover(pk, 'Zed');
+      dm(pk, `z${i}`, 'hi');
+    }
+    rebuildConversationsIndex({ channels: [], contacts: [contact(BOB, 'Zed Bob Smith')] });
+
+    const res = searchMessages({ query: 'Zed', sort: 'recency', categories: ['contact'] }, CTX);
+    expect(res.conversations.map((c) => c.key)).toEqual([`c:${BOB}`]);
+  });
 });

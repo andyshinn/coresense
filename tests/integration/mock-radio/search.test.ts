@@ -517,6 +517,37 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       }).toEqual(expected);
     });
 
+    test('a failed re-add rolls back without clearing a removed-from-device channel’s history', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      // The user kept the history ("Remove from device") and adding the
+      // channel back fails at the radio — on a 2 s link the slot write times
+      // out (meshcore-ts#160). The add-channel popover then undoes its PUT with
+      // DELETE ?keepHistory=1, which must not take the history. (The popover's
+      // duplicate-name check stops this re-add while the channel is still
+      // listed; this drives the routes the way its submit does.)
+      const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops'] });
+      world.link(radio, alice, DEFAULT_LINK);
+      const app = await connectApp(transport);
+      await app.addChannel('#ops');
+      await world.play((s) => s.channelPost({ from: alice, channel: '#ops', text: 'ops standup moved' }).wait('3s'));
+      const key = channelKey('#ops');
+      const path = `/api/channels/${encodeURIComponent(key)}`;
+      await app.settle(app.post(`${path}/remove-from-device`));
+
+      transport.faults.delay = '2s';
+      const put = await app.put(path, { key, name: '#ops', kind: 'hashtag' });
+      const pushed = await app.settle(app.post(`${path}/push-to-device`), 10_000);
+      const rolledBack = await app.del(`${path}?keepHistory=1`);
+      await app.advance(2_000);
+
+      expect([put.status, pushed.status, rolledBack.status]).toEqual([200, 503, 200]);
+      expect(app.channelMessages('#ops').map((m) => m.body)).toEqual(['ops standup moved']);
+      expect(messageHits(await search(app, 'standup'))).toEqual([[key, 'ops standup moved']]);
+    });
+
     const deleteOps = async ({ world, radio, transport }: Mesh) => {
       const alice = world.companion({ name: 'Alice', channels: ['Public', '#ops'] });
       world.link(radio, alice, DEFAULT_LINK);
