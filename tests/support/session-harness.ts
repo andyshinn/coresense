@@ -97,12 +97,21 @@ export function makeTestSession(opts: TestSessionOptions = {}): TestSession {
  *  meshcore-ts has no public handle on the handshake, so this reads the
  *  session's private sync lock, which the handshake holds until it returns.
  *  A handshake parked on a fake timer that the test has since uninstalled never
- *  returns (and so never logs), hence the bound. */
+ *  returns (and so never logs), hence the bound — kept on the real clock. */
 async function handshakeSettled(adapter: SessionAdapter): Promise<void> {
   const { syncLock } = adapter.session as unknown as { syncLock: Promise<void> };
   let bound: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([syncLock, new Promise<void>((resolve) => (bound = setTimeout(resolve, HANDSHAKE_SETTLE_BOUND_MS)))]);
-  clearTimeout(bound);
+  await Promise.race([
+    syncLock,
+    new Promise<void>((resolve) => (bound = realSetTimeout(resolve, HANDSHAKE_SETTLE_BOUND_MS))),
+  ]);
+  realClearTimeout(bound);
 }
 
 const HANDSHAKE_SETTLE_BOUND_MS = 1_000;
+
+// Captured at import, before any test can install fake timers: the global
+// teardown runs before anything restores real ones, so a bound on the test's
+// clock would never fire for a test that leaves its fake clock paused.
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
