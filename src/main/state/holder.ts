@@ -390,6 +390,10 @@ class StateHolder {
     this.indexDirty = true;
     this.persist.schedule();
   }
+  /** The keys a conversation's messages are stored under, ignoring case. */
+  conversationKeysIgnoringCase(key: string): string[] {
+    return messagesStore.keysMatchingIgnoringCase(key);
+  }
   /** Hard-delete and tombstone a whole conversation's history (deleting a
    *  contact or channel from the app). Returns the ids removed. */
   clearConversation(key: string): string[] {

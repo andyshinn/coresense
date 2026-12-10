@@ -405,6 +405,17 @@ export const messagesStore = {
     });
   },
 
+  /** Every key messages are stored under that equals `key` ignoring case — a
+   *  DM conversation's key is a hex pubkey, which a caller may have stored in
+   *  either case. A scan (the key index is case-sensitive); only the rare
+   *  contact delete uses it. */
+  keysMatchingIgnoringCase(key: string): string[] {
+    return all<{ key: string }>(
+      openDb().prepare(`SELECT DISTINCT key FROM messages WHERE key = ? COLLATE NOCASE ORDER BY key`),
+      key,
+    ).map((r) => r.key);
+  },
+
   /** Move DMs stored under a placeholder sender (`c:<6-byte-prefix>`) to the
    *  real contact `c:<publicKeyHex>`, widening a prefix-only sender to the
    *  full key. meshcore-ts (0.11.0+) re-keys the rows it holds in memory, but

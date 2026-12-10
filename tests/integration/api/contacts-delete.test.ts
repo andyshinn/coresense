@@ -102,9 +102,42 @@ describe('DELETE /api/contacts/:key', () => {
     expect(stateHolder().getContacts()).toEqual([]);
     expect([messagesStore.findById('upper'), messagesStore.findById('lower')]).toEqual([null, null]);
     expect(deleted.values).toEqual([
-      { key: 'c:deadbeef', ids: ['lower'] },
       { key: 'c:DeadBeef', ids: ['upper'] },
+      { key: 'c:deadbeef', ids: ['lower'] },
     ]);
+  });
+
+  // The library's contact update can land during the radio call and drop the
+  // mixed-case alias from the holder before the route looks.
+  it('clears mixed-case DMs even when the radio update already dropped the contact', async () => {
+    stateHolder().setContacts([{ ...contact, key: 'c:DeadBeef', publicKeyHex: 'DeadBeef' }]);
+    messagesStore.insert(dm('upper', 'c:DeadBeef'));
+    spySession(async () => {
+      stateHolder().setContacts([]);
+    });
+
+    const res = await testRoutes().request('/api/contacts/c%3Adeadbeef', { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(messagesStore.findById('upper')).toBeNull();
+  });
+
+  // Aliases are matched on the conversation key, not on publicKeyHex, which a
+  // PUT can set to another node's.
+  it('leaves a contact whose metadata names the same pubkey under another key alone', async () => {
+    const bob: Contact = { key: 'c:b0b0', publicKeyHex: 'deadbeef', name: 'Bob', kind: 'chat' };
+    stateHolder().setContacts([contact, bob]);
+    messagesStore.insert(dm('alice'));
+    messagesStore.insert(dm('bob', bob.key));
+    spySession(() => Promise.resolve());
+
+    const res = await testRoutes().request('/api/contacts/c%3Adeadbeef', { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(stateHolder().getContacts()).toEqual([bob]);
+    expect(messagesStore.findById('alice')).toBeNull();
+    expect(messagesStore.findById('bob')).not.toBeNull();
+    expect(messagesStore.isDeleted('bob')).toBe(false);
   });
 
   it('keeps the history when the radio op fails', async () => {

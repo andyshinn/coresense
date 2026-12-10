@@ -32,11 +32,13 @@ export function registerContactRoutes(api: Hono): void {
   api.delete('/api/contacts/:key', async (c) => {
     // The path may hold `c:<pubkey>` or a bare pubkey, in any case (the radio
     // command takes either). The radio gets the canonical lowercase pubkey;
-    // locally, every key that names this node goes — the canonical one, the
-    // one as given, and any stored contact's — so the removal and the history
-    // clear hit wherever the contact and its DMs are stored.
-    const givenPk = pubkeyFromKey(c.req.param('key'));
-    const pubkey = givenPk.toLowerCase();
+    // locally, every contact and conversation whose KEY names this node
+    // (ignoring case) goes, so the removal and the history clear hit wherever
+    // they are stored. Matched on the key, never on a contact's publicKeyHex,
+    // which a PUT can set independently of it.
+    const pubkey = pubkeyFromKey(c.req.param('key')).toLowerCase();
+    const canonical = contactKey(pubkey);
+    const sameNode = (key: string) => key.toLowerCase() === canonical;
     // Tell the radio to drop the contact first (CMD_REMOVE_CONTACT). Strict: if
     // the radio op fails (disconnected, not on radio) we leave local state alone
     // so the app and radio can't desync — a local-only delete would just resync
@@ -47,19 +49,15 @@ export function registerContactRoutes(api: Hono): void {
       return fail503(c, err);
     }
     const holder = stateHolder();
-    const keys = new Set([
-      contactKey(pubkey),
-      contactKey(givenPk),
-      ...holder
-        .getContacts()
-        .filter((x) => x.publicKeyHex.toLowerCase() === pubkey)
-        .map((x) => x.key),
-    ]);
-    for (const key of keys) holder.removeContact(key);
+    holder.setContacts(holder.getContacts().filter((x) => !sameNode(x.key)));
     emit.contacts(holder.getContacts());
     // "Remove (clears history)": the DMs go too, tombstoned so a late
     // re-delivery can't bring one back. "Remove from radio" below keeps them.
-    for (const key of keys) announceDeletedMessages(key, holder.clearConversation(key));
+    // Read from the messages table, not the contact list: the library's
+    // contact update during the radio call may already have replaced that.
+    for (const key of holder.conversationKeysIgnoringCase(canonical)) {
+      announceDeletedMessages(key, holder.clearConversation(key));
+    }
     return c.json({ ok: true });
   });
 
