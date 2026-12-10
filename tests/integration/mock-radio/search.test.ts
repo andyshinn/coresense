@@ -38,6 +38,26 @@ async function search(app: MockApp, query: string, opts: Partial<SearchOptions> 
 const messageHits = (r: SearchResults) => r.messages.map((m) => [m.key, m.body]);
 /** [kind, name] for every conversation hit. */
 const conversationHits = (r: SearchResults) => r.conversations.map((c) => [c.kind, c.name]);
+/** A well-formed search answer, whatever it found. A pin's passing sibling
+ *  asserts this on the pin's own query, so a failing request (search() throws
+ *  on a non-200) can't hide inside the test.fails. */
+const WELL_FORMED = {
+  conversations: expect.any(Array),
+  messages: expect.any(Array),
+  total: { conversations: expect.any(Number), messages: expect.any(Number) },
+};
+
+/** Drop the link, bring it back, and check the app really ran a fresh
+ *  handshake (rather than searching the same sqlite file while offline). */
+async function reconnect(app: MockApp, transport: Mesh['transport']): Promise<void> {
+  transport.faults.disconnect();
+  await app.advance(1_000);
+  expect(app.adapter.getSyncProgress().phase).toBe('idle');
+  transport.reconnect();
+  await app.advance(10_000);
+  expect(app.adapter.getSyncProgress().phase).toBe('done');
+  expect(transport.connection.id).toBe('in-process-2');
+}
 
 describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
   const test = mockRadioTest(profile);
@@ -269,10 +289,7 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       const [gone] = app.channelMessages('Public');
       await app.del(`/api/messages/${encodeURIComponent('ch:Public')}/${encodeURIComponent(gone.id)}`);
 
-      transport.faults.disconnect();
-      await app.advance(1_000);
-      transport.reconnect();
-      await app.advance(10_000);
+      await reconnect(app, transport);
 
       expect(messageHits(await search(app, 'good'))).toEqual([['ch:Public', 'here for good']]);
     });
@@ -335,18 +352,22 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const app = await connectApp(transport);
-      await world.play((s) => s.dm({ from: alice, text: 'call me Ally now' }).wait('3s'));
+      // The body names neither name, so only sender expansion can find it.
+      await world.play((s) => s.dm({ from: alice, text: 'new handle soon' }).wait('3s'));
+      const beforeRename = messageHits(await search(app, 'Alice'));
 
       alice.name = 'Ally';
       radio.hears(alice, { timestamp: '10s' });
       await app.advance(3_000);
 
+      expect(beforeRename).toEqual([[keyOf(alice), 'new handle soon']]);
       expect(radio.state.findContact(alice.publicKey)?.name).toBe('Ally');
-      expect((await search(app, 'Alice')).conversations).toEqual([]);
+      const old = await search(app, 'Alice');
+      expect([old.conversations, old.messages]).toEqual([[], []]);
       const res = await search(app, 'Ally');
       expect(res.conversations).toEqual([expect.objectContaining({ key: keyOf(alice), name: 'Ally' })]);
       // Her history follows the contact: same key, found through the new name.
-      expect(messageHits(res)).toEqual([[keyOf(alice), 'call me Ally now']]);
+      expect(messageHits(res)).toEqual([[keyOf(alice), 'new handle soon']]);
     });
 
     // "Remove from radio" frees a slot and keeps the node discovered; it is not
@@ -357,14 +378,19 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       radio.knows(alice);
       const app = await connectApp(transport);
       await world.play((s) => s.dm({ from: alice, text: 'keep this thread' }).wait('3s'));
+      const before = messageHits(await search(app, 'Alice'));
       const removed = await app.settle(app.post(`/api/contacts/${pathKey(alice)}/remove-from-radio`));
-      expect(removed.status).toBe(200);
-      return { app, alice };
+      // The pin's query, run here so the passing test below sees it answer.
+      const byName = await search(app, 'Alice');
+      return { app, alice, before, status: removed.status, byName };
     };
 
     test('a contact removed from the radio keeps its DMs searchable by their text', async ({ world, radio, transport }) => {
-      const { app, alice } = await removeAliceFromRadio({ world, radio, transport });
+      const { app, alice, before, status, byName } = await removeAliceFromRadio({ world, radio, transport });
 
+      expect(before).toEqual([[keyOf(alice), 'keep this thread']]);
+      expect(status).toBe(200);
+      expect(byName).toEqual(WELL_FORMED);
       expect(messageHits(await search(app, 'thread'))).toEqual([[keyOf(alice), 'keep this thread']]);
     });
 
@@ -382,9 +408,9 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       radio,
       transport,
     }) => {
-      const { app, alice } = await removeAliceFromRadio({ world, radio, transport });
+      const { alice, byName } = await removeAliceFromRadio({ world, radio, transport });
 
-      expect(messageHits(await search(app, 'Alice'))).toEqual([[keyOf(alice), 'keep this thread']]);
+      expect(messageHits(byName)).toEqual([[keyOf(alice), 'keep this thread']]);
     });
 
     test('a contact another client removed from the radio leaves the app’s contacts after the next sync', async ({
@@ -417,14 +443,6 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       // name, and its fix may keep a removed contact in the results.
     });
 
-    // KNOWN BUG (docs/superpowers/specs/2026-07-28-message-deletion-design.md,
-    // "Known bugs left alone"): the menu item is "Remove (clears history)", but
-    // DELETE /api/contacts/:key only drops the contact from the holder —
-    // holder.removeContact touches no message row, so the DMs stay in
-    // `messages` and in messages_fts, and searching their text still finds
-    // them under a conversation that no longer exists. Right behaviour: the
-    // contact's messages are deleted (and tombstoned) with it, so search finds
-    // neither the contact nor its history.
     const deleteAlice = async ({ world, radio, transport }: Mesh) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
@@ -433,14 +451,17 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       await world.play((s) => s.dm({ from: alice, text: 'forget all of this' }).wait('3s'));
       const before = messageHits(await search(app, 'forget'));
       const res = await app.settle(app.del(`/api/contacts/${pathKey(alice)}`));
-      return { app, alice, before, status: res.status };
+      // The pin's query, run here so the passing test below sees it answer.
+      const after = await search(app, 'forget');
+      return { app, alice, before, status: res.status, after };
     };
 
     test('deleting a contact removes it from the contact results', async ({ world, radio, transport }) => {
-      const { app, alice, before, status } = await deleteAlice({ world, radio, transport });
+      const { app, alice, before, status, after } = await deleteAlice({ world, radio, transport });
 
       expect(before).toEqual([[keyOf(alice), 'forget all of this']]);
       expect(status).toBe(200);
+      expect(after).toEqual(WELL_FORMED);
       expect((await search(app, 'Alice')).conversations).toEqual([]);
     });
 
@@ -453,9 +474,9 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
     // contact's messages are deleted (and tombstoned) with it, so search finds
     // none of its history. The setup is checked by the passing test above.
     test.fails('deleting a contact clears its DMs from search', async ({ world, radio, transport }) => {
-      const { app } = await deleteAlice({ world, radio, transport });
+      const { after } = await deleteAlice({ world, radio, transport });
 
-      expect((await search(app, 'forget')).total.messages).toBe(0);
+      expect(after.total.messages).toBe(0);
     });
   });
 
@@ -495,10 +516,7 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
         convos: conversationHits(await search(app, 'ops')),
         msgs: messageHits(await search(app, 'standup')),
       };
-      transport.faults.disconnect();
-      await app.advance(1_000);
-      transport.reconnect();
-      await app.advance(10_000);
+      await reconnect(app, transport);
 
       expect(removed.status).toBe(200);
       expect(radio.state.channels.map((c) => c.name)).not.toContain('#ops');
@@ -522,14 +540,17 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
       const removed = await app.settle(app.post(`/api/channels/${key}/remove-from-device`));
       const deleted = await app.del(`/api/channels/${key}`);
       await app.advance(2_000);
-      return { app, before, statuses: [removed.status, deleted.status] };
+      // The pin's query, run here so the passing test below sees it answer.
+      const after = await search(app, 'standup');
+      return { app, before, statuses: [removed.status, deleted.status], after };
     };
 
     test('deleting a channel from the app removes it from the channel results', async ({ world, radio, transport }) => {
-      const { app, before, statuses } = await deleteOps({ world, radio, transport });
+      const { app, before, statuses, after } = await deleteOps({ world, radio, transport });
 
       expect(before).toEqual([[channelKey('#ops'), 'ops standup moved']]);
       expect(statuses).toEqual([200, 200]);
+      expect(after).toEqual(WELL_FORMED);
       expect((await search(app, 'ops')).conversations).toEqual([]);
     });
 
@@ -541,9 +562,9 @@ describe.each(PROFILES)('search under live traffic (%s)', (profile) => {
     // messages are deleted (and tombstoned) with it. The setup is checked by
     // the passing test above.
     test.fails('deleting a channel from the app clears its posts from search', async ({ world, radio, transport }) => {
-      const { app } = await deleteOps({ world, radio, transport });
+      const { after } = await deleteOps({ world, radio, transport });
 
-      expect((await search(app, 'standup')).total.messages).toBe(0);
+      expect(after.total.messages).toBe(0);
     });
   });
 });
