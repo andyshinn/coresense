@@ -14,21 +14,15 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { toSavedRequestDto } from '../../shared/telemetry/dto';
 import { bytesToHex, decodeLpp } from '../../shared/telemetry/lpp';
 import { previousForRequest } from '../../shared/telemetry/previous';
-import {
-  type RequestDetailDto,
-  type SavedRequest,
-  type SavedRequestDto,
-  type SelfLiveReadDto,
-  TELEM_PERM_BASE,
-  TELEM_PERM_ENVIRONMENT,
-  TELEM_PERM_LOCATION,
-  type TelemetryInFlight,
-  type TelemetryOutcome,
-  type TelemetryRoute,
-  type TelemetrySource,
+import type {
+  RequestDetailDto,
+  SavedRequestDto,
+  SelfLiveReadDto,
+  TelemetryInFlight,
+  TelemetryOutcome,
+  TelemetryRoute,
 } from '../../shared/telemetry/types';
-import type { Contact, RepeaterAclRole } from '../../shared/types';
-import { adminSessions } from '../bridge/adminSession';
+import type { Contact } from '../../shared/types';
 import { emit } from '../events/bus';
 import { child } from '../log';
 import { recordLiveRead } from '../node/nodeCache';
@@ -38,7 +32,7 @@ import { stateHolder } from '../state/holder';
 import { telemetryStore } from '../storage/telemetry';
 import { transportManager } from '../transport/manager';
 import { type MeshLockHolder, meshLockHolder, tryAcquireMeshLock } from './meshLock';
-import { telemetryRetention } from './retention';
+import { ALL_PERMS, aclRoleFor, findTelemetryContact, permsFor, saveTelemetry as save, telemetrySourceFor } from './persist';
 
 const log = child('telemetry');
 
@@ -57,7 +51,6 @@ export const TELEMETRY_SELF_TIMEOUT_MS = 5_000;
  *  to outlast the slowest flood estimate firmware gives (~50 s on the slowest
  *  presets), short enough not to strand a reply tag for minutes. */
 const LIB_REPLY_BACKSTOP_MS = 90_000;
-const ALL_PERMS = TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT;
 
 export type TelemetryRequestResult =
   /** The request ran and was saved, whatever its outcome. */
@@ -130,37 +123,6 @@ export function buildTelemetryReqData(): Uint8Array {
   return out;
 }
 
-function findContact(nodeKey: string): Contact | null {
-  return (
-    stateHolder()
-      .getContacts()
-      .find((c) => c.publicKeyHex.toLowerCase() === nodeKey) ?? null
-  );
-}
-
-function sourceFor(contact: Contact | null): TelemetrySource {
-  return contact?.kind === 'chat' || !contact ? 'contact' : 'repeater';
-}
-
-/** The login role at request time, from the admin session the login route
- *  mirrored. The ACL byte is authoritative; a reply without one (older
- *  firmware) still proves admin through isAdmin. */
-function aclRoleFor(nodeKey: string): RepeaterAclRole | null {
-  const s = adminSessions.getSession(`c:${nodeKey}`) ?? adminSessions.getSession(nodeKey);
-  if (!s) return null;
-  return s.aclRole ?? (s.role === 'admin' ? 'admin' : null);
-}
-
-/** B3: the reply carries no grant mask, so infer it. Repeaters and rooms
- *  answer guests with base only and every other role with everything; a
- *  sensor answers with everything; a chat contact's grants are unknowable. */
-function permsFor(contact: Contact | null, aclRole: RepeaterAclRole | null): number | null {
-  if (contact?.kind === 'sensor') return ALL_PERMS;
-  if (contact?.kind !== 'repeater' && contact?.kind !== 'room') return null;
-  if (aclRole === null) return null;
-  return aclRole === 'guest' ? TELEM_PERM_BASE : ALL_PERMS;
-}
-
 /** Route and hops as the radio will use them, from the contact at click time:
  *  a stored out-path means direct, none means flood. */
 function routeFor(contact: Contact | null): { route: TelemetryRoute | null; hops: number | null } {
@@ -197,11 +159,11 @@ export function requestTelemetry(nodeKey: string): Promise<TelemetryRequestResul
   if (!session.hasRadioContact(`c:${nodeKey}`)) return Promise.resolve({ status: 'notOnRadio' });
   const release = tryAcquireMeshLock('telemetry', nodeKey);
   if (!release) return Promise.resolve({ status: 'busy', holder: meshLockHolder() as MeshLockHolder });
-  const contact = findContact(nodeKey);
+  const contact = findTelemetryContact(nodeKey);
   const startedAt = Date.now();
   // The deadline is unknown (null) until RESP_SENT says how long the reply
   // should take.
-  return track({ nodeKey, source: sourceFor(contact), startedAt, deadlineAt: null }, release, (entry) =>
+  return track({ nodeKey, source: telemetrySourceFor(contact), startedAt, deadlineAt: null }, release, (entry) =>
     runRemote(entry, contact),
   );
 }
@@ -390,21 +352,6 @@ async function runSelf(entry: InFlightEntry): Promise<TelemetryRequestResult> {
     permsGranted: ALL_PERMS,
     raw,
   });
-}
-
-/** Persist (best-effort, like the packet log: a bad write must not lose the
- *  result the user is waiting for) and announce. */
-function save(req: SavedRequest): TelemetryRequestResult {
-  let pruned: string[] = [];
-  try {
-    pruned = telemetryStore.insert(req, telemetryRetention(stateHolder().getAppSettings()));
-  } catch (err) {
-    log.warn(`telemetry persist failed: ${errorMessage(err)}`);
-  }
-  const request = toSavedRequestDto(req);
-  emit.telemetrySaved({ request });
-  if (pruned.length > 0) emit.telemetryDeleted({ nodeKey: req.nodeKey, ids: pruned });
-  return { status: 'saved', request };
 }
 
 // ---- My Node live reads ------------------------------------------------------

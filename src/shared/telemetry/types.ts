@@ -14,6 +14,10 @@ export type TelemetryOutcome = 'ok' | 'timeout' | 'error';
 /** `local` = companion self read over BLE/USB/TCP (no airtime). */
 export type TelemetryRoute = 'direct' | 'flood' | 'local';
 
+/** What produced a saved sample: a request someone made, or a push from a
+ *  telemetry subscription (shared/telemetry/subscriptions.ts). */
+export type TelemetryTrigger = 'request' | 'push';
+
 /** TELEM_PERM_* bits (MeshCore src/helpers/SensorManager.h). */
 export const TELEM_PERM_BASE = 0x01;
 export const TELEM_PERM_LOCATION = 0x02;
@@ -61,6 +65,9 @@ export interface SavedRequest {
   permsGranted: number | null;
   /** LPP payload; null when no reply. */
   raw: Uint8Array | null;
+  /** Absent = 'request'. A push has no request: `requestedAt` and
+   *  `repliedAt` are when it arrived, and round trip, hops and route are null. */
+  trigger?: TelemetryTrigger;
 }
 
 /** JSON-safe wire form of a SavedRequest, with the decode attached. */

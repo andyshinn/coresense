@@ -10,6 +10,7 @@ import { stateHolder } from '../../state/holder';
 import { discoveredStore } from '../../storage/discoveredContacts';
 import { packetStore } from '../../storage/packets';
 import { telemetryInFlightSnapshot } from '../../telemetry/service';
+import { telemetrySubscriptionsSnapshot } from '../../telemetry/subscriptions';
 import { transportManager } from '../../transport/manager';
 import { readJson } from '../body';
 import { buildTileManifest } from '../tiles';
@@ -55,6 +56,7 @@ export function registerStateRoutes(api: Hono, deps: RoutesDeps): void {
       macros: macrosStore.list(),
       packets: packetStore.recent(Math.min(retention.liveBufferSize, retention.storedHistorySize)),
       telemetryInFlight: telemetryInFlightSnapshot(),
+      telemetrySubscriptions: telemetrySubscriptionsSnapshot(),
     };
     return c.json(payload);
   });

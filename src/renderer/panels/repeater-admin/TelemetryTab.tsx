@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { hasValidFix } from '../../../shared/geo';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
+import { LiveUpdates } from '../../features/telemetry/LiveUpdates';
 import { TelemetryPanel } from '../../features/telemetry/TelemetryPanel';
 import type { ApiClient } from '../../lib/api';
 import { useStore } from '../../lib/store';
@@ -27,17 +28,25 @@ export function TelemetryTab({ contact, client, session }: Props) {
   const lon = fix ? contact.gpsLon : null;
   const advertPosition = useMemo(() => (lat !== null && lon !== null ? { lat, lon } : null), [lat, lon]);
 
+  const onLogIn = () => setRepeaterAdminTab('login');
+
   return (
-    <TelemetryPanel
-      source="repeater"
-      nodeKey={contact.key}
-      client={client}
-      nodeName={contact.name}
-      target={isRepeater ? 'this repeater' : 'this sensor'}
-      needsLogin={!session}
-      onLogIn={() => setRepeaterAdminTab('login')}
-      advertPosition={advertPosition}
-      canResetPath={contact.hops !== undefined}
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Push telemetry (repeater 1.19+, sensor 1.18+); its samples land in the panel below. */}
+      <LiveUpdates contact={contact} client={client} session={session} onLogIn={onLogIn} />
+      <div className="min-h-0 flex-1">
+        <TelemetryPanel
+          source="repeater"
+          nodeKey={contact.key}
+          client={client}
+          nodeName={contact.name}
+          target={isRepeater ? 'this repeater' : 'this sensor'}
+          needsLogin={!session}
+          onLogIn={onLogIn}
+          advertPosition={advertPosition}
+          canResetPath={contact.hops !== undefined}
+        />
+      </div>
+    </div>
   );
 }

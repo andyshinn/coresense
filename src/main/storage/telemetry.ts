@@ -1,5 +1,11 @@
 import { bytesToHex, hexToBytes } from '../../shared/telemetry/lpp';
-import type { SavedRequest, TelemetryOutcome, TelemetryRoute, TelemetrySource } from '../../shared/telemetry/types';
+import type {
+  SavedRequest,
+  TelemetryOutcome,
+  TelemetryRoute,
+  TelemetrySource,
+  TelemetryTrigger,
+} from '../../shared/telemetry/types';
 import type { RepeaterAclRole } from '../../shared/types';
 import { openDb } from './db';
 
@@ -17,6 +23,7 @@ interface Row {
   acl_role: string | null;
   perms_granted: number | null;
   raw_hex: string | null;
+  trigger_kind: string | null;
 }
 
 /** Rows removed by a prune, grouped by the node they belonged to. */
@@ -42,6 +49,7 @@ function rowToRequest(r: Row): SavedRequest {
     // hexToBytes returns null only for malformed hex, which this module never
     // writes; a hand-edited row then reads as "no reply" rather than throwing.
     raw: r.raw_hex != null ? hexToBytes(r.raw_hex) : null,
+    ...(r.trigger_kind === 'push' ? { trigger: r.trigger_kind as TelemetryTrigger } : {}),
   };
 }
 
@@ -74,8 +82,8 @@ export const telemetryStore = {
       db.prepare(
         `INSERT INTO telemetry_requests
            (id, node_key, source, requested_at, replied_at, outcome, error, round_trip_ms,
-            hops, route, acl_role, perms_granted, raw_hex)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            hops, route, acl_role, perms_granted, raw_hex, trigger_kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         req.id,
         req.nodeKey,
@@ -90,6 +98,7 @@ export const telemetryStore = {
         req.aclRole,
         req.permsGranted,
         req.raw ? bytesToHex(req.raw) : null,
+        req.trigger ?? 'request',
       );
       const pruned = pruneNode(req.nodeKey, keep);
       db.exec('COMMIT');
@@ -106,6 +115,14 @@ export const telemetryStore = {
       .prepare(`SELECT * FROM telemetry_requests WHERE node_key = ? ${NEWEST_FIRST}`)
       .all(nodeKey) as unknown as Row[];
     return rows.map(rowToRequest);
+  },
+
+  /** When the newest pushed sample from a node arrived (epoch ms), or null. */
+  lastPushAt(nodeKey: string): number | null {
+    const row = openDb()
+      .prepare(`SELECT MAX(requested_at) AS at FROM telemetry_requests WHERE node_key = ? AND trigger_kind = 'push'`)
+      .get(nodeKey) as { at: number | null } | undefined;
+    return row?.at ?? null;
   },
 
   get(id: string): SavedRequest | null {

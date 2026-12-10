@@ -134,6 +134,15 @@ describe('applyTelemetrySaved', () => {
     expect(useStore.getState().telemetrySelectedId[A]).toBeUndefined();
   });
 
+  it('keeps the pinned selection for a pushed sample, which the user didn’t ask for', () => {
+    const s = useStore.getState();
+    s.setTelemetryList(A, [req('r1', 1), req('r2', 2)]);
+    s.setTelemetrySelected(A, 'r1');
+    s.applyTelemetrySaved(req('p3', 3, { trigger: 'push' }));
+    expect(ids(A)).toEqual(['p3', 'r2', 'r1']);
+    expect(useStore.getState().telemetrySelectedId[A]).toBe('r1');
+  });
+
   it('caps the list at the retention setting, dropping pruned ids from compare', () => {
     useStore.setState({ appSettings: withRetention(2) });
     const s = useStore.getState();

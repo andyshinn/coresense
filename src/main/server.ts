@@ -80,6 +80,7 @@ const WS_FORWARDS: WsForwards = {
   telemetrySaved: (payload) => ({ type: 'telemetrySaved', payload }),
   telemetryDeleted: (payload) => ({ type: 'telemetryDeleted', payload }),
   telemetryInFlight: (payload) => ({ type: 'telemetryInFlight', payload }),
+  telemetrySubscriptions: (payload) => ({ type: 'telemetrySubscriptions', payload }),
   pathLearned: (event) => ({ type: 'pathLearned', payload: event }),
   deviceIdentity: (identity) => ({ type: 'deviceIdentity', payload: identity }),
   autoAddConfig: (cfg) => ({ type: 'autoAddConfig', payload: cfg }),

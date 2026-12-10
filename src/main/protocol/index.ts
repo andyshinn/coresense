@@ -1,5 +1,6 @@
 import { wireNodeCacheSession } from '../node/nodeCache';
 import { wireAdvertPathSession } from '../state/advertPath';
+import { wireTelemetrySubscriptionSession } from '../telemetry/subscriptions';
 import { transportManager } from '../transport/manager';
 import { SessionAdapter } from './sessionAdapter';
 
@@ -21,6 +22,7 @@ export function existingProtocolSession(): SessionAdapter | null {
 
 wireAdvertPathSession(protocolSession);
 wireNodeCacheSession(protocolSession);
+wireTelemetrySubscriptionSession(protocolSession);
 
 /** Test seam: inject a SessionAdapter double, or pass null to drop the lazy
  *  singleton so the next protocolSession() rebuilds it. Mirrors the

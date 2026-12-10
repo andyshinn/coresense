@@ -1,5 +1,6 @@
 import { normalizeNodeKey } from '../../../shared/telemetry/dto';
 import { COMPARE_MAX_COLUMNS } from '../../../shared/telemetry/previous';
+import type { TelemetrySubscriptionStatus } from '../../../shared/telemetry/subscriptions';
 import type { SavedRequestDto, TelemetryDeletedPayload, TelemetryInFlight } from '../../../shared/telemetry/types';
 import { telemetryRetentionOf } from '../telemetryRetention';
 import type { CoreState, SliceCreator } from './coreState';
@@ -18,6 +19,9 @@ export interface TelemetrySlice {
   telemetryLoaded: Record<string, boolean>;
   /** Pending requests, replaced wholesale by every telemetryInFlight push. */
   telemetryInFlight: TelemetryInFlight[];
+  /** Live-update status per tracked node (bare hex key), replaced wholesale by
+   *  every telemetrySubscriptions push. An untracked node is absent. */
+  telemetrySubscriptions: Record<string, TelemetrySubscriptionStatus>;
   /** The request each node's panel shows. Absent = the newest. */
   telemetrySelectedId: Record<string, string>;
   /** Compare selection per node. Absent = not in compare mode; [] = compare
@@ -39,6 +43,7 @@ export interface TelemetrySlice {
   applyTelemetrySaved: (request: SavedRequestDto) => void;
   applyTelemetryDeleted: (payload: TelemetryDeletedPayload) => void;
   applyTelemetryInFlight: (inFlight: TelemetryInFlight[]) => void;
+  applyTelemetrySubscriptions: (subscriptions: TelemetrySubscriptionStatus[]) => void;
   /** After a WS reconnect: pushes sent while the socket was down are lost, so
    *  take the in-flight snapshot afresh and let mounted panels refetch. */
   resyncTelemetry: (inFlight: TelemetryInFlight[]) => void;
@@ -54,6 +59,7 @@ export const createTelemetrySlice: SliceCreator<TelemetrySlice> = (set) => ({
   telemetryByNode: {},
   telemetryLoaded: {},
   telemetryInFlight: [],
+  telemetrySubscriptions: {},
   telemetrySelectedId: {},
   telemetryCompare: {},
   telemetryFetchLedger: {},
@@ -103,9 +109,11 @@ export const createTelemetrySlice: SliceCreator<TelemetrySlice> = (set) => ({
       const list = sortNewestFirst([request, ...others]).slice(0, telemetryRetentionOf(s.appSettings));
       // A new save is what the user just asked for, so show it: drop any pin
       // to an older request. Retention may have pushed one out of the list.
+      // A push nobody asked for keeps the pin: live updates arrive every few
+      // minutes and mustn't yank the view away from what the user picked.
       const patch = dropStaleTelemetrySelection(s, key, new Set(list.map((r) => r.id)));
       const selectedNow = patch.telemetrySelectedId ?? s.telemetrySelectedId;
-      if (key in selectedNow) {
+      if (request.trigger !== 'push' && key in selectedNow) {
         const { [key]: _selected, ...rest } = selectedNow;
         patch.telemetrySelectedId = rest;
       }
@@ -149,6 +157,8 @@ export const createTelemetrySlice: SliceCreator<TelemetrySlice> = (set) => ({
       };
     }),
   applyTelemetryInFlight: (inFlight) => set(() => ({ telemetryInFlight: inFlight })),
+  applyTelemetrySubscriptions: (subscriptions) =>
+    set(() => ({ telemetrySubscriptions: Object.fromEntries(subscriptions.map((sub) => [sub.nodeKey, sub])) })),
   resyncTelemetry: (inFlight) => set(() => ({ telemetryInFlight: inFlight, telemetryLoaded: {} })),
   setTelemetrySelected: (nodeKey, id) =>
     set((s) => {

@@ -32,6 +32,23 @@ describe('telemetryStore', () => {
     expect(telemetryStore.get(r.id)).toEqual(r);
   });
 
+  it('round-trips a pushed sample as trigger "push" and leaves a request without one', () => {
+    const pushed = req({ trigger: 'push', roundTripMs: null, hops: null, route: null });
+    const asked = req();
+    telemetryStore.insert(pushed, 50);
+    telemetryStore.insert(asked, 50);
+    expect(telemetryStore.get(pushed.id)).toEqual(pushed);
+    expect(telemetryStore.get(asked.id)).not.toHaveProperty('trigger');
+  });
+
+  it('lastPushAt reads the newest pushed sample of one node, null when none', () => {
+    telemetryStore.insert(req({ trigger: 'push', requestedAt: 5000, repliedAt: 5000 }), 50);
+    telemetryStore.insert(req({ trigger: 'push', requestedAt: 9000, repliedAt: 9000 }), 50);
+    telemetryStore.insert(req({ requestedAt: 12_000 }), 50);
+    expect(telemetryStore.lastPushAt(NODE_A)).toBe(9000);
+    expect(telemetryStore.lastPushAt(NODE_B)).toBeNull();
+  });
+
   it('stores a failed request with raw = null and no error field when none was given', () => {
     const r = req({ outcome: 'timeout', repliedAt: null, roundTripMs: null, raw: null });
     telemetryStore.insert(r, 50);

@@ -255,6 +255,19 @@ export class SessionAdapter {
     return new Uint8Array(reply);
   }
 
+  /** Ask a repeater (1.19+) or sensor (1.18+) to push its telemetry when a
+   *  watched value moves (telemetry/subscriptions.ts owns the lifecycle). */
+  subscribeTelemetry(key: string, opts: Parameters<MeshCoreSession['subscribeTelemetry']>[1]) {
+    return this.session.subscribeTelemetry(key, opts);
+  }
+  unsubscribeTelemetry(key: string, opts?: Parameters<MeshCoreSession['unsubscribeTelemetry']>[1]) {
+    return this.session.unsubscribeTelemetry(key, opts);
+  }
+  /** The subscription the library tracks for `key` on this connection, or null. */
+  getTelemetrySubscription(key: string) {
+    return this.session.getTelemetrySubscription(key);
+  }
+
   /** Write a contact's telemetry permissions (flags bits 1–3), keeping the
    *  favourite bit. Resolves false when the radio refuses or times out. */
   setContactTelemetryPerms(key: string, perms: TelemetryPerms): Promise<boolean> {

@@ -11,9 +11,12 @@ import { discoveredStore } from '../../../src/main/storage/discoveredContacts';
 import { telemetryStore } from '../../../src/main/storage/telemetry';
 import { tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import { forgetRadioTelemetryPolicy, markRadioTelemetryPolicyKnown } from '../../../src/main/telemetry/policy';
+import { resetTelemetrySubscriptions, telemetrySubscriptionStatus } from '../../../src/main/telemetry/subscriptions';
 import { transportManager } from '../../../src/main/transport/manager';
+import type { ApiErrorBody } from '../../../src/shared/api/contract';
 import type { DiscoveredContact } from '../../../src/shared/contacts/discovered';
 import { hexToBytes } from '../../../src/shared/telemetry/lpp';
+import type { TelemetrySubscriptionsPayload } from '../../../src/shared/telemetry/subscriptions';
 import type {
   RequestDetailDto,
   SavedRequest,
@@ -590,5 +593,81 @@ describe('telemetry policy — the radio is the source of truth', () => {
     await put('/api/device/identity', { sharePositionInAdvert: false });
     expect(session.readTelemetryPolicy).not.toHaveBeenCalled();
     expect(session.setOtherParams).toHaveBeenCalledWith(policy, false);
+  });
+});
+
+describe('/api/telemetry/:nodeKey/subscription — live updates', () => {
+  const BATTERY = [{ channel: 1, type: 116, delta: 0.05 }];
+  const get = (path: string) => app().request(path);
+
+  beforeEach(() => {
+    fakeSession({ getTelemetrySubscription: () => null });
+    stateHolder().setContacts([{ key: `c:${PK}`, publicKeyHex: PK, name: 'Hilltop', kind: 'repeater' }]);
+  });
+  afterEach(() => {
+    resetTelemetrySubscriptions();
+    stateHolder().setContacts([]);
+  });
+
+  it('stores the thresholds and answers the node waiting for a login', async () => {
+    const res = await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: BATTERY });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ nodeKey: PK, wanted: true, minDeltas: BATTERY, phase: 'waitingLogin' });
+    expect(
+      ((await (await get(`/api/telemetry/${KEY}/subscription`)).json()) as { subscription: unknown }).subscription,
+    ).toMatchObject({ nodeKey: PK, wanted: true });
+  });
+
+  it('lists every node under /subscriptions, which /:nodeKey does not swallow', async () => {
+    await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: BATTERY });
+
+    const res = await get('/api/telemetry/subscriptions');
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as TelemetrySubscriptionsPayload;
+    expect(body.subscriptions.map((s) => s.nodeKey)).toEqual([PK]);
+  });
+
+  it('refuses unwatchable readings, an overlong watch set and GPS on a repeater with 400', async () => {
+    const humidity = await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: [{ channel: 2, type: 104, delta: 1 }] });
+    const gps = await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: [{ channel: 2, type: 136, delta: 1 }] });
+    const many = await put(`/api/telemetry/${KEY}/subscription`, {
+      minDeltas: [116, 117, 103, 115, 101].map((type, i) => ({ channel: i + 1, type, delta: 1 })),
+    });
+
+    for (const res of [humidity, gps, many]) {
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as ApiErrorBody).code).toBe('telemetry_watch_invalid');
+    }
+    expect(telemetrySubscriptionStatus(PK)).toBeNull();
+  });
+
+  it('rejects a body that is not a watch list, and a bad key', async () => {
+    expect((await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: 'battery' })).status).toBe(400);
+    expect((await put('/api/telemetry/nope/subscription', { minDeltas: BATTERY })).status).toBe(400);
+  });
+
+  it('answers 422 not_subscribable for a chat contact or an unknown node', async () => {
+    stateHolder().setContacts([{ key: `c:${PK}`, publicKeyHex: PK, name: 'Alice', kind: 'chat' }]);
+    const chat = await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: BATTERY });
+    const unknown = await put(`/api/telemetry/${'ef'.repeat(32)}/subscription`, { minDeltas: BATTERY });
+
+    for (const res of [chat, unknown]) {
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as ApiErrorBody).code).toBe('not_subscribable');
+    }
+  });
+
+  it('DELETE forgets a node with no lease at once', async () => {
+    await put(`/api/telemetry/${KEY}/subscription`, { minDeltas: BATTERY });
+
+    const res = await del(`/api/telemetry/${KEY}/subscription`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ subscription: null });
+    expect(
+      ((await (await get('/api/telemetry/subscriptions')).json()) as TelemetrySubscriptionsPayload).subscriptions,
+    ).toEqual([]);
   });
 });
