@@ -60,6 +60,27 @@ describe('BlockSenderDialog', () => {
     expect(rules.map((r) => r.groupId)).toEqual([rules[0].groupId, rules[0].groupId, rules[0].groupId]);
   });
 
+  // crypto.randomUUID exists only in secure contexts; the UI is also served
+  // over plain http to LAN browsers, where calling it would throw.
+  it('links a group without crypto.randomUUID (plain-http LAN browsers)', async () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+      throw new TypeError('crypto.randomUUID is not a function');
+    });
+    try {
+      const onClose = vi.fn();
+      renderWithClient(<BlockSenderDialog open prefill={{ name: 'Bob', pubkey: 'aa11' }} onClose={onClose} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+      const rules = addBlockRules.mock.calls[0][1] as Array<{ groupId?: string }>;
+      expect(rules.map((r) => r.groupId)).toEqual([expect.stringMatching(/^sender:[0-9a-f]{32}$/), rules[0].groupId]);
+      expect(randomUUID).not.toHaveBeenCalled();
+    } finally {
+      randomUUID.mockRestore();
+    }
+  });
+
   it('gives each submit its own group', async () => {
     for (let i = 0; i < 2; i++) {
       const onClose = vi.fn();
