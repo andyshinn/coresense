@@ -89,6 +89,19 @@ describe('tabs per node kind', () => {
   });
 });
 
+describe('telemetry live updates', () => {
+  it('offers live updates on repeaters and sensors but not rooms, which have no subscribe handler', () => {
+    act(() => useStore.getState().setRepeaterAdminTab('telemetry'));
+    const { unmount } = renderWithClient(<RepeaterAdmin contact={repeater} />);
+    expect(screen.queryByRole('region', { name: 'Live updates' })).not.toBeNull();
+    unmount();
+
+    act(() => useStore.getState().setRepeaterAdminTab('telemetry'));
+    renderWithClient(<RepeaterAdmin contact={room} />);
+    expect(screen.queryByRole('region', { name: 'Live updates' })).toBeNull();
+  });
+});
+
 describe('role gating', () => {
   it('disables ACL for a read-only login and says why', async () => {
     sessionRole = 'readOnly';

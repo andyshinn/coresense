@@ -265,7 +265,7 @@ export function cliPromptReducer<C extends ConsoleCommand>(
       if (s.rsearch) {
         const { text } = rsearchView(s);
         if (text === null) return { state: s };
-        // A recalled danger command still asks first, like a typed one.
+        // A recalled destructive line still waits for the hold-to-send confirm.
         const recalled = resolveCommand(text, s.commands);
         if (recalled?.danger) {
           return {
