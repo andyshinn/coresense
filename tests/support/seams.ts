@@ -19,8 +19,8 @@ export function spyLifecycle(): SpyLifecycle {
 /** In-memory SecretStore double — no OS keychain. */
 export function memorySecretStore(): SecretStore {
   return {
-    available: () => true,
-    encryptString: (s) => Buffer.from(s, 'utf8'),
-    decryptString: (b) => b.toString('utf8'),
+    available: async () => true,
+    encryptString: async (s) => Buffer.from(s, 'utf8'),
+    decryptString: async (b) => ({ result: b.toString('utf8'), shouldReEncrypt: false }),
   };
 }

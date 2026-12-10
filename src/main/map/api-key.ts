@@ -1,3 +1,4 @@
+import type { Buffer } from 'node:buffer';
 import { existsSync } from 'node:fs';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,6 +18,15 @@ import { userDataDir } from '../runtime/userData';
 const FILE = 'protomaps-api-key.enc';
 const log = child('map-api-key');
 
+// Serializes every blob mutation (set, clear, key-rotation rewrite) so they
+// can't interleave across awaits or share the .tmp file mid-write.
+let mutations: Promise<unknown> = Promise.resolve();
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = mutations.then(fn, fn);
+  mutations = run.catch(() => undefined);
+  return run;
+}
+
 function blobPath(): string {
   return join(userDataDir(), FILE);
 }
@@ -28,25 +38,50 @@ export function hasApiKey(): boolean {
 export async function getApiKey(): Promise<string | null> {
   const path = blobPath();
   if (!existsSync(path)) return null;
-  if (!secretStore().available()) {
+  if (!(await secretStore().available())) {
     log.warn('safeStorage unavailable; cannot decrypt protomaps key blob');
     return null;
   }
+  let cipher: Buffer;
+  let key: string;
+  let shouldReEncrypt: boolean;
   try {
-    const cipher = await readFile(path);
-    return secretStore().decryptString(cipher);
+    cipher = await readFile(path);
+    ({ result: key, shouldReEncrypt } = await secretStore().decryptString(cipher));
   } catch (err) {
     log.error(`failed to read api-key blob: ${errorMessage(err)}`);
     return null;
   }
+  if (shouldReEncrypt) {
+    // The OS key rotated (or a stronger one became available): rewrite the blob
+    // under the current key. Best-effort — the old blob still decrypts. Only
+    // commit if the blob is still the one we decrypted, so a clear or replace
+    // that landed meanwhile isn't undone.
+    try {
+      await serialized(async () => {
+        const current = await readFile(path).catch(() => null);
+        if (current?.equals(cipher)) await writeBlob(key);
+      });
+    } catch (err) {
+      log.warn(`failed to re-encrypt api-key blob: ${errorMessage(err)}`);
+    }
+  }
+  return key;
 }
 
 export async function setApiKey(key: string): Promise<void> {
   if (!key.trim()) throw new Error('key is empty');
-  if (!secretStore().available()) {
-    throw new Error('OS encryption (keychain/DPAPI/libsecret) is not available');
-  }
-  const cipher = secretStore().encryptString(key.trim());
+  await serialized(async () => {
+    if (!(await secretStore().available())) {
+      throw new Error('OS encryption (keychain/DPAPI/libsecret) is not available');
+    }
+    await writeBlob(key.trim());
+  });
+}
+
+/** Callers must hold the `serialized` lock. */
+async function writeBlob(key: string): Promise<void> {
+  const cipher = await secretStore().encryptString(key);
   const path = blobPath();
   const tmp = `${path}.tmp`;
   // Two-step write so a crash mid-encrypt can't leave a truncated blob in place.
@@ -55,5 +90,5 @@ export async function setApiKey(key: string): Promise<void> {
 }
 
 export async function clearApiKey(): Promise<void> {
-  await rm(blobPath(), { force: true });
+  await serialized(() => rm(blobPath(), { force: true }));
 }
