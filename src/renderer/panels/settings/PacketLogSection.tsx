@@ -1,5 +1,5 @@
 import { ScrollText } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { normalizePacketLog } from '../../../shared/packetLog';
 import { PACKET_LOG_BOUNDS, type UiState } from '../../../shared/types';
 import { flushUiState } from '../../app/useUiStatePersistence';
@@ -9,6 +9,8 @@ import { useStore } from '../../lib/store';
 import { useSettingsSection } from './useSectionDraft';
 
 type PacketLogSettings = UiState['packetLog'];
+
+const SECTION_ID = 'extra-packetlog';
 
 const eqPacketLog = (a: PacketLogSettings, b: PacketLogSettings) =>
   a.liveBufferSize === b.liveBufferSize &&
@@ -29,17 +31,18 @@ export function PacketLogSection() {
   // another window's change (say, turning Hide sensitive packets on) is neither
   // shown stale here nor reverted by saving an unrelated retention edit.
   const edits = useRef<Partial<PacketLogSettings>>({});
+  const [saveFailed, setSaveFailed] = useState(false);
+  const setSectionDirty = useStore((s) => s.setSectionDirty);
   const { draft, setDraft, dirty, sectionProps } = useSettingsSection({
-    id: 'extra-packetlog',
+    id: SECTION_ID,
     saved,
     eq: eqPacketLog,
     onSave: async () => {
-      const before = useStore.getState().ui.packetLog;
-      const pending = edits.current;
       // The same normalisation main applies where UiState enters (floor, then
       // clamp into PACKET_LOG_BOUNDS), so what the draft shows is what main keeps.
-      const next = normalizePacketLog({ ...before, ...pending });
+      const next = normalizePacketLog({ ...useStore.getState().ui.packetLog, ...edits.current });
       edits.current = {};
+      // Always a fresh `ui`, so even a retry with nothing edited writes again.
       setPacketLogSettings(next);
       // Show what was actually applied. useSectionDraft only adopts a new saved
       // value while the draft is clean, and a clamped save leaves the draft
@@ -48,26 +51,28 @@ export function PacketLogSection() {
       setDraft(next);
       // Save finishes once main has the setting, not on the next coalesced
       // write: until then main still logs what the user just chose to hide.
+      // If the write fails, nothing is rolled back: a rollback can't know what
+      // main holds (another window may have saved the same value meanwhile),
+      // and its own write could switch privacy off. The store stays the source
+      // of truth that every later ui-state write carries in full; the section
+      // says it isn't confirmed and keeps Save enabled to retry. The caller
+      // toasts the error.
+      setSaveFailed(false);
       try {
         await flushUiState({ strict: true });
       } catch (err) {
-        // Main never got it. Don't show a setting main isn't applying: put back
-        // the fields this save changed, and keep the edit pending (the effect
-        // below rebases the draft onto it) so Save can retry. The caller toasts
-        // the error. Only those fields, and only where they still hold this
-        // save's value: anything another window changed meanwhile came from
-        // main and stays, so the rollback's own write can't revert it.
-        const now = useStore.getState().ui.packetLog;
-        const rollback: Partial<PacketLogSettings> = {};
-        for (const k of Object.keys(pending) as (keyof PacketLogSettings)[]) {
-          if (now[k] === next[k]) Object.assign(rollback, { [k]: before[k] });
-        }
-        edits.current = { ...pending, ...edits.current };
-        if (Object.keys(rollback).length > 0) setPacketLogSettings(rollback);
+        setSaveFailed(true);
         throw err;
       }
     },
   });
+  // A failed save leaves the section unsaved (pill, Save button, navigation
+  // guard) though the draft matches the store. Runs after the hook's own
+  // dirty-flag effect, so it has the last word.
+  const unsaved = dirty || saveFailed;
+  useEffect(() => {
+    setSectionDirty(SECTION_ID, unsaved);
+  }, [unsaved, setSectionDirty]);
 
   // useSectionDraft keeps a dirty draft whole and resets a clean one; either
   // way, the draft is the saved value with the user's pending edits on top.
@@ -89,6 +94,8 @@ export function PacketLogSection() {
   return (
     <SettingsSection
       {...sectionProps}
+      dirty={unsaved}
+      footnote={saveFailed ? 'Not saved: the app’s main process didn’t get these settings. Save again to retry.' : undefined}
       icon={ScrollText}
       title="Packet Log"
       description="How many packets the Packet Log keeps in memory and on disk, and which it leaves out."

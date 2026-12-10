@@ -212,25 +212,60 @@ describe('PacketLogSection', () => {
       expect(await screen.findByText('Save')).toBeTruthy();
     });
 
-    it('when main never gets the setting, shows it off again and keeps the edit to retry', async () => {
+    const notSaved = () => screen.queryByText(/Not saved/);
+    const guardDirty = () => useStore.getState().settingsUi.dirtyById['extra-packetlog'] ?? false;
+
+    it('when main never gets the setting, says so and keeps Save enabled to retry, without rolling back', async () => {
       persistence.failNext = true;
       render(<PacketLogSection />);
       fireEvent.click(toggle());
       fireEvent.click(saveButton());
 
-      // Back to what main is actually applying; the edit is still pending.
       await screen.findByText('Save');
-      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(false);
+      // No rollback: the store, which every later ui-state write carries in
+      // full, keeps the user's choice. The section says it isn't confirmed.
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(true);
       expect(toggle().checked).toBe(true);
+      expect(notSaved()).toBeTruthy();
       expect(screen.getByText('Unsaved')).toBeTruthy();
+      expect(guardDirty()).toBe(true);
+      expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
 
+      // Retry with nothing edited still writes, strictly.
       fireEvent.click(saveButton());
       await screen.findByText('Save');
-      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(true);
+      expect(persistence.flushes).toHaveLength(2);
+      expect(persistence.flushes[1]).toEqual({
+        strict: true,
+        packetLog: { ...DEFAULT_UI_STATE.packetLog, hideSensitive: true },
+      });
+      expect(notSaved()).toBeNull();
       expect(screen.queryByText('Unsaved')).toBeNull();
+      expect(guardDirty()).toBe(false);
     });
 
-    it('a failed save rolls back only its own fields, keeping a change another window made meanwhile', async () => {
+    it('a failed save changes nothing another window saved meanwhile, even the same value', async () => {
+      let fail = (_: Error) => {};
+      persistence.gate = new Promise<void>((_, reject) => {
+        fail = reject;
+      });
+      render(<PacketLogSection />);
+      fireEvent.click(toggle());
+      fireEvent.click(saveButton());
+      await screen.findByText('Saving…');
+
+      // Another window saves the same choice, and main broadcasts it; then
+      // this window's write fails. Nothing may switch privacy back off.
+      remote({ hideSensitive: true });
+      const before = useStore.getState().ui;
+      await act(async () => fail(new Error('offline')));
+      await screen.findByText('Save');
+
+      expect(useStore.getState().ui).toBe(before);
+      expect(useStore.getState().ui.packetLog.hideSensitive).toBe(true);
+    });
+
+    it('a failed retention save keeps a privacy change another window made meanwhile', async () => {
       let fail = (_: Error) => {};
       persistence.gate = new Promise<void>((_, reject) => {
         fail = reject;
@@ -240,15 +275,16 @@ describe('PacketLogSection', () => {
       fireEvent.click(saveButton());
       await screen.findByText('Saving…');
 
-      // Another window turns privacy on while this save is in flight; then it fails.
       remote({ hideSensitive: true });
       await act(async () => fail(new Error('offline')));
       await screen.findByText('Save');
 
-      expect(useStore.getState().ui.packetLog).toEqual({ ...DEFAULT_UI_STATE.packetLog, hideSensitive: true });
+      expect(useStore.getState().ui.packetLog).toEqual({
+        ...DEFAULT_UI_STATE.packetLog,
+        liveBufferSize: 500,
+        hideSensitive: true,
+      });
       expect(toggle().checked).toBe(true);
-      expect((liveInput() as HTMLInputElement).value).toBe('500');
-      expect(screen.getByText('Unsaved')).toBeTruthy();
     });
   });
 });
