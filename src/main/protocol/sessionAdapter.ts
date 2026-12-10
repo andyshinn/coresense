@@ -8,6 +8,7 @@ import { child } from '../log';
 import { stateHolder } from '../state/holder';
 import { messagesStore } from '../storage/messages';
 import { policyFromSelfInfo } from '../telemetry/policy';
+import { replyRouter } from '../transport/replyRouter';
 import { wireSessionEvents } from './adapterEvents';
 import { type LibAutoAddFlags, toLibAutoAdd } from './autoAddMapping';
 
@@ -59,7 +60,10 @@ export class SessionAdapter {
     // silently discarded. Route it into coresense's logging so the protocol
     // layer is inspectable at the level the user chose.
     this.session = new MeshCoreSession({
-      transport,
+      // The bridge shares this link with its clients: appLink notes our writes
+      // so the radio's replies can be told apart by write order, and keeps a
+      // reply to a bridge client's command from being taken as ours.
+      transport: replyRouter.appLink(transport),
       appName: APP_NAME,
       appVersion: APP_VERSION,
       logger: child('meshcore'),

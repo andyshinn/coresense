@@ -11,6 +11,7 @@ import { resetMeshLock } from '../../src/main/telemetry/meshLock';
 import { forgetRadioTelemetryPolicy } from '../../src/main/telemetry/policy';
 import { resetSelfLiveState, resetTelemetryState } from '../../src/main/telemetry/service';
 import { resetTelemetrySubscriptions } from '../../src/main/telemetry/subscriptions';
+import { replyRouter } from '../../src/main/transport/replyRouter';
 
 let currentDir: string | null = null;
 
@@ -37,6 +38,9 @@ export function useTempUserData(): string {
   // My Node's held live read and the user-command counter.
   resetSelfLiveState();
   resetUserCommandGate();
+  // Commands the last test wrote and the radio never answered would hand this
+  // test's replies to their (long gone) owners.
+  replyRouter.reset();
   return currentDir;
 }
 
