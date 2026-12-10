@@ -193,6 +193,15 @@ describe('ChannelPeopleCount', () => {
   });
 });
 
+function Harness({ open }: { open: boolean }) {
+  return (
+    <TooltipProvider>
+      <ChannelPeopleCount channel={ch} />
+      {open && <ChannelPeopleSection channel={ch} />}
+    </TooltipProvider>
+  );
+}
+
 // Regression test for I-3: `peopleQuery` is store-root state, so it outlives
 // `ChannelPeopleSection`, which the rail's Collapsible mounts only while open
 // (Collapsible.tsx: `{open && <div>{children}</div>}`). `ChannelPeopleCount`
@@ -205,15 +214,6 @@ describe('ChannelPeopleSection clears the query on unmount (I-3)', () => {
     __resetChannelStatsCacheForTests();
     useStore.setState({ contacts: [contact()], discovered: [], peopleQuery: '', messagesByKey: {} });
   });
-
-  function Harness({ open }: { open: boolean }) {
-    return (
-      <TooltipProvider>
-        <ChannelPeopleCount channel={ch} />
-        {open && <ChannelPeopleSection channel={ch} />}
-      </TooltipProvider>
-    );
-  }
 
   it('collapsing the section clears peopleQuery so the header count stops showing a stale filter', async () => {
     getChannelStats.mockResolvedValue(stats());

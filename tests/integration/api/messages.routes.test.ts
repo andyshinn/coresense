@@ -117,11 +117,11 @@ describe('POST /api/messages/:key', () => {
 
 describe('POST /api/messages/:key per-packet byte budget (#70)', () => {
   // "Node: " is 6 of the channel's 160 bytes, leaving 154 for the text.
-  const useOwner = () => stateHolder().setOwner({ name: 'Node', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abab' });
+  const setNodeOwner = () => stateHolder().setOwner({ name: 'Node', publicKeyHex: 'ab'.repeat(32), publicKeyShort: 'abab' });
   afterEach(() => stateHolder().setOwner(null));
 
   it('answers 413 for a channel post one byte over, creating no row and writing nothing', async () => {
-    useOwner();
+    setNodeOwner();
     const sendChannelText = vi.fn();
     installSessionStub({ sendChannelText });
     const states = captureBus('messageState');
@@ -138,7 +138,7 @@ describe('POST /api/messages/:key per-packet byte budget (#70)', () => {
   });
 
   it('sends a channel post of exactly the budget', async () => {
-    useOwner();
+    setNodeOwner();
     const sendChannelText = vi.fn(() => Promise.resolve({ ok: true }));
     installSessionStub({ sendChannelText });
 
@@ -149,7 +149,7 @@ describe('POST /api/messages/:key per-packet byte budget (#70)', () => {
   });
 
   it('counts bytes: 132 CJK characters (396 bytes) are refused', async () => {
-    useOwner();
+    setNodeOwner();
     const sendChannelText = vi.fn();
     installSessionStub({ sendChannelText });
 
@@ -160,7 +160,7 @@ describe('POST /api/messages/:key per-packet byte budget (#70)', () => {
   });
 
   it('answers 413 for an oversize DM instead of queuing retries', async () => {
-    useOwner();
+    setNodeOwner();
     const sendDm = vi.fn();
     installSessionStub({ sendDmTextWithRetry: sendDm });
 
