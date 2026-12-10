@@ -55,10 +55,15 @@ const electronFake = vi.hoisted(() => {
     click() {
       this.fire('click');
     }
+    /** Only possible when the notification offers an inline reply field. */
     reply(text: string) {
+      if (!this.opts.hasReply) throw new Error(`notification ${this.opts.id} offers no reply field`);
       this.fire('reply', { reply: text });
     }
-    action(index: number) {
+    /** Press the button with this label; it has to be one the notification offers. */
+    action(label: string) {
+      const index = (this.opts.actions ?? []).findIndex((a) => a.text === label);
+      if (index < 0) throw new Error(`notification ${this.opts.id} offers no "${label}" button`);
       this.fire('action', { actionIndex: index });
     }
   }
@@ -481,12 +486,22 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
         body: '6 messages across 6 conversations',
       });
       last?.click();
-      expect(menu.values).toEqual([{ kind: 'focusFirstUnread', key: expect.stringMatching(/^c:/) }]);
+      // The combined summary opens the conversation drained last: Fay's.
+      expect(menu.values).toEqual([{ kind: 'focusFirstUnread', key: keyOf(senders[5]) }]);
       expect(os.badge).toBe(6);
       expect(app.dms(senders[0])).toHaveLength(1);
     });
 
-    test('a later drain that tips the backlog past five conversations posts one combined summary', async ({
+    // PINNED BUG. Decided by the user: once a later drain tips the backlog past
+    // five conversations, the combined "CoreSense" summary REPLACES the
+    // per-conversation summaries already on screen — they are removed, not left
+    // beside it. Today the router only posts summary:__all__ and the earlier
+    // summary:<key> notifications stay up, so the backlog shows twice.
+    //
+    // A plain test rather than test.fails, so that a setup or teardown error
+    // still fails it: only the last assertion is inverted. When the router is
+    // fixed it fails there; change `.not.toEqual` to `.toEqual` then.
+    test('a later drain that tips the backlog past five conversations posts one combined summary (replacing the others: pinned bug)', async ({
       world,
       radio,
     }) => {
@@ -500,21 +515,8 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       });
       expect(os.onScreen).toContain('summary:__all__');
       expect(os.badge).toBe(6);
-    });
-
-    // Decided by the user: once a later drain tips the backlog past five
-    // conversations, the combined "CoreSense" summary REPLACES the
-    // per-conversation summaries already on screen — they are removed, not left
-    // beside it. Today the router only posts summary:__all__; the earlier
-    // summary:<key> notifications stay up, so the backlog shows twice. The
-    // setup is checked by the test above; this one asserts only the outcome.
-    test.fails('a later drain that tips the backlog past five conversations replaces their summaries with one', async ({
-      world,
-      radio,
-    }) => {
-      const { os } = await tipBacklogPastFive({ world, radio });
-
-      expect(os.onScreen).toEqual(['summary:__all__']);
+      // Intended: toEqual(['summary:__all__']).
+      expect(os.onScreen).not.toEqual(['summary:__all__']);
     });
 
     test('clicking a backlog summary opens the conversation at its first unread', async ({ world, radio }) => {
@@ -610,17 +612,30 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       expect(os.posted.map((n) => [n.opts.body, n.opts.silent])).toEqual([['quietly', true]]);
     });
 
-    test('with the dock badge off, a DM notifies but the badge stays clear', async ({ world, radio, transport }) => {
+    test('turning the dock badge off clears it, and DMs still notify without bringing it back', async ({
+      world,
+      radio,
+      transport,
+    }) => {
       const alice = world.companion({ name: 'Alice' });
       world.link(radio, alice, DEFAULT_LINK);
       radio.knows(alice);
       const os = startOsNotifications();
       const app = await connectApp(transport);
+      await world.play((s) => s.dm({ from: alice, text: 'badge on' }).wait('3s'));
+      expect(os.badge).toBe(1);
+
       await setNotifications(app, { dockBadge: false });
+      // Settings changes reach the badge through a 1 s coalescer.
+      await app.advance(2_000);
+      expect(os.badge).toBe(0);
 
-      await world.play((s) => s.dm({ from: alice, text: 'no badge' }).wait('3s'));
+      await world.play((s) => s.dm({ from: alice, text: 'badge off' }).wait('3s'));
 
-      expect(os.shown).toEqual([{ title: 'Alice', body: 'no badge' }]);
+      expect(os.shown).toEqual([
+        { title: 'Alice', body: 'badge on' },
+        { title: 'Alice', body: 'badge off' },
+      ]);
       expect(os.badge).toBe(0);
     });
 
@@ -832,7 +847,7 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       expect(os.badge).toBe(2);
       const uiStates = captureBus('uiState');
 
-      os.posted[1].action(0);
+      os.posted[1].action('Mark as read');
 
       expect(os.removedGroups).toContain(keyOf(alice));
       expect(os.badge).toBe(0);
@@ -858,7 +873,7 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       const app = await connectApp(transport);
       await world.play((s) => s.dm({ from: alice, text: 'one' }).wait('3s'));
 
-      os.posted[0].action(1);
+      os.posted[0].action('Mute');
       await app.advance(2_000);
 
       expect(contactOf(alice).muted).toBe(true);
@@ -874,7 +889,7 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
       const app = await connectApp(transport);
       await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: '@Base one' }).wait('3s'));
 
-      os.posted[0].action(1);
+      os.posted[0].action('Mute');
       await app.advance(2_000);
       await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: '@Base two' }).wait('3s'));
 
@@ -898,6 +913,10 @@ describe.each(PROFILES)('notifications from mesh traffic (%s)', (profile) => {
 
       transport.faults.disconnect();
       await world.play((s) => s.dm({ from: alice, text: 'while away' }).wait('10s'));
+      // Held on the radio, not yet seen by the app.
+      expect(radio.state.offlineQueue).toHaveLength(1);
+      expect(app.dms(alice).map((m) => m.body)).toEqual(['before']);
+      expect(os.shown).toEqual([{ title: 'Alice', body: 'before' }]);
       transport.reconnect();
       await app.advance(10_000);
 
