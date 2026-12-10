@@ -19,6 +19,8 @@ export interface NotificationSpec {
 export interface NotificationPresenter {
   isSupported(): boolean;
   show(spec: NotificationSpec): void;
+  /** Take one notification, by the id it was shown under, off screen. */
+  remove(id: string): void;
   clearGroup(groupId: string): void;
 }
 
@@ -100,6 +102,16 @@ export function electronPresenter(deps: {
         `show id=${key} group=${spec.groupId ?? '-'} silent=${spec.silent} hasReply=${opts.hasReply ?? false} actions=${opts.actions?.length ?? 0}`,
       );
       n.show();
+    },
+    remove(id) {
+      // close() dismisses a delivered notification on every platform, so it
+      // needs the instance we still hold. One we no longer hold was clicked,
+      // replied to or acted on (already gone), or aged out of MAX_LIVE.
+      const entry = live.get(id);
+      if (!entry) return;
+      live.delete(id);
+      debug(`remove id=${id}`);
+      entry.n.close();
     },
     clearGroup(groupId) {
       for (const [key, entry] of live) {

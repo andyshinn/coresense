@@ -41,6 +41,7 @@ vi.mock('../../../src/main/notifications/present', () => ({
   electronPresenter: () => ({
     isSupported: () => true,
     show: (spec: NotificationSpec) => shown.notifications.push(spec),
+    remove: () => {},
     clearGroup: () => {},
   }),
 }));
