@@ -410,22 +410,22 @@ describe.each(PROFILES)('the Packet Log from on-air bytes (%s)', (profile) => {
   });
 });
 
-// PATH_SUMMARY_FROM_CIPHERTEXT (coresense, src/renderer/lib/decodePacket.ts
-// detailFor): a PATH payload is dest hash · src hash · MAC · ciphertext, the
-// returned path itself being encrypted. @michaelhart/meshcore-decoder 0.3.0
-// parses it as if it were plaintext, reads the dest hash as a path-length byte
-// and flags the payload invalid ("reserved hash size"); detailFor ignores that
-// flag and the list row shows "path len=0" for every returned path. Right
-// behaviour: a sealed PATH summarises like a DM (hashes and/or "encrypted"),
-// never a path length read from the wrong bytes. Decoder-independent, so one
-// profile is enough.
+// PATH_SUMMARY_FROM_CIPHERTEXT (regression, was a test.fails pin;
+// src/renderer/lib/decodePacket.ts detailFor): a PATH payload is dest hash ·
+// src hash · MAC · ciphertext, the returned path itself being encrypted.
+// @michaelhart/meshcore-decoder 0.3.0 parses it as if it were plaintext, reads
+// the dest hash as a path-length byte and flags the payload invalid ("reserved
+// hash size"); detailFor used its pathLength, so the list row showed "path
+// len=0" for every returned path. A sealed PATH now summarises like a DM
+// (hashes, sealed size, "encrypted"), never a path length read from the wrong
+// bytes. Decoder-independent, so one profile is enough.
 describe('Packet Log summaries of a returned path (fw-1.19)', () => {
   const test = mockRadioTest('fw-1.19');
 
   // The flood PATH Alice returns for the first DM below. The world is seeded
   // and runs on fake time, so these bytes are the same every run; the first
   // test proves it, and the pin checks only them, so nothing in the radio
-  // setup can supply test.fails' expected failure.
+  // setup can decide its outcome.
   const PATH_REPLY_HEX = '2100f3694d46f0dd2cd6f117af548f927b802e5121f6';
 
   test('a DM to a contact with no known route logs her flood PATH reply', async ({ world, radio, transport }) => {
@@ -440,7 +440,7 @@ describe('Packet Log summaries of a returned path (fw-1.19)', () => {
     expect(decode(meshRows()[0])).toMatchObject({ routeType: RouteType.Flood, payloadType: PayloadType.Path });
   });
 
-  test.fails('a PATH reply is not summarised with a path length read from its ciphertext', () => {
+  test('a PATH reply is not summarised with a path length read from its ciphertext', () => {
     expect(summarizePacket(PATH_REPLY_HEX).detail ?? '').not.toMatch(/path len=/);
   });
 });

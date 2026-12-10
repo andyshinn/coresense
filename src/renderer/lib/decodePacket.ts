@@ -8,7 +8,6 @@ import {
   type DeviceRole,
   type GroupTextPayload,
   MeshCoreDecoder,
-  type PathPayload,
   PayloadType,
   type RequestPayload,
   type ResponsePayload,
@@ -28,6 +27,20 @@ export interface PacketSummary {
 }
 
 const short = (s: string, n = 8) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** A PATH payload is dest hash (1) · src hash (1) · MAC (2) · ciphertext, the
+ *  returned path, its length and any extra all being inside the ciphertext.
+ *  meshcore-decoder 0.3.0 parses it as plaintext — the dest hash read as a
+ *  path-length byte — so its pathLength/pathHashes/extraType are noise (and
+ *  usually flagged invalid). Summarise it from the raw bytes, like a DM. */
+function sealedPathDetail(rawHex: string, hop: string): string | null {
+  const bytes = rawHex.length / 2;
+  if (!Number.isInteger(bytes) || bytes < 4) return null;
+  // Upper case, as the decoder prints a DM's hashes.
+  const dest = rawHex.slice(0, 2).toUpperCase();
+  const src = rawHex.slice(2, 4).toUpperCase();
+  return `${src}→${dest} ${bytes - 4}B encrypted${hop}`;
+}
 
 function detailFor(p: DecodedPacket): string | null {
   const d = p.payload.decoded;
@@ -69,10 +82,8 @@ function detailFor(p: DecodedPacket): string | null {
       const a = d as AckPayload;
       return `cs ${short(a.checksum, 8)}`;
     }
-    case PayloadType.Path: {
-      const pp = d as PathPayload;
-      return `path len=${pp.pathLength}${pp.extraType ? ` extra=0x${pp.extraType.toString(16)}` : ''}`;
-    }
+    case PayloadType.Path:
+      return sealedPathDetail(p.payload.raw, hop);
     case PayloadType.Trace: {
       const t = d as TracePayload;
       return `tag ${t.traceTag} hops=${t.pathHashes.length}`;
