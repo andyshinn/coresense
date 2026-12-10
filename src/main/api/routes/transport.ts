@@ -1,14 +1,19 @@
 import type { Hono } from 'hono';
 import type { WifiDiscoverResponse } from '../../../shared/api/contract';
 import { advertBodySchema, connectBodySchema } from '../../../shared/api/schemas';
+import { parseTcpDeviceId } from '../../../shared/tcpTarget';
 import { recordSelfAdvert } from '../../node/nodeCache';
 import { protocolSession } from '../../protocol';
 import { transportManager } from '../../transport/manager';
+import { isOwnBridgeRadio, isOwnBridgeTarget } from '../../transport/ownBridge';
 import { discoverWifiRadios } from '../../transport/tcpDiscovery';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
+import type { RoutesDeps } from './app';
 
-export function registerTransportRoutes(api: Hono): void {
+export function registerTransportRoutes(api: Hono, deps: Pick<RoutesDeps, 'bridgeStatus'>): void {
+  const { bridgeStatus } = deps;
+
   api.get('/api/transport/state', (c) => c.json(transportManager.getState()));
 
   api.post('/api/transport/advert', async (c) => {
@@ -36,7 +41,10 @@ export function registerTransportRoutes(api: Hono): void {
   // usable network interface, multicast blocked) is a 503 like a failed scan.
   api.get('/api/transport/wifi/discover', async (c) => {
     try {
-      return c.json({ radios: await discoverWifiRadios() } satisfies WifiDiscoverResponse);
+      const found = await discoverWifiRadios();
+      const status = bridgeStatus();
+      const radios = found.filter((r) => !isOwnBridgeRadio(r, status));
+      return c.json({ radios } satisfies WifiDiscoverResponse);
     } catch (err) {
       return fail503(c, err);
     }
@@ -44,6 +52,14 @@ export function registerTransportRoutes(api: Hono): void {
 
   api.post('/api/transport/connect', async (c) => {
     const { deviceId } = await readJson(c, connectBodySchema, { optional: true });
+    const target = deviceId ? parseTcpDeviceId(deviceId) : null;
+    const status = bridgeStatus();
+    if (target && isOwnBridgeTarget(target, status)) {
+      return c.json(
+        { error: `Port ${status.tcpPort} on this computer is Coresense's own radio bridge, not a WiFi radio` },
+        400,
+      );
+    }
     const transport = transportManager.getTransport();
     if (!transport) return c.json({ error: 'No active transport' }, 400);
     try {

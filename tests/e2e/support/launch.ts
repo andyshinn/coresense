@@ -73,6 +73,8 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchedApp> 
     env: {
       ...env,
       CORESENSE_USER_DATA: userDataDir,
+      // Marks an automated run: the app shows no blocking startup-error dialog.
+      CORESENSE_E2E: '1',
       ...radioEnv(opts),
       CORESENSE_LOG_LEVEL: 'warn',
       // Bind an ephemeral port. Without this the test app claims a well-known

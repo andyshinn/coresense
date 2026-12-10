@@ -8,10 +8,14 @@ import {
 
 function fakeBrowser(services: DiscoveredService[]) {
   let up: ((s: DiscoveredService) => void) | null = null;
+  let error: ((err: Error) => void) | null = null;
   const stop = vi.fn();
   const browser: ServiceBrowser = {
     onUp: (cb) => {
       up = cb;
+    },
+    onError: (cb) => {
+      error = cb;
     },
     stop,
   };
@@ -21,6 +25,7 @@ function fakeBrowser(services: DiscoveredService[]) {
     announce: () => {
       for (const s of services) up?.(s);
     },
+    fail: (err: Error) => error?.(err),
   };
 }
 
@@ -78,6 +83,18 @@ describe('WiFi radio discovery', () => {
       ['Base Camp', 'tcp:192.168.1.50:5000'],
     ]);
     expect(fake.stop).toHaveBeenCalledOnce();
+  });
+
+  it('fails, and stops browsing, when the multicast socket errors mid-window', async () => {
+    vi.useFakeTimers();
+    const fake = fakeBrowser([RADIO]);
+    const found = discoverWifiRadios({ windowMs: 2_000, browse: fake.browse });
+    const failed = expect(found).rejects.toThrow('bind EADDRINUSE 0.0.0.0:5353');
+    fake.announce();
+    fake.fail(Object.assign(new Error('bind EADDRINUSE 0.0.0.0:5353'), { code: 'EADDRINUSE' }));
+    await failed;
+    expect(fake.stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('answers an empty list when nothing announces itself', async () => {

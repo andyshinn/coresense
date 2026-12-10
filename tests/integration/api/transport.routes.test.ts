@@ -7,7 +7,7 @@ import { transportManager } from '../../../src/main/transport/manager';
 import type { ITransport } from '../../../src/main/transport/types';
 import type { ApiErrorBody, OkResponse, WifiDiscoverResponse } from '../../../src/shared/api/contract';
 import type { TransportState } from '../../../src/shared/types';
-import { installSessionStub, json, testRoutes } from '../../support/api';
+import { installSessionStub, json, stubBridgeStatus, testRoutes } from '../../support/api';
 
 const post = (path: string, init: RequestInit = { method: 'POST' }) => testRoutes().request(path, init);
 
@@ -102,6 +102,20 @@ describe('POST /api/transport/connect', () => {
     },
   );
 
+  it("answers 400, without dialing, for this app's own radio bridge port", async () => {
+    const t = fakeTransport();
+    const bridgeStatus = () => ({ ...stubBridgeStatus(), tcpPort: 5000 });
+
+    const res = await testRoutes({ bridgeStatus }).request(
+      '/api/transport/connect',
+      json('POST', { deviceId: 'tcp:127.0.0.1:5000' }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as ApiErrorBody).error).toMatch(/own radio bridge/);
+    expect(t.connect).not.toHaveBeenCalled();
+  });
+
   it('answers 400 when no transport is installed', async () => {
     const res = await post('/api/transport/connect', json('POST', { deviceId: 'AA:BB:CC' }));
 
@@ -158,6 +172,23 @@ describe('GET /api/transport/wifi/discover', () => {
 
     expect(res.status).toBe(200);
     expect((await res.json()) as WifiDiscoverResponse).toEqual({ radios });
+  });
+
+  it("leaves out this app's own radio bridge, which advertises the same service type", async () => {
+    const radio = {
+      id: 'tcp:192.168.1.50:5000',
+      name: 'Base Camp',
+      host: '192.168.1.50',
+      port: 5000,
+      firmwareVersion: null,
+    };
+    const self = { id: 'tcp:127.0.0.1:5000', name: 'studio-mac', host: '127.0.0.1', port: 5000, firmwareVersion: null };
+    discovery.discoverWifiRadios.mockResolvedValueOnce([radio, self]);
+    const bridgeStatus = () => ({ ...stubBridgeStatus(), tcpPort: 5000, mdnsServiceName: 'studio-mac' });
+
+    const res = await testRoutes({ bridgeStatus }).request('/api/transport/wifi/discover');
+
+    expect((await res.json()) as WifiDiscoverResponse).toEqual({ radios: [radio] });
   });
 
   it('answers 503 with the reason when the browse fails', async () => {

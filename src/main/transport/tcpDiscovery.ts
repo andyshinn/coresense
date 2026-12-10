@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import { Bonjour } from 'bonjour-service';
 import { formatTcpDeviceId } from '../../shared/tcpTarget';
 import type { WifiRadio } from '../../shared/types';
@@ -18,9 +19,11 @@ export interface DiscoveredService {
   txt?: Record<string, unknown>;
 }
 
-/** A running browse: emits each service it resolves; `stop` ends it. */
+/** A running browse: emits each service it resolves, and any socket failure;
+ *  `stop` ends it. */
 export interface ServiceBrowser {
   onUp(cb: (service: DiscoveredService) => void): void;
+  onError(cb: (err: Error) => void): void;
   stop(): void;
 }
 
@@ -28,15 +31,30 @@ export interface ServiceBrowser {
  *  firmware publishes it when built with ENABLE_ESP_MDNS, with TXT
  *  `node-name` / `firmware-version`. */
 export function bonjourBrowser(): ServiceBrowser {
-  const bonjour = new Bonjour();
+  // The multicast socket fails asynchronously (EACCES/EADDRINUSE on bind, a
+  // failed send): bonjour-service throws it from its default error callback,
+  // and multicast-dns emits it with no listener. Both would be uncaught in the
+  // main process, so route each to the browse's error handler.
+  let onError: (err: Error) => void = (err) => logger.warn(`mDNS browse: ${err.message}`);
+  const report = (err: Error) => onError(err);
+  const bonjour = new Bonjour({}, report);
+  (bonjour as unknown as { server?: { mdns?: EventEmitter } }).server?.mdns?.on('error', report);
   const browser = bonjour.find({ type: 'meshcore', protocol: 'tcp' });
   return {
     onUp: (cb) => {
       browser.on('up', (service) => cb(service));
     },
+    onError: (cb) => {
+      onError = cb;
+    },
     stop: () => {
-      browser.stop();
-      bonjour.destroy();
+      onError = (err) => logger.debug(`mDNS browse after stop: ${err.message}`);
+      try {
+        browser.stop();
+        bonjour.destroy();
+      } catch (err) {
+        logger.debug(`mDNS browse stop: ${(err as Error).message}`);
+      }
     },
   };
 }
@@ -68,19 +86,24 @@ export function toWifiRadio(s: DiscoveredService): WifiRadio {
 }
 
 /** Listen for WiFi radios for `windowMs` and return those found, by name,
- *  one entry per address. */
+ *  one entry per address. A socket failure during the window rejects. */
 export async function discoverWifiRadios(
   opts: { windowMs?: number; browse?: () => ServiceBrowser } = {},
 ): Promise<WifiRadio[]> {
   const browser = (opts.browse ?? bonjourBrowser)();
   const found = new Map<string, WifiRadio>();
-  browser.onUp((s) => {
-    const radio = toWifiRadio(s);
-    found.set(radio.id, radio);
-  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await new Promise((resolve) => setTimeout(resolve, opts.windowMs ?? WIFI_DISCOVERY_WINDOW_MS));
+    await new Promise<void>((resolve, reject) => {
+      browser.onError(reject);
+      browser.onUp((s) => {
+        const radio = toWifiRadio(s);
+        found.set(radio.id, radio);
+      });
+      timer = setTimeout(resolve, opts.windowMs ?? WIFI_DISCOVERY_WINDOW_MS);
+    });
   } finally {
+    clearTimeout(timer);
     browser.stop();
   }
   logger.debug(`mDNS found ${found.size} WiFi radio(s)`);

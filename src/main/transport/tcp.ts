@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import net from 'node:net';
 import { type Models, type Ports, Transports } from '@andyshinn/meshcore-ts';
 import { errorMessage } from '../../shared/errors';
-import { formatHostPort, parseTcpDeviceId } from '../../shared/tcpTarget';
+import { formatHostPort, parseTcpDeviceId, type TcpTarget } from '../../shared/tcpTarget';
 import { emit } from '../events/bus';
 import { child } from '../log';
 import { announceTransportState, tapInboundFrame } from './packetTap';
@@ -44,6 +44,9 @@ export interface NodeSocketLike {
   on(event: 'error', cb: (err: Error) => void): unknown;
 }
 
+type Settle = { resolve: () => void; reject: (err: Error) => void };
+type PendingWrite = { timer: NodeJS.Timeout; waiter: Settle | null };
+
 export interface TcpTransportDeps {
   /** Build and start dialing a socket. Default `net.createConnection`. */
   createSocket?: (host: string, port: number) => NodeSocketLike;
@@ -75,8 +78,15 @@ export class TcpTransport implements ITransport {
   private userDisconnected = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
-  /** Write callbacks still pending, each with its stall timer. */
-  private readonly pendingWrites = new Set<NodeJS.Timeout>();
+  /** Bumped by every connect() and disconnect() the app asks for. A dial or
+   *  reconnect loop from an older generation has been superseded: it may not
+   *  announce a state or schedule another attempt. */
+  private generation = 0;
+  /** Writes whose callback has not run yet: their stall timer and the send
+   *  waiting on them. */
+  private readonly pendingWrites = new Set<PendingWrite>();
+  /** Handed from sendBytes() to the write the lib makes for it. */
+  private writeWaiter: Settle | null = null;
 
   private state: Models.TransportState = 'idle';
   private dataCb: ((bytes: Uint8Array) => void) | null = null;
@@ -102,6 +112,13 @@ export class TcpTransport implements ITransport {
   async connect(deviceId: string): Promise<void> {
     const target = parseTcpDeviceId(deviceId);
     if (!target) throw new Error(`Not a WiFi radio address: ${deviceId}`);
+    // A radio the user picked starts a fresh backoff and retires any dial or
+    // reconnect loop still running for the previous one.
+    this.reconnectAttempts = 0;
+    await this.dial(deviceId, target, ++this.generation);
+  }
+
+  private async dial(deviceId: string, target: TcpTarget, gen: number): Promise<void> {
     this.userDisconnected = false;
     this.clearReconnectTimer();
     // A second connect while a link is up (or dialing) replaces it.
@@ -128,15 +145,14 @@ export class TcpTransport implements ITransport {
     try {
       await link.connect();
       // disconnect() (or another connect) landed while we were dialing.
-      if (this.link !== link) throw new Error(`Connect to ${where} was cancelled`);
+      if (gen !== this.generation || this.link !== link) throw new Error(`Connect to ${where} was cancelled`);
     } catch (err) {
-      if (this.link === link) {
-        this.link = null;
-        this.socket = null;
-      }
+      if (this.link === link) this.dropLink();
       void link.close().catch(noop);
       logger.warn(`connect to ${where} failed: ${errorMessage(err)}`);
-      emit.transportState('idle');
+      // A superseded dial says nothing: the state on the bus is its
+      // successor's.
+      if (gen === this.generation) emit.transportState('idle');
       throw err;
     }
     this.reconnectAttempts = 0;
@@ -145,6 +161,7 @@ export class TcpTransport implements ITransport {
   }
 
   async disconnect(): Promise<void> {
+    this.generation++;
     this.userDisconnected = true;
     this.reconnectAttempts = 0;
     this.clearReconnectTimer();
@@ -158,13 +175,27 @@ export class TcpTransport implements ITransport {
     await this.disconnect();
   }
 
+  /** Resolves once the socket has handed the frame to the kernel, so a
+   *  caller that awaits each send (the bridge's send worker) is held back
+   *  while the radio isn't reading. Rejects if the write fails, stalls past
+   *  TCP_WRITE_TIMEOUT_MS, or the link drops first. */
   async sendBytes(bytes: Buffer): Promise<void> {
     const link = this.link;
     if (!link || this.state !== 'connected') throw new Error('Not connected');
     logger.trace(
       `TCP_TX ${bytes.length}B cmd=0x${(bytes[0] ?? 0).toString(16).padStart(2, '0')} hex=${bytes.toString('hex')}`,
     );
-    await link.send(Uint8Array.from(bytes));
+    const written = new Promise<void>((resolve, reject) => {
+      this.writeWaiter = { resolve, reject };
+    });
+    try {
+      // The lib frames the bytes and writes them synchronously, inside this
+      // call; boundedWrite takes the waiter there.
+      await link.send(Uint8Array.from(bytes));
+    } finally {
+      this.writeWaiter = null;
+    }
+    await written;
   }
 
   /** Dial, with socket options set and writes bounded. Handed to the lib as
@@ -185,18 +216,26 @@ export class TcpTransport implements ITransport {
   }
 
   private boundedWrite(socket: NodeSocketLike, bytes: Uint8Array): void {
-    const timer = setTimeout(() => {
-      this.pendingWrites.delete(timer);
-      if (this.socket !== socket) return;
-      logger.warn(`TCP write stalled for ${TCP_WRITE_TIMEOUT_MS}ms; assuming the link is dead`);
-      // The lib sees the socket close and reports 'idle'; onLinkState takes
-      // it from there (drop + reconnect).
-      socket.destroy();
-    }, TCP_WRITE_TIMEOUT_MS);
-    this.pendingWrites.add(timer);
-    socket.write(bytes, () => {
-      clearTimeout(timer);
-      this.pendingWrites.delete(timer);
+    const waiter = this.writeWaiter;
+    this.writeWaiter = null;
+    const pending: PendingWrite = {
+      waiter,
+      timer: setTimeout(() => {
+        if (!this.pendingWrites.delete(pending)) return;
+        pending.waiter?.reject(new Error(`TCP write timeout after ${TCP_WRITE_TIMEOUT_MS}ms`));
+        if (this.socket !== socket) return;
+        logger.warn(`TCP write stalled for ${TCP_WRITE_TIMEOUT_MS}ms; assuming the link is dead`);
+        // The lib sees the socket close and reports 'idle'; onLinkState takes
+        // it from there (drop + reconnect).
+        socket.destroy();
+      }, TCP_WRITE_TIMEOUT_MS),
+    };
+    this.pendingWrites.add(pending);
+    socket.write(bytes, (err) => {
+      if (!this.pendingWrites.delete(pending)) return;
+      clearTimeout(pending.timer);
+      if (err) pending.waiter?.reject(err);
+      else pending.waiter?.resolve();
     });
   }
 
@@ -223,14 +262,18 @@ export class TcpTransport implements ITransport {
     void link.close().catch(noop);
     announceTransportState('idle', deviceId ?? undefined, this.setLibState);
     if (this.userDisconnected || !deviceId) return;
-    this.scheduleReconnect(deviceId);
+    this.scheduleReconnect(deviceId, this.generation);
   }
 
-  /** Forget the current link. The caller announces the state. */
+  /** Forget the current link, failing the sends still waiting on it. The
+   *  caller announces the state. */
   private dropLink(): void {
     this.link = null;
     this.socket = null;
-    for (const timer of this.pendingWrites) clearTimeout(timer);
+    for (const pending of this.pendingWrites) {
+      clearTimeout(pending.timer);
+      pending.waiter?.reject(new Error('Disconnected'));
+    }
     this.pendingWrites.clear();
   }
 
@@ -246,20 +289,26 @@ export class TcpTransport implements ITransport {
     }
   }
 
-  private scheduleReconnect(deviceId: string): void {
+  private scheduleReconnect(deviceId: string, gen: number): void {
+    const target = parseTcpDeviceId(deviceId);
+    if (!target) return;
     this.clearReconnectTimer();
     const attempt = this.reconnectAttempts;
     const exp = Math.min(TCP_RECONNECT_BASE_DELAY_MS * 2 ** attempt, TCP_RECONNECT_MAX_DELAY_MS);
     const delay = exp + Math.floor(this.random() * 1000);
     this.reconnectAttempts = attempt + 1;
     logger.info(`reconnect to ${deviceId} scheduled in ${delay}ms (attempt ${attempt + 1})`);
+    const live = () => gen === this.generation && !this.userDisconnected;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.userDisconnected) return;
-      this.connect(deviceId).catch((err) => {
+      if (!live()) return;
+      this.dial(deviceId, target, gen).catch((err) => {
+        // Superseded by a connect to another radio, or a disconnect: that
+        // call owns the state now, and this loop ends here.
+        if (!live()) return;
         logger.warn(`reconnect to ${deviceId} failed: ${errorMessage(err)}`);
         emit.error(`Reconnect to ${deviceId} failed: ${errorMessage(err)}`);
-        if (!this.userDisconnected) this.scheduleReconnect(deviceId);
+        this.scheduleReconnect(deviceId, gen);
       });
     }, delay);
   }

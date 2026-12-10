@@ -105,6 +105,10 @@ export class SwitchingTransport implements ITransport {
     if (prev === next) return;
     if (prev) {
       logger.info(`switching transport ${prev.type} → ${next.type}`);
+      // A scan window still open would close later with its own 'idle',
+      // over the new radio's state; disconnect() cancels a connect or
+      // reconnect still in progress.
+      await prev.stopScan?.();
       await prev.disconnect();
     }
     this.active = next;

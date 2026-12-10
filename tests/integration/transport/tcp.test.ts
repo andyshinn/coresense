@@ -25,13 +25,17 @@ class FakeSocket extends EventEmitter implements NodeSocketLike {
   /** When false, write callbacks are held — the kernel send buffer is full. */
   flushes = true;
   readonly heldCallbacks: Array<() => void> = [];
+  /** When set, every write calls back with this error. */
+  writeError: Error | null = null;
   noDelay: boolean | undefined;
   keepAlive: boolean | undefined;
 
   write(bytes: Uint8Array, cb?: (err?: Error | null) => void): boolean {
     this.written.push(Uint8Array.from(bytes));
     if (cb) {
-      if (this.flushes) process.nextTick(cb);
+      const err = this.writeError;
+      if (err) process.nextTick(() => cb(err));
+      else if (this.flushes) process.nextTick(cb);
       else this.heldCallbacks.push(cb);
     }
     return true;
@@ -262,20 +266,63 @@ describe('TcpTransport', () => {
     expect(h.dials).toHaveLength(1);
   });
 
-  it('treats a write that never flushes as a dead link', async () => {
+  it('treats a write that never flushes as a dead link, and fails the send waiting on it', async () => {
     const h = harness();
     await connected(h);
     h.socket().flushes = false;
 
-    await h.t.sendBytes(Buffer.of(0x16));
+    const send = h.t.sendBytes(Buffer.of(0x16));
+    const failed = expect(send).rejects.toThrow(/TCP write timeout/);
     await vi.advanceTimersByTimeAsync(TCP_WRITE_TIMEOUT_MS - 1);
     expect(h.socket().destroyed).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
 
+    await failed;
     expect(h.socket().destroyed).toBe(true);
     expect(h.t.libTransport.getState()).toBe('idle');
     await vi.advanceTimersByTimeAsync(TCP_RECONNECT_BASE_DELAY_MS);
     expect(h.dials).toHaveLength(2);
+  });
+
+  it('holds a send until the socket has flushed it, so a caller feels backpressure', async () => {
+    const h = harness();
+    await connected(h);
+    h.socket().flushes = false;
+    let done = false;
+
+    const send = h.t.sendBytes(Buffer.of(0x16)).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(done).toBe(false);
+
+    for (const cb of h.socket().heldCallbacks.splice(0)) cb();
+    await send;
+    expect(done).toBe(true);
+    // Flushed in time: the link is fine.
+    await vi.advanceTimersByTimeAsync(TCP_WRITE_TIMEOUT_MS * 2);
+    expect(h.socket().destroyed).toBe(false);
+  });
+
+  it('fails a send whose write errors', async () => {
+    const h = harness();
+    await connected(h);
+    h.socket().writeError = new Error('write EPIPE');
+
+    await expect(h.t.sendBytes(Buffer.of(0x16))).rejects.toThrow(/EPIPE/);
+  });
+
+  it('fails a send still waiting on the socket when the link drops', async () => {
+    const h = harness();
+    await connected(h);
+    h.socket().flushes = false;
+
+    const send = h.t.sendBytes(Buffer.of(0x16));
+    const failed = expect(send).rejects.toThrow(/Disconnected/);
+    h.socket().destroy();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await failed;
   });
 
   it('does not count a write that flushed in time against the link', async () => {
@@ -287,6 +334,59 @@ describe('TcpTransport', () => {
 
     expect(h.socket().destroyed).toBe(false);
     expect(h.t.libTransport.getState()).toBe('connected');
+  });
+
+  it('retires a reconnect still dialing when the user picks another radio', async () => {
+    const h = harness();
+    const errors = captureBus('errorMessage');
+    await connected(h);
+    h.socket().destroy(); // radio A drops
+    await vi.advanceTimersByTimeAsync(TCP_RECONNECT_BASE_DELAY_MS);
+    expect(h.dials).toHaveLength(2); // A's redial, not yet answered
+    const states = captureBus('transportState');
+
+    await connected(h, 'tcp:192.168.1.51:5000'); // the user picks radio B
+    // A's dial is closed under it; nothing of A's may speak for B, or redial.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(h.dials.map((d) => d.host)).toEqual(['192.168.1.50', '192.168.1.50', '192.168.1.51']);
+    expect(states.calls).toEqual([
+      ['connecting', 'tcp:192.168.1.51:5000'],
+      ['connected', 'tcp:192.168.1.51:5000'],
+    ]);
+    expect(errors.values).toEqual([]);
+    expect(h.t.libTransport.getState()).toBe('connected');
+  });
+
+  it('starts a new radio’s backoff from the beginning', async () => {
+    const h = harness();
+    await connected(h);
+    const refuse = () => h.socket().emit('error', new Error('connect ECONNREFUSED'));
+    h.socket().destroy();
+    await vi.advanceTimersByTimeAsync(3_000);
+    refuse(); // A: attempt 1 failed, the next waits 6 s
+    await vi.advanceTimersByTimeAsync(0);
+
+    await connected(h, 'tcp:192.168.1.51:5000');
+    h.socket().destroy(); // B drops
+
+    await vi.advanceTimersByTimeAsync(TCP_RECONNECT_BASE_DELAY_MS);
+    expect(h.dials.at(-1)).toEqual({ host: '192.168.1.51', port: 5000 });
+    expect(h.dials).toHaveLength(4);
+  });
+
+  it('a disconnect during a dial leaves the app idle and does not redial', async () => {
+    const h = harness();
+    const p = h.t.connect(DEVICE);
+    const cancelled = expect(p).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await h.t.disconnect();
+    await cancelled;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(h.dials).toHaveLength(1);
+    expect(h.t.libTransport.getState()).toBe('idle');
   });
 
   it('replaces the current link when asked to connect to another radio', async () => {

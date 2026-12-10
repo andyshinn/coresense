@@ -11,7 +11,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { api } from '../../lib/api';
 import { useApiClient } from '../../lib/apiClientContext';
-import { loadLastTcpTarget, saveLastDevice } from '../../lib/lastDevice';
+import { loadLastDevice, loadLastTcpTarget, saveLastDevice } from '../../lib/lastDevice';
 import { notify } from '../../lib/notify';
 import { cn } from '../../lib/utils';
 
@@ -139,13 +139,18 @@ export function useRememberLastDevice(
   state: TransportState,
   connectedDeviceId: string | undefined,
   devices: BleDevice[],
-  knownName: string | null,
+  ownerName: string | null,
 ): void {
   useEffect(() => {
     if (state !== 'connected' || !connectedDeviceId) return;
+    // A WiFi radio never shows in the BLE scan list, so its name is the node
+    // name it reported; until that arrives, keep what was remembered for the
+    // same radio — never another radio's name.
     const match = devices.find((d) => d.id === connectedDeviceId);
-    saveLastDevice({ id: connectedDeviceId, name: match?.name ?? knownName });
-  }, [state, connectedDeviceId, devices, knownName]);
+    const last = loadLastDevice();
+    const kept = last?.id === connectedDeviceId ? last.name : null;
+    saveLastDevice({ id: connectedDeviceId, name: match?.name ?? ownerName ?? kept });
+  }, [state, connectedDeviceId, devices, ownerName]);
 }
 
 /** The WiFi·TCP tab: dial a WiFi companion radio by address, or pick one that

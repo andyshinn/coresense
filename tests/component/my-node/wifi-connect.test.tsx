@@ -151,4 +151,21 @@ describe('Radio connection card, WiFi·TCP tab', () => {
     renderHookWithClient(() => useRememberLastDevice('connected', 'tcp:10.0.0.7:5000', [], 'Attic'));
     expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
   });
+
+  it('names a newly connected WiFi radio once its node name arrives, not after the last radio', () => {
+    saveLastDevice({ id: 'a4c138f0e1d2', name: 'Pocket' });
+    let ownerName: string | null = null;
+    const { rerender } = renderHookWithClient(() => useRememberLastDevice('connected', 'tcp:10.0.0.7:5000', [], ownerName));
+    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: null });
+
+    ownerName = 'Attic';
+    rerender();
+    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
+  });
+
+  it('keeps a reconnected WiFi radio’s remembered name until its node name arrives', () => {
+    saveLastDevice({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
+    renderHookWithClient(() => useRememberLastDevice('connected', 'tcp:10.0.0.7:5000', [], null));
+    expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
+  });
 });

@@ -42,7 +42,7 @@ export function createRoutes(deps: RoutesDeps) {
   registerContactRoutes(api);
   registerMessageRoutes(api);
   registerRepeaterRoutes(api);
-  registerTransportRoutes(api);
+  registerTransportRoutes(api, deps);
   registerMacroRoutes(api);
   registerTelemetryRoutes(api);
 

@@ -498,9 +498,10 @@ app.on('ready', () => {
  */
 function reportFatalStartupError(err: unknown): void {
   log.fatal(`failed to start: ${err instanceof Error ? (err.stack ?? err.message) : errorMessage(err)}`);
-  // Automated runs (the Playwright harness sets CORESENSE_FAKE_TRANSPORT) must
-  // never block on a modal nobody can dismiss.
-  if (process.env.CORESENSE_FAKE_TRANSPORT) return;
+  // Automated runs must never block on a modal nobody can dismiss. The
+  // Playwright harness sets CORESENSE_E2E on every launch — replay, a
+  // mock radio over TCP, or no radio at all.
+  if (process.env.CORESENSE_E2E || process.env.CORESENSE_FAKE_TRANSPORT) return;
   try {
     dialog.showErrorBox('CoreSense could not start', errorMessage(err) || String(err));
   } catch {
