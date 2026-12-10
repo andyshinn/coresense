@@ -10,7 +10,7 @@ import {
   type UiStateUpdate,
   type UsageMap,
 } from '../../../shared/types';
-import { recordUsage } from '../frecency';
+import { canonicalEmoji, canonicalEmojiUsage, recordUsage } from '../frecency';
 import type { SliceCreator } from './coreState';
 import { keepLast } from './util';
 
@@ -239,7 +239,14 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   setRailSection: (id, open) =>
     set((s) => ({ ui: { ...s.ui, openRailSections: { ...s.ui.openRailSections, [id]: open } } })),
   setLeftNavGroup: (id, open) => set((s) => ({ ui: { ...s.ui, leftNavOpen: { ...s.ui.leftNavOpen, [id]: open } } })),
-  recordEmojiUse: (emoji) => set((s) => ({ ui: { ...s.ui, emojiUsage: recordUsage(s.ui.emojiUsage, emoji, Date.now()) } })),
+  // Canonicalizing on write also folds any pre-emojibase-18 FE0F keys in.
+  recordEmojiUse: (emoji) =>
+    set((s) => ({
+      ui: {
+        ...s.ui,
+        emojiUsage: recordUsage(canonicalEmojiUsage(s.ui.emojiUsage), canonicalEmoji(emoji), Date.now()),
+      },
+    })),
   recordMacroUse: (macroId) =>
     set((s) => ({ ui: { ...s.ui, macroUsage: recordUsage(s.ui.macroUsage, macroId, Date.now()) } })),
   setChannelActivityWindow: (w) => set((s) => ({ ui: { ...s.ui, channelActivityWindow: w } })),

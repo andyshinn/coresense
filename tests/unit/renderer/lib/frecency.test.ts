@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { EMOJI_SEED, recordUsage, score, topIds } from '../../../../src/renderer/lib/frecency';
+import {
+  canonicalEmoji,
+  canonicalEmojiUsage,
+  EMOJI_SEED,
+  recordUsage,
+  score,
+  topIds,
+} from '../../../../src/renderer/lib/frecency';
 import type { UsageMap } from '../../../../src/shared/types';
 
 const NOW = 1_000_000_000_000;
@@ -48,5 +55,44 @@ describe('recordUsage', () => {
 
   it('creates a new entry for a first-seen id', () => {
     expect(recordUsage({}, '📡', NOW)['📡']).toEqual({ count: 1, lastUsedMs: NOW });
+  });
+});
+
+describe('canonicalEmoji (emojibase-data 18 FE0F change)', () => {
+  it('drops a redundant FE0F after an emoji-presentation code point', () => {
+    expect(canonicalEmoji('\u{1F44D}\uFE0F')).toBe('\u{1F44D}'); // 👍️ → 👍
+    expect(canonicalEmoji('\u231A\uFE0F')).toBe('\u231A'); // ⌚️ → ⌚
+  });
+
+  it('keeps FE0F where it is required for emoji presentation', () => {
+    expect(canonicalEmoji('\u2764\uFE0F')).toBe('\u2764\uFE0F'); // ❤️
+    expect(canonicalEmoji('#\uFE0F\u20E3')).toBe('#\uFE0F\u20E3'); // #️⃣
+    expect(canonicalEmoji('\u{1F3F3}\uFE0F\u200D\u{1F308}')).toBe('\u{1F3F3}\uFE0F\u200D\u{1F308}'); // 🏳️‍🌈
+  });
+
+  it('every seed emoji is already canonical', () => {
+    for (const e of EMOJI_SEED) expect(canonicalEmoji(e)).toBe(e);
+  });
+});
+
+describe('canonicalEmojiUsage', () => {
+  it('returns the same map when every key is canonical', () => {
+    const usage: UsageMap = { '\u{1F44D}': { count: 1, lastUsedMs: NOW } };
+    expect(canonicalEmojiUsage(usage)).toBe(usage);
+  });
+
+  it('merges a v17 FE0F key into its canonical form (counts add, latest use wins)', () => {
+    const usage: UsageMap = {
+      '\u{1F44D}\uFE0F': { count: 3, lastUsedMs: NOW - DAY },
+      '\u{1F44D}': { count: 2, lastUsedMs: NOW },
+    };
+    expect(canonicalEmojiUsage(usage)).toEqual({ '\u{1F44D}': { count: 5, lastUsedMs: NOW } });
+  });
+
+  it('keeps topIds from showing 👍 twice when history holds the old form', () => {
+    const usage: UsageMap = { '\u{1F44D}\uFE0F': { count: 9, lastUsedMs: NOW } };
+    const ids = topIds(canonicalEmojiUsage(usage), NOW, 5, EMOJI_SEED);
+    expect(ids.filter((e) => e === '\u{1F44D}')).toHaveLength(1);
+    expect(ids.some((e) => e.includes('\u{1F44D}\uFE0F'))).toBe(false);
   });
 });
