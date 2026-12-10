@@ -9,12 +9,14 @@ import {
   RouteType,
   type TextMessagePayload,
 } from '@michaelhart/meshcore-decoder';
-import { describe } from 'vitest';
+import { describe, vi } from 'vitest';
+import WebSocket from 'ws';
+import { getApiKey } from '../../../src/main/api/middleware/auth';
 import { stateHolder } from '../../../src/main/state/holder';
 import { packetStore } from '../../../src/main/storage/packets';
 import { summarizePacket } from '../../../src/renderer/lib/decodePacket';
 import { inspectPacket, meshTypeName } from '../../../src/renderer/lib/packetInspect';
-import { originHop, packetHeardVia } from '../../../src/renderer/lib/packetPath';
+import { originHop, packetHeardVia, parseOnAirRoute } from '../../../src/renderer/lib/packetPath';
 import type { LivePacket } from '../../../src/renderer/lib/store/types';
 import { DEFAULT_UI_STATE, PACKET_LOG_BOUNDS, type RawPacket, type StateSnapshot } from '../../../src/shared/types';
 import { captureBus } from '../../support/bus';
@@ -29,6 +31,7 @@ import {
 } from '../../support/mock-radio';
 import { tapPacketBus } from '../../support/packet-tap';
 import { bootTestServer } from '../../support/server';
+import { deferTeardown } from '../../support/teardown';
 
 // The Packet Log end to end, from real on-air bytes: the mock radio pushes a
 // LOG_RX_DATA (0x88) for every copy of every packet it hears, carrying the
@@ -76,13 +79,37 @@ function appKeyStore() {
 const decode = (row: RawPacket) =>
   MeshCoreDecoder.decode(row.payloadHex, { keyStore: appKeyStore(), attemptDecryption: true });
 
+/** A Packet Log window: a WebSocket client on the server, collecting every
+ *  `packet` message it is sent, in arrival order. */
+async function openPacketLogWindow(port: number): Promise<RawPacket[]> {
+  const received: RawPacket[] = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?key=${getApiKey()}`);
+  deferTeardown(() => ws.terminate());
+  ws.on('message', (data) => {
+    const msg = JSON.parse(data.toString()) as { type: string; payload: unknown };
+    if (msg.type === 'packet') received.push(msg.payload as RawPacket);
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+  });
+  return received;
+}
+
 /** Boot the server (it owns the packet-bus subscriber that stores and
- *  broadcasts), put the transport on the packet bus, and connect. `live` is
- *  every packet the server would broadcast to a Packet Log window. */
+ *  broadcasts), open a Packet Log window on it, put the transport on the
+ *  packet bus, and connect. `live()` is what that window was sent, once every
+ *  packet put on the bus has arrived over the socket: a server that stopped
+ *  broadcasting times out there. */
 async function connectWithPacketLog(transport: MockRadioFixtures['transport']) {
-  await bootTestServer();
-  const live = captureBus('packet');
+  const server = await bootTestServer();
+  const window = await openPacketLogWindow(server.port);
+  const emitted = captureBus('packet');
   const app = await connectApp(tapPacketBus(transport));
+  const live = async () => {
+    await vi.waitFor(() => expect(window).toHaveLength(emitted.values.length));
+    return window;
+  };
   return { app, live };
 }
 
@@ -372,7 +399,7 @@ describe.each(PROFILES)('the Packet Log from on-air bytes (%s)', (profile) => {
     // The handshake's companion frames are logged too, not just mesh packets.
     const stored = storedRows();
     expect(stored.some((p) => p.kind === 'companion' && p.codeName === 'RESP_SELF_INFO')).toBe(true);
-    expect(stored).toEqual(live.values);
+    expect(await live()).toEqual(stored);
     expect(stored.filter((p) => p.kind === 'mesh').map((p) => p.payloadHex)).toEqual(
       heardBy(world, radio).map((d) => toHex(d.entry.raw)),
     );
@@ -408,9 +435,15 @@ describe('Packet Log summaries of a returned path (fw-1.19)', () => {
     // No route to Alice yet: the DM floods and she answers with a PATH.
     await app.settle(app.send(keyOf(alice), 'one'), 15_000);
 
-    const [row] = meshRows();
-    expect(decode(row)).toMatchObject({ routeType: RouteType.Flood, payloadType: PayloadType.Path });
-    expect(summarizePacket(row.payloadHex).detail).not.toMatch(/path len=/);
+    // test.fails passes on ANY failure, so the setup must not be able to
+    // supply one: if no flood PATH row was logged, return and let the
+    // unexpected pass flag it (the ack test above asserts the same row).
+    const path = meshRows().find((r) => {
+      const h = parseOnAirRoute(r.payloadHex);
+      return h?.routeType === RouteType.Flood && h.payloadType === PayloadType.Path;
+    });
+    if (!path) return;
+    expect(summarizePacket(path.payloadHex).detail).not.toMatch(/path len=/);
   });
 });
 
@@ -434,9 +467,10 @@ describe('Packet Log retention over a mock radio', () => {
     await postBurst(world, alice, 6);
 
     const stored = storedRows();
-    expect(stored).toEqual(live.values.slice(-4));
+    const window = await live();
+    expect(stored).toEqual(window.slice(-4));
     // The live log got everything; only disk is capped.
-    expect(live.values.filter((p) => p.kind === 'mesh')).toHaveLength(6);
+    expect(window.filter((p) => p.kind === 'mesh')).toHaveLength(6);
   });
 
   test('a stored history of 0 writes nothing, but the live log still gets every packet', async ({
@@ -452,7 +486,7 @@ describe('Packet Log retention over a mock radio', () => {
     await postBurst(world, alice, 3);
 
     expect(storedRows()).toEqual([]);
-    expect(live.values.filter((p) => p.kind === 'mesh')).toHaveLength(3);
+    expect((await live()).filter((p) => p.kind === 'mesh')).toHaveLength(3);
     expect(((await app.get('/api/state/snapshot')).body as StateSnapshot).packets).toEqual([]);
   });
 
@@ -483,7 +517,7 @@ describe('Packet Log retention over a mock radio', () => {
     await app.advance(1_000);
 
     expect(radio).toHaveResponded('PRIVATE_KEY');
-    expect(live.values.some((p) => p.kind === 'companion' && p.codeName === 'RESP_PRIVATE_KEY')).toBe(true);
+    expect((await live()).some((p) => p.kind === 'companion' && p.codeName === 'RESP_PRIVATE_KEY')).toBe(true);
     expect(storedRows().some((p) => p.codeName === 'RESP_PRIVATE_KEY')).toBe(false);
     const prv = toHex(radio.identity.privateKey);
     expect(storedRows().some((p) => p.hex.includes(prv.slice(0, 32)))).toBe(false);

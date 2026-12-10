@@ -22,8 +22,10 @@ export function tapPacketBus<T extends FrameSource>(transport: T): T {
     register((chunk) => {
       const frame = Buffer.from(chunk);
       const parsed = Protocol.parseCompanionFrame(frame);
-      if (parsed) emit.packet(toRawPacket(frame, parsed, { timestamp: Date.now(), transportType: 'ble' }));
-      cb(chunk);
+      // Like BLE, a frame that does not parse reaches neither the log nor the session.
+      if (!parsed) return;
+      emit.packet(toRawPacket(frame, parsed, { timestamp: Date.now(), transportType: 'ble' }));
+      cb(Uint8Array.from(frame));
     });
   return transport;
 }
