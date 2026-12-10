@@ -21,6 +21,10 @@ const HISTORY_KEEP = 4000;
 export interface ConversationsSlice {
   // Domain data (mirrored from main)
   owner: Owner | null;
+  /** The radio link the owner arrived on. Main keeps the last radio's owner
+   *  until a new radio reports its own, so after a switch `owner` can belong
+   *  to a different radio than `connectedDeviceId` for a while. */
+  ownerDeviceId: string | undefined;
   channels: Channel[];
   /** Channel keys the connected radio reports owning right now. Empty when
    *  disconnected. Drives the "grayed missing channel" rendering in LeftNav. */
@@ -111,6 +115,7 @@ export function groupMessagesByKey(messages: Message[]): Record<string, Message[
 
 export const createConversationsSlice: SliceCreator<ConversationsSlice> = (set) => ({
   owner: null,
+  ownerDeviceId: undefined,
   channels: [],
   channelPresence: new Set<string>(),
   contacts: [],
@@ -174,7 +179,7 @@ export const createConversationsSlice: SliceCreator<ConversationsSlice> = (set) 
   applyChannelPresence: (keys) => set(() => ({ channelPresence: new Set(keys) })),
   applyContacts: (contacts) => set(() => ({ contacts })),
   applyDiscovered: (rows) => set(() => ({ discovered: rows })),
-  applyOwner: (owner) => set(() => ({ owner })),
+  applyOwner: (owner) => set((s) => ({ owner, ownerDeviceId: s.connectedDeviceId })),
 
   applyPathLearned: (event) =>
     set(() => ({

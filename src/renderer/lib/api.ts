@@ -32,6 +32,7 @@ import type {
   RepeaterTraceResponse,
   SendMessageResponse,
   UpdateCheckResponse,
+  WifiDiscoverResponse,
 } from '../../shared/api/contract';
 import type {
   CompanionSettingPatch,
@@ -163,6 +164,7 @@ export const api = {
   snapshot: (c: ApiClient) => get<StateSnapshot>(c, '/api/state/snapshot'),
   scan: (c: ApiClient) => post<OkResponse>(c, '/api/transport/scan'),
   connect: (c: ApiClient, deviceId: string) => post<OkResponse>(c, '/api/transport/connect', { deviceId }),
+  discoverWifiRadios: (c: ApiClient) => get<WifiDiscoverResponse>(c, '/api/transport/wifi/discover'),
   disconnect: (c: ApiClient) => post<OkResponse>(c, '/api/transport/disconnect'),
   putUiState: (c: ApiClient, state: UiState) => put<OkResponse>(c, '/api/ui-state', state),
   /** Persist one conversation's composer draft. Empty text deletes the entry.

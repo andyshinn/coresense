@@ -43,6 +43,9 @@ export interface StateSnapshot {
   bridge: BridgeStatus;
   transport: { state: TransportState; deviceId?: string };
   owner: Owner | null;
+  /** The radio link `owner` was reported on — not necessarily the connected
+   *  one: the owner is kept until a newly connected radio reports its own. */
+  ownerDeviceId?: string;
   channels: Channel[];
   /** Channel keys the currently-connected radio reports owning. Empty when
    *  disconnected. Renderer grays out channels not in this set. */

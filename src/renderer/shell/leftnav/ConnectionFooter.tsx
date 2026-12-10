@@ -1,5 +1,6 @@
-import { Bluetooth, CircleArrowUp, RotateCw } from 'lucide-react';
+import { Bluetooth, CircleArrowUp, RotateCw, Wifi } from 'lucide-react';
 import { type MouseEvent, useEffect, useState } from 'react';
+import { isTcpDeviceId } from '../../../shared/tcpTarget';
 import type { SyncProgress, TransportState } from '../../../shared/types';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { Progress } from '../../components/ui/progress';
@@ -62,6 +63,9 @@ export function ConnectionFooter({
   // device while the transport state stays put, so no dep list
   // would catch every change. It's one small localStorage parse.
   const lastDevice = loadLastDevice();
+  // The radio on the link, else the one Reconnect would dial.
+  const deviceId = useStore((s) => s.connectedDeviceId) ?? lastDevice?.id;
+  const LinkIcon = deviceId && isTcpDeviceId(deviceId) ? Wifi : Bluetooth;
   const canReconnect = !!client && !!lastDevice && (state === 'idle' || state === 'error') && !reconnecting;
 
   const handleReconnect = async (e: MouseEvent) => {
@@ -105,7 +109,7 @@ export function ConnectionFooter({
           className={cn(ACTIVE_BUTTON_CLASS, 'h-auto flex-col items-stretch gap-1.5 group-data-[collapsible=icon]:flex-row')}
         >
           <span className="flex w-full items-center gap-2">
-            <Bluetooth aria-hidden="true" className="shrink-0 group-data-[collapsible=icon]:hidden" />
+            <LinkIcon aria-hidden="true" className="shrink-0 group-data-[collapsible=icon]:hidden" />
             {/* In icon mode this dot is the only visible element. Bumping it
                 from size-2 to size-2.5 there gives a more legible target inside
                 the 32px icon button. */}

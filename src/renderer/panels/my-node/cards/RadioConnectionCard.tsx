@@ -1,5 +1,6 @@
 import { Bluetooth } from 'lucide-react';
 import { useState } from 'react';
+import { isTcpDeviceId } from '../../../../shared/tcpTarget';
 import type { BleDevice, TransportState } from '../../../../shared/types';
 import { Button } from '../../../components/ui/button';
 import {
@@ -8,6 +9,7 @@ import {
   ScanButton,
   type TransportKind,
   TransportTabs,
+  WifiConnectForm,
 } from '../../../features/connection/ConnectionParts';
 import { useNowTick } from '../../../hooks/useNowTick';
 import { loadLastDevice } from '../../../lib/lastDevice';
@@ -25,12 +27,16 @@ interface Props {
 }
 
 /** The disconnected page's first card: what was the Radio Connection panel.
- *  The remembered radio connects in one click; Scan finds others. */
+ *  The remembered radio connects in one click; Scan finds BLE radios, and the
+ *  WiFi·TCP tab dials one by address. Opens on the tab of the remembered
+ *  radio's kind. */
 export function RadioConnectionCard({ state, devices, busy, onScan, onConnect, className }: Props) {
-  const [transport, setTransport] = useState<TransportKind>('ble');
+  const remembered = loadLastDevice();
+  const [transport, setTransport] = useState<TransportKind>(() =>
+    remembered && isTcpDeviceId(remembered.id) ? 'tcp' : 'ble',
+  );
   const cache = useStore((s) => s.nodeCache);
   const now = useNowTick(30_000);
-  const remembered = loadLastDevice();
   const rememberedEntry = remembered ? Object.values(cache.entries).find((e) => e.bleId === remembered.id) : undefined;
   const lastSeen = rememberedEntry?.lastSeenAt ?? null;
   const connecting = state === 'connecting';
@@ -54,8 +60,14 @@ export function RadioConnectionCard({ state, devices, busy, onScan, onConnect, c
           </Button>
         </div>
       )}
-      <ScanButton state={state} busy={busy} onScan={onScan} />
-      <DeviceList devices={devices} state={state} busy={busy} onConnect={onConnect} />
+      {transport === 'tcp' ? (
+        <WifiConnectForm state={state} busy={busy} onConnect={onConnect} />
+      ) : (
+        <>
+          <ScanButton state={state} busy={busy} onScan={onScan} />
+          <DeviceList devices={devices} state={state} busy={busy} onConnect={onConnect} />
+        </>
+      )}
     </NodeCard>
   );
 }

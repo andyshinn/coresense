@@ -53,6 +53,10 @@ class StateHolder {
   private channels: Channel[] = [];
   private contacts: Contact[] = [];
   private owner: Owner | null = null;
+  /** The radio link the owner was reported on. The owner outlives its link
+   *  (it is kept until the next radio reports its own), so after a switch it
+   *  can belong to a radio other than the connected one. */
+  private ownerDeviceId: string | undefined;
   private appSettings: AppSettings;
   private radioSettings: RadioSettings;
   private mapSettings: MapSettings;
@@ -185,8 +189,12 @@ class StateHolder {
   getOwner(): Owner | null {
     return this.owner;
   }
-  setOwner(next: Owner | null): void {
+  getOwnerDeviceId(): string | undefined {
+    return this.ownerDeviceId;
+  }
+  setOwner(next: Owner | null, deviceId?: string): void {
     this.owner = next;
+    this.ownerDeviceId = next ? deviceId : undefined;
   }
 
   getAppSettings(): AppSettings {

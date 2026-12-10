@@ -1,7 +1,10 @@
 import type { Ports } from '@andyshinn/meshcore-ts';
 
+/** How the radio is attached: Bluetooth LE, or TCP to a WiFi companion. */
+export type TransportKind = 'ble' | 'tcp';
+
 export interface ITransport {
-  readonly type: 'ble';
+  readonly type: TransportKind;
   // The lib Transport the MeshCoreSession consumes. Every transport exposes the
   // lib Transport the session is built over.
   readonly libTransport: Ports.Transport;

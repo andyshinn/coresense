@@ -24,11 +24,12 @@ export function wireSessionEvents(session: MeshCoreSession): void {
   // Deliberately NOT subscribed: `transportState`.
   //
   // coresense's own transports own that bus event, and they emit it themselves
-  // alongside every push into the library transport (transport/ble.ts:195-196,
-  // 235-236, 395-396; transport/replay.ts:63, 82) — plus the states the library
-  // has no concept of at all ('scanning', 'connecting'). Crucially they emit it
-  // WITH the device id, which the library's event cannot carry: the port's
-  // signature is `(s: TransportState) => void`.
+  // alongside every push into the library transport (announceTransportState in
+  // transport/packetTap.ts, used by ble.ts and tcp.ts; transport/replay.ts) —
+  // plus the states the library has no concept of at all ('scanning',
+  // 'connecting'). Crucially they emit it WITH the device id, which the
+  // library's event cannot carry: the port's signature is
+  // `(s: TransportState) => void`.
   //
   // Re-emitting the library's copy therefore announced every transition twice,
   // the second time with `deviceId` undefined — and the last writer wins.

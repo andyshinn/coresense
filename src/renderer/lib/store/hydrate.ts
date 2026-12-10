@@ -59,6 +59,7 @@ export const createHydrateSlice: SliceCreator<HydrateSlice> = (set) => ({
       syncProgress: snapshot.syncProgress ?? DEFAULT_SYNC_PROGRESS,
       bridge: snapshot.bridge,
       owner: snapshot.owner,
+      ownerDeviceId: snapshot.ownerDeviceId,
       channels: snapshot.channels,
       channelPresence: new Set(snapshot.channelPresence ?? []),
       contacts: snapshot.contacts,

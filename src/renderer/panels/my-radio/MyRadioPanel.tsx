@@ -22,9 +22,11 @@ import { useSensorSettings } from './useSensorSettings';
 const LINK =
   'text-[11px] text-cs-accent underline underline-offset-2 hover:text-cs-text disabled:cursor-not-allowed disabled:opacity-50';
 
-/** "BLE" / "USB", from the frames the radio last sent (BLE is the only link CoreSense opens today). */
+const LINK_NAMES = { ble: 'BLE', serial: 'USB', tcp: 'WiFi' } as const;
+
+/** "BLE" / "WiFi" / "USB", from the frames the radio last sent. */
 function useLinkName(): string {
-  return useStore((s) => (s.packets[s.packets.length - 1]?.transportType === 'serial' ? 'USB' : 'BLE'));
+  return useStore((s) => LINK_NAMES[s.packets[s.packets.length - 1]?.transportType ?? 'ble']);
 }
 
 function NoRadio() {

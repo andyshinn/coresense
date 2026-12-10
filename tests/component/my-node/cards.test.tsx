@@ -24,6 +24,7 @@ vi.mock('../../../src/renderer/lib/notify', () => import('../../support/notifyMo
 import type { StreamState } from '../../../src/renderer/features/my-node/poll';
 import { QUICK_ACTIONS_BY_ID } from '../../../src/renderer/features/quick-actions/catalog';
 import { ApiError } from '../../../src/renderer/lib/api';
+import { loadLastDevice } from '../../../src/renderer/lib/lastDevice';
 import { useStore } from '../../../src/renderer/lib/store';
 import { AdvertCard } from '../../../src/renderer/panels/my-node/cards/AdvertCard';
 import { DeviceCard } from '../../../src/renderer/panels/my-node/cards/DeviceCard';
@@ -215,6 +216,37 @@ describe('My node page', () => {
     await act(async () => {});
     expect(screen.queryByText('Radio stats')).toBeNull();
     expect(screen.getByText('Telemetry')).toBeTruthy();
+  });
+
+  it('remembers a WiFi radio under its own node name, even when reopened mid-switch', () => {
+    seedRadio({ owner: false });
+    localStorage.clear();
+    const owner = (name: string) => ({ name, publicKeyHex: OWN, publicKeyShort: OWN.slice(0, 12) });
+    const { applyOwner, applyTransportState } = useStore.getState();
+    try {
+      act(() => {
+        applyTransportState('connected', 'a4c138f0e1d2');
+        applyOwner(owner('Pocket'));
+      });
+      const first = page();
+      expect(loadLastDevice()).toEqual({ id: 'a4c138f0e1d2', name: 'Pocket' });
+
+      // Leave My Node, switch to a WiFi radio that hasn't identified itself
+      // yet (the store still holds Pocket's owner), then reopen My Node.
+      first.unmount();
+      act(() => {
+        applyTransportState('connecting', 'tcp:10.0.0.7:5000');
+        applyTransportState('connected', 'tcp:10.0.0.7:5000');
+      });
+      page();
+      expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: null });
+
+      act(() => applyOwner(owner('Attic')));
+      expect(loadLastDevice()).toEqual({ id: 'tcp:10.0.0.7:5000', name: 'Attic' });
+    } finally {
+      localStorage.clear();
+      useStore.setState({ connectedDeviceId: undefined, ownerDeviceId: undefined });
+    }
   });
 
   it('disconnected: the connection card first, and scanning goes through the handler', () => {
