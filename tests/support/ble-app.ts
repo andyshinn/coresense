@@ -40,6 +40,12 @@ export interface BleApp {
   post(path: string, body?: unknown): Promise<ApiAnswer>;
   /** GET /api/transport/state */
   transportState(): Promise<StateEvent>;
+  /** Move the wall clock (Date) by `ms` without moving the monotonic clock
+   *  BleTransport measures silence on, as an NTP correction would. */
+  setWallClock(ms: number): void;
+  /** Move the monotonic clock ahead by `ms` without running any timer, as a
+   *  main process stalled for that long would see on resuming. */
+  stall(ms: number): void;
 }
 
 export interface ApiAnswer {
@@ -70,7 +76,11 @@ export async function startBleApp(radio: Mesh['radio'], opts: { id?: string } = 
   const stateCap = captureBus('transportState');
   const errorCap = captureBus('errorMessage');
 
-  const ble = new BleTransport();
+  // BleTransport's monotonic clock. The mock-radio fixture fakes Date but not
+  // performance, so derive one from fake time: Date.now() less any wall-clock
+  // moves (setWallClock), plus any stalls.
+  let monoOffset = 0;
+  const ble = new BleTransport({ now: () => Date.now() + monoOffset });
   transportManager.setTransport(ble);
   const adapter = new SessionAdapter(ble.libTransport);
   setProtocolSession(adapter);
@@ -124,6 +134,13 @@ export async function startBleApp(radio: Mesh['radio'], opts: { id?: string } = 
     get,
     post,
     transportState: async () => (await get('/api/transport/state')).body as StateEvent,
+    setWallClock: (ms) => {
+      monoOffset -= ms;
+      vi.setSystemTime(Date.now() + ms);
+    },
+    stall: (ms) => {
+      monoOffset += ms;
+    },
   };
 }
 

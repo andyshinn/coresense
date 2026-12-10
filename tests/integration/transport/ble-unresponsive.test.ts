@@ -154,13 +154,29 @@ describe.each(PROFILES)('a radio that accepts writes but never answers (%s)', (p
     const before = await silenced(app);
 
     await app.advance(1.5 * MINUTE);
-    vi.setSystemTime(Date.now() + shiftMin * MINUTE);
+    app.setWallClock(shiftMin * MINUTE);
     await app.advance(2 * MINUTE);
     expect(app.states.slice(before)).toEqual([]);
 
     await app.advance(MINUTE + 10_000);
     expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
     expect(app.peripheral.calls.connect).toBe(2);
+  });
+
+  // A main process that stalls mid-silence (no timer runs for four minutes)
+  // resets the link as soon as it resumes, not a full window later.
+  test('a stall longer than the window resets the link as soon as the process resumes', async ({ world, radio }) => {
+    withAlice({ world, radio });
+    const app = await startBleApp(radio);
+    const before = await silenced(app);
+
+    // The liveness poll's write, a minute in, goes unanswered.
+    await app.advance(MINUTE + 5_000);
+    expect(app.states.slice(before)).toEqual([]);
+    app.stall(4 * MINUTE);
+    await app.advance(6_000);
+
+    expect(app.states.slice(before)[0]).toEqual({ state: 'idle', deviceId: 'radio-1' });
   });
 
   // The window is the user's setting. In each case the first write to go

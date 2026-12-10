@@ -52,9 +52,10 @@ const WRITE_TIMEOUT_MS = 15_000;
 // keep it from ever firing. The window is the user's "silent radio" setting
 // (AppSettings.connection.silentRadioResetMin, default 3 minutes, bounds in
 // shared/silentRadio.ts), read live: see armReplyTimer.
-// The silence is counted in ticks of this length rather than by reading a
-// clock: timers run on a monotonic clock, so a wall-clock correction can't
-// stretch or shrink the window, and each tick re-reads the setting.
+// The silence is measured on a monotonic clock (performance.now), so a
+// wall-clock correction can't stretch or shrink it and a stalled main process
+// doesn't under-count it. The timer checks at least this often, re-reading the
+// setting each time, so a changed value applies within one tick.
 const REPLY_SILENCE_TICK_MS = 5_000;
 const defaultReplySilenceMs = (): number => silentRadioResetMinOf(stateHolder().getAppSettings()) * 60_000;
 // Reconnect backoff. Doubles after each failure, capped, with a small jitter
@@ -179,11 +180,12 @@ export class BleTransport implements ITransport {
   // 'disconnect' event and our forceLinkDead() invoke it for the same session.
   private disconnectHandled = false;
   // Armed by a write, cleared by the next response frame from the radio. See
-  // defaultReplySilenceMs. `replySilentMs` is how long the oldest unanswered
-  // write has gone unanswered, in whole ticks.
+  // defaultReplySilenceMs. `replySilentSince` is when (on `now`) the oldest
+  // unanswered write went out.
   private replyTimer: NodeJS.Timeout | null = null;
-  private replySilentMs = 0;
+  private replySilentSince = 0;
   private readonly replySilenceMs: () => number;
+  private readonly now: () => number;
 
   private libStateCb: ((s: Models.TransportState) => void) | null = null;
   private libDataCb: ((bytes: Uint8Array) => void) | null = null;
@@ -201,9 +203,11 @@ export class BleTransport implements ITransport {
   });
 
   /** `replySilenceMs` overrides where the silent-radio window comes from
-   *  (default: the live app setting). */
-  constructor(opts: { replySilenceMs?: () => number } = {}) {
+   *  (default: the live app setting); `now` the monotonic clock it is measured
+   *  on (default: performance.now). */
+  constructor(opts: { replySilenceMs?: () => number; now?: () => number } = {}) {
     this.replySilenceMs = opts.replySilenceMs ?? defaultReplySilenceMs;
+    this.now = opts.now ?? (() => performance.now());
     noble.on('discover', this.onDiscover);
     // Transports.createBle seeds its internal state to 'connected' (correct for
     // the react-native pattern, where the transport is built only once a link
@@ -490,22 +494,22 @@ export class BleTransport implements ITransport {
   // one tick without a restart, whether it was raised or lowered.
   private armReplyTimer(): void {
     if (this.replyTimer || !this.peripheral) return;
-    this.replySilentMs = 0;
-    this.scheduleReplyTick();
+    this.replySilentSince = this.now();
+    this.scheduleReplyTick(Math.min(REPLY_SILENCE_TICK_MS, this.replySilenceMs()));
   }
 
-  private scheduleReplyTick(): void {
+  private scheduleReplyTick(delayMs: number): void {
     this.replyTimer = setTimeout(() => {
       this.replyTimer = null;
-      this.replySilentMs += REPLY_SILENCE_TICK_MS;
-      const silenceMs = this.replySilenceMs();
-      if (this.replySilentMs < silenceMs) {
-        this.scheduleReplyTick();
+      const silentMs = this.now() - this.replySilentSince;
+      const remainingMs = this.replySilenceMs() - silentMs;
+      if (remainingMs > 0) {
+        this.scheduleReplyTick(Math.min(REPLY_SILENCE_TICK_MS, remainingMs));
         return;
       }
-      logger.warn(`no reply from the radio for ${this.replySilentMs}ms after a write; assuming link is dead`);
+      logger.warn(`no reply from the radio for ${Math.round(silentMs)}ms after a write; assuming link is dead`);
       this.forceLinkDead('reply-silence');
-    }, REPLY_SILENCE_TICK_MS);
+    }, delayMs);
   }
 
   private clearReplyTimer(): void {
