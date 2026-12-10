@@ -72,6 +72,15 @@ async function distanceSetup(world: Mesh['world']) {
   return { app, alice, macro: await saveMacro(app, DISTANCE) };
 }
 
+/** The unit change the Settings screen makes. */
+const switchToImperial = (app: MockApp) =>
+  app.put('/api/settings/app', { ...stateHolder().getAppSettings(), distanceUnit: 'imperial' });
+
+/** What the composer sends after the message quick bar drops a reply macro's
+ *  expansion into an empty draft: insertReaction's `@[sender] text `, trimmed
+ *  on submit (Composer.tsx). */
+const composeReply = (sender: string, text: string) => `@[${sender}] ${text} `.trim();
+
 const PEER_LINK = '{{ peer_rssi }} dBm / {{ peer_snr }} dB';
 const REPLY_LINK = '{{ rssi }} dBm, {{ snr }} dB';
 
@@ -95,32 +104,35 @@ const IN_CHANNEL = 'here on {{ channel }}';
 const KNOWN_POSTER = '@[{{ sender_name }}] {{ sender_id }} {{ my_pos | distance: sender_pos | unit }}';
 const UNKNOWN_POSTER = '@[{{ sender_name }}] ({{ sender_id }})';
 
-/** Hilltop (Austin) hears a Public post from Alice (a contact, in Round Rock)
- *  and one from Stranger (never advertised, so no contact); reply macros saved. */
+/** Hilltop (Austin) hears a #ops post from Alice (a contact, in Round Rock)
+ *  and a Public post from Stranger (never advertised, so no contact); reply
+ *  macros saved. Alice's post is on an added channel, not the default, so a
+ *  channel resolved from the replied-to post can't be told from a fallback. */
 async function channelPostsSetup(world: Mesh['world']) {
   const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
-  const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
+  const alice = world.companion({ name: 'Alice', location: ROUND_ROCK, channels: ['Public', '#ops'] });
   const stranger = world.companion({ name: 'Stranger' });
   world.link(radio, alice, DEFAULT_LINK);
   world.link(radio, stranger, DEFAULT_LINK);
   radio.knows(alice);
   const app = await connectApp(radio.connectInProcess());
+  await app.addChannel('#ops');
   await world.play((s) =>
     s
-      .channelPost({ from: alice, channel: 'Public', text: 'anyone on?' })
+      .channelPost({ from: alice, channel: '#ops', text: 'anyone on?' })
       .wait('3s')
       .channelPost({ from: stranger, channel: 'Public', text: 'hello?' })
       .wait('3s'),
   );
-  const idOf = (body: string) => app.channelMessages('Public').find((m) => m.body === body)?.id ?? '';
+  const idOf = (channel: string, body: string) => app.channelMessages(channel).find((m) => m.body === body)?.id ?? '';
   return {
     app,
     alice,
     inChannel: await saveMacro(app, IN_CHANNEL),
     knownPoster: await saveMacro(app, KNOWN_POSTER),
     unknownPoster: await saveMacro(app, UNKNOWN_POSTER),
-    fromAlice: idOf('anyone on?'),
-    fromStranger: idOf('hello?'),
+    fromAlice: idOf('#ops', 'anyone on?'),
+    fromStranger: idOf('Public', 'hello?'),
   };
 }
 
@@ -211,7 +223,7 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       const { app, alice, macro } = await distanceSetup(world);
 
       const metric = await expand(app, macro, contactKeyOf(alice));
-      const put = await app.put('/api/settings/app', { ...stateHolder().getAppSettings(), distanceUnit: 'imperial' });
+      const put = await switchToImperial(app);
       // Let the settings write land, as it has long before a user picks a macro.
       await flushSettings();
       const imperial = await expand(app, macro, contactKeyOf(alice));
@@ -236,7 +248,7 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     test.fails('a distance-unit change applies to the very next expansion', async ({ world }) => {
       const { app, alice, macro } = await distanceSetup(world);
 
-      await app.put('/api/settings/app', { ...stateHolder().getAppSettings(), distanceUnit: 'imperial' });
+      await switchToImperial(app);
       const imperial = await expand(app, macro, contactKeyOf(alice));
 
       expect(imperial).toEqual({ ok: true, text: '17.1 mi 13° NNE' });
@@ -439,9 +451,10 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
         await expand(app, unknownPoster, replyTo(fromStranger)),
       ];
 
-      expect(app.channelMessages('Public').map((m) => [m.id, m.body, m.fromPublicKeyHex])).toEqual([
-        [fromAlice, 'anyone on?', 'name:Alice'],
-        [fromStranger, 'hello?', 'name:Stranger'],
+      const rows = (channel: string) => app.channelMessages(channel).map((m) => [m.id, m.body, m.fromPublicKeyHex]);
+      expect([rows('#ops'), rows('Public')]).toEqual([
+        [[fromAlice, 'anyone on?', 'name:Alice']],
+        [[fromStranger, 'hello?', 'name:Stranger']],
       ]);
       // Alice is a contact (with a position); Stranger never advertised.
       expect(stateHolder().getContacts()).toEqual([expect.objectContaining({ name: 'Alice', gpsLat: ROUND_ROCK.lat })]);
@@ -464,7 +477,7 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
 
       const result = await expand(app, inChannel, replyTo(fromAlice));
 
-      expect(result).toEqual({ ok: true, text: 'here on Public' });
+      expect(result).toEqual({ ok: true, text: 'here on #ops' });
     });
 
     // BUG (coresense, src/main/macros/requestContext.ts + contextBuilder.ts):
@@ -545,16 +558,17 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       await world.play((s) => s.dm({ from: alice, text: 'radio check' }).wait('10s'));
       const text = await render(
         app,
-        '@[{{ sender_name }}] "{{ message_body }}" heard {{ snr }} dB SNR via {{ paths | map: "hops" | first | map: "name" | join: " > " }}',
+        '"{{ message_body }}" heard {{ snr }} dB SNR via {{ paths | map: "hops" | first | map: "name" | join: " > " }}',
         replyTo(app.dms(alice)[0].id),
       );
+      const draft = composeReply('Alice', text);
 
-      const sent = await app.send(keyOf(alice), text);
+      const sent = await app.send(keyOf(alice), draft);
       await app.advance(15_000);
 
-      expect(text).toBe('@[Alice] "radio check" heard 8 dB SNR via Relay2 > Relay1');
+      expect(draft).toBe('@[Alice] "radio check" heard 8 dB SNR via Relay2 > Relay1');
       expect(sent.status).toBe(200);
-      expect(alice.messages.map((m) => m.text)).toEqual([text]);
+      expect(alice.messages.map((m) => m.text)).toEqual([draft]);
     });
 
     // coresense #70: the composer lets a macro expansion put the draft over the
@@ -594,7 +608,10 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       expect(alice.messages.map((m) => m.text)).toEqual([text]);
     });
 
-    test('a reply quoting a long post goes over budget and is refused, not truncated', async ({
+    // The expansion alone fits; the `@[Alice] ` mention the quick bar puts in
+    // front of it does not, so the composer shows the draft over and the send
+    // path refuses that same text.
+    test('a reply quoting a long post goes over budget once mentioned, and is refused, not truncated', async ({
       world,
       radio,
       transport,
@@ -604,15 +621,18 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       const app = await connectApp(transport);
       const long = 'x'.repeat(150);
       await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: long }).wait('3s'));
-      const text = await render(app, '{{ message_body }} ({{ snr }} dB)', replyTo(app.channelMessages('Public')[0].id));
+      const text = await render(app, '{{ message_body }}', replyTo(app.channelMessages('Public')[0].id));
+      const draft = composeReply('Alice', text);
 
-      const sent = await app.send('ch:Public', text);
+      const sent = await app.send('ch:Public', draft);
       await app.advance(3_000);
 
-      expect(text).toBe(`${long} (8 dB)`);
+      expect(text).toBe(long);
+      expect(messageTextBudget('ch:Public', stateHolder().getOwner()?.name)).toBe(154);
+      expect(draft).toBe(`@[Alice] ${long}`);
       expect(sent).toEqual({
         status: 413,
-        body: { error: 'message is 157 bytes; a channel post fits at most 154 bytes in one packet' },
+        body: { error: 'message is 159 bytes; a channel post fits at most 154 bytes in one packet' },
       });
       expect(app.channelMessages('Public').map((m) => m.body)).toEqual([long]);
       expect(alice.channelMessages).toEqual([]);
