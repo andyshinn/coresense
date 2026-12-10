@@ -1,7 +1,8 @@
 import { setWorkerUrl } from 'maplibre-gl';
-// `?worker&url`, not `?url`: the dist worker imports its sibling
-// maplibre-gl-shared.mjs, which plain `?url` doesn't emit — that only 404s in
-// the production build. Vite's worker pipeline inlines it into one chunk.
+// `?worker&url` runs the worker through Vite's worker pipeline and emits it as
+// one self-contained chunk. MapLibre 6.9–6.12's worker imported a sibling
+// maplibre-gl-shared.mjs that plain `?url` didn't emit (a prod-only 404); 6.13+
+// ships a self-contained worker, but the worker pipeline keeps either safe.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 
 // MapLibre 6 is ESM-only and no longer inlines its worker as a blob. Its

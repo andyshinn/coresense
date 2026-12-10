@@ -147,7 +147,7 @@ export function MapCanvas({
   // Online fallback adds a second source + duplicated layers; can't be done
   // surgically, so we rebuild the style. setStyle preserves the viewport.
   const firstStyleRef = useRef(true);
-  // The sprite download started by the last restyle. MapLibre (through 6.9)
+  // The sprite download started by the last restyle. MapLibre (through 6.21)
   // never aborts a superseded sprite download and whichever finishes last wins,
   // so on quick back-to-back theme flips an uncached dark sprite could land
   // after the cached light one: dark icons on a light map, until the next flip.
