@@ -124,8 +124,8 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
       '@virtuoso.dev/message-list':
-        specifier: ^1.17.1
-        version: 1.17.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^1.25.3
+        version: 1.25.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vitejs/plugin-react':
         specifier: ^6.3.1
         version: 6.3.1(vite@8.4.2(@types/node@24.13.3)(jiti@2.7.0)(yaml@2.9.1))
@@ -2102,8 +2102,8 @@ packages:
       react: '>= 16 || >= 17 || >= 18 || >= 19'
       react-dom: '>= 16 || >= 17 || >= 18 || >= 19'
 
-  '@virtuoso.dev/message-list@1.17.1':
-    resolution: {integrity: sha512-ETzD7yF6yyA+AcwbOp5R4Oy14pRdfBH0tCsARSoHdCtzrMWyoN20GFwD66hXMwnXhXKsOJjJy1sjuvvBBLsEyA==}
+  '@virtuoso.dev/message-list@1.25.3':
+    resolution: {integrity: sha512-e9t95T3mO0njR1/t7noq27GfE9Lx70L2NWDYQ7V3YpWhjl43goLBD9Ue5L5iQOK+bJPboDErVLkHtQeSvG64Pw==}
     peerDependencies:
       react: '>= 16 || >= 17 || >= 18 || >= 19'
       react-dom: '>= 16 || >= 17 || >= 18 || >= 19'
@@ -6053,7 +6053,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@virtuoso.dev/message-list@1.17.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@virtuoso.dev/message-list@1.25.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@virtuoso.dev/gurx': 1.2.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
