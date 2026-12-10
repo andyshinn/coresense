@@ -4,6 +4,7 @@ import { MeshCoreSession, type Models, type Ports } from '@andyshinn/meshcore-ts
 import { vi } from 'vitest';
 import type { BridgeClient } from '../../src/main/bridge/hub';
 import { BridgeHub } from '../../src/main/bridge/hub';
+import { emit } from '../../src/main/events/bus';
 import { transportManager } from '../../src/main/transport/manager';
 import type { ITransport } from '../../src/main/transport/types';
 import { announceTransportState } from './mock-radio';
@@ -28,6 +29,9 @@ type InProcessTransport = MockRadioFixtures['transport'];
 
 type Frame = Uint8Array;
 
+/** The device id the mock link's state changes are announced under. */
+const MOCK_DEVICE_ID = 'mock-radio';
+
 /** Wire a mock radio's transport the way production wires a radio for the
  *  bridge: its frames go on the packet bus before the app's session sees them
  *  (tapPacketBus — the hub fans them out to its clients from there), its link
@@ -37,11 +41,17 @@ type Frame = Uint8Array;
  *  path. The hub and the app's session then share the one link, as they share
  *  a BLE link in the app.
  *
- *  Call before connectApp() (both taps wrap the callback the session
- *  registers) and pass the same transport to it. */
+ *  The in-process link starts out 'connected' without announcing it, and
+ *  registering a state callback replays nothing, so the current state is
+ *  announced here once, as a transport announces its connect — the hub's
+ *  `radioConnected` then tracks every edge, not just the first reconnect.
+ *
+ *  Call after bridgeHub() (so the hub hears that announcement) and before
+ *  connectApp() (both taps wrap the callback the session registers), and pass
+ *  the same transport to connectApp(). */
 export function tapRadio(transport: InProcessTransport): InProcessTransport {
   tapPacketBus(transport);
-  announceTransportState(transport);
+  announceTransportState(transport, MOCK_DEVICE_ID);
   const radio: ITransport = {
     type: 'ble',
     libTransport: transport,
@@ -52,12 +62,14 @@ export function tapRadio(transport: InProcessTransport): InProcessTransport {
     disconnect: () => transport.close(),
   };
   transportManager.setTransport(radio);
+  emit.transportState(transport.getState(), MOCK_DEVICE_ID);
   return transport;
 }
 
 /** A bridge hub as startBridge() builds it, minus the listeners. Create it
- *  before connectApp() — in the app the bridge is up before the radio connects,
- *  so it sees the handshake's own message drain. */
+ *  before tapRadio() and connectApp() — in the app the bridge is up before the
+ *  radio connects, so it hears the connect and sees the handshake's own
+ *  message drain. */
 export function bridgeHub(): BridgeHub {
   const hub = new BridgeHub();
   deferTeardown(() => hub.close());

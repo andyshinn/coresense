@@ -199,8 +199,9 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       const hub = bridgeHub();
       const app = await connectApp(tapRadio(transport));
       const phone = await connectBridgeSession(hub);
+      const promptsBeforeLive = phone.link.receivedOf(PUSH.MSG_WAITING).length;
       await world.play((s) => s.dm({ from: alice, text: 'live' }).wait('5s'));
-      return { alice, app, phone };
+      return { alice, app, phone, promptsBeforeLive };
     }
 
     test('a channel post queued before anyone connected, and a DM after a bridge client joined, reach coresense', async ({
@@ -208,37 +209,47 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       radio,
       transport,
     }) => {
-      const { alice, app, phone } = await postQueuedBeforeClient({ world, radio, transport });
+      const { alice, app, phone, promptsBeforeLive } = await postQueuedBeforeClient({ world, radio, transport });
 
       expect(bodies(app.channelMessages('Public'))).toEqual(['early post']);
       expect(bodies(app.dms(alice))).toEqual(['live']);
       expect(phone.session.getSyncProgress().phase).toBe('done');
+      // The hub handed the phone the queued post, and prompted it about the
+      // live DM.
       expect(framesOf(phone.link, CHANNEL_FRAMES)).toBe(1);
+      expect(phone.link.receivedOf(PUSH.MSG_WAITING).length).toBeGreaterThan(promptsBeforeLive);
     });
 
-    // meshcore-ts bug: the bridge prompts a newly attached client with a
-    // MSG_WAITING before its APP_START, so the client's session drains the
-    // cached backlog during its handshake, before it has enumerated the channel
-    // slots. Its channel-message handler (channelMessagesFeature) then warns
-    // "doesn't match any known channel slot" and returns WITHOUT pumping the
-    // next GET_NEXT_MSG (the `!parsed` early return has the same gap), so
-    // `rt.drain.busy` stays true for good: the post is lost for that client,
-    // and every later MSG_WAITING only sets `pending`, so the client never
-    // drains again on that connection — the live DM never reaches it.
-    // Right behaviour: the handler pumps on every exit while draining (and the
-    // post is kept once the channel is known). Setup is checked by the
-    // sibling test above; this one fails only on its final assertion.
-    test.fails('a channel post queued before a bridge client connected reaches it, and it keeps draining', async ({
+    // meshcore-ts bug, two consequences pinned separately below: the bridge
+    // prompts a newly attached client with a MSG_WAITING before its APP_START,
+    // so the client's session drains the cached backlog during its handshake,
+    // before it has enumerated the channel slots. Its channel-message handler
+    // (channelMessagesFeature) then warns "doesn't match any known channel
+    // slot", drops the post, and returns WITHOUT pumping the next GET_NEXT_MSG
+    // (the `!parsed` early return has the same gap), so `rt.drain.busy` stays
+    // true for good and every later MSG_WAITING only sets `pending`. Setup is
+    // checked by the sibling test above; each pin fails only on its final
+    // assertion.
+
+    // Right behaviour: the handler pumps on every exit while draining, so the
+    // prompt about the live DM (sibling: it arrives) is acted on.
+    test.fails('a bridge client keeps draining after its backlog held a post for a channel it did not know yet', async ({
       world,
       radio,
       transport,
     }) => {
       const { alice, phone } = await postQueuedBeforeClient({ world, radio, transport });
 
-      expect({
-        dms: clientRows(phone.session, keyOf(alice)),
-        posts: clientRows(phone.session, 'ch:Public'),
-      }).toEqual({ dms: ['live'], posts: ['early post'] });
+      expect(clientRows(phone.session, keyOf(alice))).toEqual(['live']);
+    });
+
+    // Right behaviour: a post replayed before the client knows the channel is
+    // still stored once it does (or the client does not drain before it has
+    // the channel list).
+    test.fails('a channel post queued before a bridge client connected reaches it', async ({ world, radio, transport }) => {
+      const { phone } = await postQueuedBeforeClient({ world, radio, transport });
+
+      expect(clientRows(phone.session, 'ch:Public')).toEqual(['early post']);
     });
 
     test('a bridge client that reconnects gets what arrived while it was away, and nothing twice', async ({
@@ -293,12 +304,15 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       const app = await connectApp(tapRadio(transport));
       const phone = await connectBridgeSession(hub);
       await world.play((s) => s.dm({ from: alice, text: 'first link' }).wait('5s'));
+      expect(hub.getStatus().radioConnected).toBe(true);
 
       transport.faults.disconnect();
       await app.advance(1_000);
+      expect(hub.getStatus().radioConnected).toBe(false);
       await world.play((s) => s.dm({ from: alice, text: 'while the link was down' }).wait('5s'));
       transport.reconnect();
       await app.advance(10_000);
+      expect(hub.getStatus().radioConnected).toBe(true);
       await world.play((s) => s.dm({ from: alice, text: 'second link' }).wait('5s'));
 
       expect(bodies(app.dms(alice))).toEqual(['first link', 'while the link was down', 'second link']);
@@ -715,11 +729,27 @@ describe.each(PROFILES)('TCP bridge over a mock radio (%s)', (profile) => {
       radio,
       transport,
     }) => {
-      const { hill, theirs } = await loginsInFlightTogether({ world, radio, transport });
+      const { hill, ours, theirs } = await loginsInFlightTogether({ world, radio, transport });
 
       expect(theirs).toMatchObject({ status: 'fulfilled', value: { isAdmin: true } });
       expect(radio).toHaveReceivedCommand('SEND_LOGIN', { publicKey: hill.publicKey });
       expect(hill.clients.map((c) => toHex(c.publicKey))).toEqual([toHex(radio.publicKey)]);
+      // coresense's own login ends one of two ways: the admin session it
+      // should get, or the known failure pinned below — the radio never pushed
+      // Hilltop's LOGIN_SUCCESS and the request timed out. Anything else is a
+      // different fault, which this sibling catches so the pin cannot hide it.
+      const hillPrefix = toHex(hill.publicKey).slice(0, 12);
+      const hillLoginPushed = radio.frameLog.ofType('LOGIN_SUCCESS').some((e) => toHex(e.frame.pubKeyPrefix) === hillPrefix);
+      const session = ours.body.session as { contactKey?: string; role?: string } | undefined;
+      const outcome =
+        ours.status === 200 && session?.contactKey === keyOf(hill) && session.role === 'admin' && hillLoginPushed
+          ? 'admin session'
+          : ours.status === 503 &&
+              /^admin request login:[0-9a-f]+ timed out/.test(String(ours.body.error)) &&
+              !hillLoginPushed
+            ? 'pending login overwritten'
+            : `unexpected: ${ours.status} ${JSON.stringify(ours.body)} (Hilltop LOGIN_SUCCESS pushed: ${hillLoginPushed})`;
+      expect(['admin session', 'pending login overwritten']).toContain(outcome);
     });
 
     // coresense bug: companion firmware tracks one pending login, so a second

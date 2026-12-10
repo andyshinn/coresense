@@ -25,7 +25,7 @@ const { CMD, RESP } = Protocol;
 async function bridge(): Promise<{ handle: BridgeHandle; radio: FakeTransport; port: number }> {
   const radio = new FakeTransport();
   transportManager.setTransport(radio);
-  const handle = await startBridge({ tcpPort: 0, bindAddress: '127.0.0.1' });
+  const handle = await startBridge({ tcpPort: 0, bindAddress: '127.0.0.1', enableTcp: true });
   deferTeardown(() => handle.close());
   if (handle.tcpPort === null) throw new Error('bridge did not listen');
   return { handle, radio, port: handle.tcpPort };
@@ -80,7 +80,12 @@ describe('bridge TCP listener', () => {
     await vi.waitFor(() => expect(received).toEqual([[RESP.CURR_TIME, 0x10, 0x20, 0x30, 0x40]]));
   });
 
-  it('frames split across writes, or several in one write, each arrive whole', async () => {
+  // Whether the loopback stack hands the listener these writes as one read or
+  // several is up to the OS, so this checks the end-to-end result, not that
+  // tcp.ts keeps decoder state across reads: chunk-boundary reassembly is
+  // FrameDecoder's, covered deterministically in
+  // tests/unit/main/bridge/framing.test.ts.
+  it('frames written together, after junk, or a byte at a time all reach the radio whole and in order', async () => {
     const { radio, port } = await bridge();
     const { socket } = await rawClient(port);
 
@@ -180,7 +185,7 @@ describe('bridge TCP listener', () => {
     const errors: string[] = [];
     bus.on('errorMessage', (msg: string) => errors.push(msg));
 
-    const second = await startBridge({ tcpPort: port, bindAddress: '127.0.0.1' });
+    const second = await startBridge({ tcpPort: port, bindAddress: '127.0.0.1', enableTcp: true });
     deferTeardown(() => second.close());
 
     expect(second.tcpPort).toBeNull();
