@@ -3,6 +3,7 @@ import { MeshCoreSession, type Models, type Ports, Protocol } from '@andyshinn/m
 import { pubkeyFromKey } from '../../shared/conversationKey';
 import type { TelemetryPerms, TelemetryPolicy } from '../../shared/types';
 import { adminSessions } from '../bridge/adminSession';
+import type { CompanionCliSession } from '../device/companionCli';
 import { child } from '../log';
 import { stateHolder } from '../state/holder';
 import { messagesStore } from '../storage/messages';
@@ -451,6 +452,12 @@ export class SessionAdapter {
   }
   companionGpsSync() {
     return this.session.companionGpsSync();
+  }
+
+  // the radio's own CLI (firmware 1.18+), see device/companionCli.ts
+  /** The session's CLI and its typed companion-settings helpers. */
+  companionCli(): CompanionCliSession {
+    return this.session;
   }
 
   // channels

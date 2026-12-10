@@ -7,8 +7,9 @@ import { byId, type ShortcutId } from '../../../shared/shortcuts';
 import { toCaps } from '../../../shared/shortcuts-format';
 import { NODE_CONSOLE_HEIGHT } from '../../../shared/types';
 import { apiConsolePort } from '../../features/node-console/port';
-import { NO_RADIO_MESSAGE, NODE_COMMANDS } from '../../features/node-console/registry';
-import type { NodeCommand } from '../../features/node-console/types';
+import { cliSupported, needsCliMessage } from '../../features/node-console/radioCli';
+import { consoleCommands, NO_RADIO_MESSAGE } from '../../features/node-console/registry';
+import type { ConsoleState, NodeCommand } from '../../features/node-console/types';
 import { type NodeConsoleEntry, useNodeConsole } from '../../features/node-console/useNodeConsole';
 import { useApiClient } from '../../lib/apiClientContext';
 import { rendererPlatform } from '../../lib/shortcut-selectors';
@@ -53,11 +54,23 @@ function usePageMax(rootRef: React.RefObject<HTMLElement | null>): number {
   return max;
 }
 
+/** Only the fields the catalog reads; the commands read the store fresh when they run. */
+function consoleStateFor(connected: boolean, firmwareVerCode: number, firmwareVersion: string): ConsoleState {
+  const s = useStore.getState();
+  return {
+    connected,
+    deviceInfo: { ...s.deviceInfo, firmwareVerCode, firmwareVersion },
+    deviceIdentity: s.deviceIdentity,
+    radioSettings: s.radioSettings,
+    radioLimits: s.radioLimits,
+  };
+}
+
 function TranscriptEmpty() {
   return (
     <div className="px-4 py-4">
       <p className="text-[13px] text-cs-text-muted" style={{ textWrap: 'pretty' }}>
-        Commands run on your radio through the app.{' '}
+        Commands run on your radio: the app's own, and on firmware 1.18+ the radio's CLI.{' '}
         <code className="rounded bg-cs-bg-3 px-1 py-0.5 font-mono text-[12px] text-cs-text">help</code> lists every command.
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-cs-text-muted">
@@ -115,7 +128,15 @@ export function NodeConsole({ ownerKey, connected }: Props) {
   const height = useStore((s) => s.ui.nodeConsole.height);
   const setOpen = useStore((s) => s.setNodeConsoleOpen);
   const setHeight = useStore((s) => s.setNodeConsoleHeight);
-  const console_ = useNodeConsole({ ownerKey, port });
+  const firmwareVerCode = useStore((s) => s.deviceInfo.firmwareVerCode);
+  const firmwareVersion = useStore((s) => s.deviceInfo.firmwareVersion);
+  // The radio's CLI joins the catalog on firmware 1.18+; before that it is listed as unavailable.
+  const cliState = useMemo(
+    () => consoleStateFor(connected, firmwareVerCode, firmwareVersion),
+    [connected, firmwareVerCode, firmwareVersion],
+  );
+  const commands = useMemo(() => consoleCommands(cliState), [cliState]);
+  const console_ = useNodeConsole({ ownerKey, port, commands });
 
   const rootRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
@@ -215,12 +236,12 @@ export function NodeConsole({ ownerKey, connected }: Props) {
           <ConsolePrompt<NodeCommand>
             history={console_.history}
             ctx={console_.ctx}
-            commands={NODE_COMMANDS}
+            commands={commands}
             submitEnabled={connected}
             banner={
-              connected ? null : (
+              connected && cliSupported(cliState) ? null : (
                 <div className="border-b border-cs-border px-3 py-1.5 text-[12px] text-cs-text-muted">
-                  {NO_RADIO_MESSAGE}
+                  {connected ? `${needsCliMessage(cliState)}. The app's own commands still work.` : NO_RADIO_MESSAGE}
                 </div>
               )
             }

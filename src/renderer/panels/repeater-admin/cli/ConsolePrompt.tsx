@@ -195,11 +195,7 @@ export function ConsolePrompt<C extends ConsoleCommand>({
         <CliConfirmBar
           text={state.confirmPending.text}
           cmd={state.confirmPending.cmd}
-          onConfirm={() => {
-            const text = state.confirmPending?.text;
-            dispatch({ kind: 'confirm/cancel' });
-            if (text && submitEnabled) onSubmit(text);
-          }}
+          onConfirm={() => dispatch({ kind: 'confirm/accept' })}
           onCancel={() => dispatch({ kind: 'confirm/cancel' })}
         />
       ) : null}

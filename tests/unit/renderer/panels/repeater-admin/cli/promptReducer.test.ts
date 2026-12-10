@@ -143,6 +143,15 @@ describe('Enter', () => {
     expect(effect).toBeUndefined();
     expect(state.confirmPending?.cmd.name).toBe('poweroff');
     expect(run(state, { kind: 'confirm/cancel' }).state.confirmPending).toBeNull();
+    const accepted = run(state, { kind: 'confirm/accept' });
+    expect(accepted.effect).toEqual({ kind: 'submit', text: 'poweroff' });
+    expect(accepted.state.confirmPending).toBeNull();
+    expect(accepted.state.value).toBe('');
+    // A line typed while the confirm was open is a new draft: kept.
+    const edited = run(state, { kind: 'value/change', value: 'get name', caret: 8 }).state;
+    const kept = run(edited, { kind: 'confirm/accept' });
+    expect(kept.effect).toEqual({ kind: 'submit', text: 'poweroff' });
+    expect(kept.state.value).toBe('get name');
   });
 
   it('a plain command submits and clears the line', () => {
@@ -248,6 +257,20 @@ describe('reverse-i-search', () => {
     const { state, effect } = run(typed, { kind: 'key/enter' });
     expect(effect).toEqual({ kind: 'submit', text: 'set tx 22' });
     expect(state.rsearch).toBeNull();
+  });
+
+  it('a recalled danger command still waits for the confirm', () => {
+    const base = withHistory(['ver', 'poweroff']);
+    const { state, effect } = run(
+      base,
+      { kind: 'key/ctrlR' },
+      { kind: 'rsearch/setQuery', query: 'power' },
+      { kind: 'key/enter' },
+    );
+    expect(effect).toBeUndefined();
+    expect(state.rsearch).toBeNull();
+    expect(state.confirmPending?.cmd.name).toBe('poweroff');
+    expect(state.value).toBe('poweroff');
   });
 
   it('⌃R clamps at the oldest match', () => {

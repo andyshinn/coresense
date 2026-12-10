@@ -239,6 +239,9 @@ describe('store shape', () => {
         'updateState',
         'windowFocused',
         'wsClients',
+        'companionSettings',
+        'companionSettingsOwner',
+        'setCompanionSettings',
       ].sort(),
     );
   });
@@ -250,6 +253,8 @@ describe('store shape', () => {
       windowFocused: true,
       transportState: 'idle',
       connectedDeviceId: undefined,
+      companionSettings: null,
+      companionSettingsOwner: null,
       syncProgress: DEFAULT_SYNC_PROGRESS,
       devices: [],
       bridge: null,

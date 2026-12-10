@@ -5,6 +5,7 @@ import { useApiClient } from '../../lib/apiClientContext';
 import { loadLastDevice } from '../../lib/lastDevice';
 import { useStore } from '../../lib/store';
 import { AdvertCard } from './cards/AdvertCard';
+import { CompanionCard } from './cards/CompanionCard';
 import { DeviceCard } from './cards/DeviceCard';
 import { IdentityCard } from './cards/IdentityCard';
 import { LocationCard } from './cards/LocationCard';
@@ -20,7 +21,7 @@ import { NodeHeader } from './NodeHeader';
 //   < 640 px      one column
 //   640–1099 px   two columns
 //   ≥ 1100 px     twelve: Telemetry 5 · Device 4 · Radio 3 / Location 7 ·
-//                 Stats 5 / Identity 6 · Advert 6
+//                 Stats 5 / Identity 6 · Advert 6 / Companion 6
 const SPAN = {
   telemetry: '@min-[640px]:col-span-2 @min-[1100px]:col-span-5',
   device: '@min-[1100px]:col-span-4',
@@ -78,6 +79,7 @@ export function MyNodePage({ onScan, onConnect, onDisconnect }: Props) {
               {showStats && <RadioStatsCard className={SPAN.stats} stream={poll.stats} />}
               <IdentityCard className={SPAN.half} />
               <AdvertCard className={SPAN.half} />
+              <CompanionCard className={SPAN.half} />
             </>
           ) : (
             <>

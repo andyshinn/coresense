@@ -55,7 +55,9 @@ export type CliPromptAction<C extends ConsoleCommand = CliCommand> =
   | { kind: 'ctx/setRecent'; recent: string[] }
   | { kind: 'commands/set'; commands: readonly C[] }
   | { kind: 'rsearch/setQuery'; query: string }
-  | { kind: 'confirm/cancel' };
+  | { kind: 'confirm/cancel' }
+  /** The hold-to-send completed: submit the held line and clear it, as Enter does. */
+  | { kind: 'confirm/accept' };
 
 // The catalog overload comes first, as in suggest().
 export function initialPromptState<C extends ConsoleCommand>(
@@ -265,6 +267,13 @@ export function cliPromptReducer<C extends ConsoleCommand>(
       if (s.rsearch) {
         const { text } = rsearchView(s);
         if (text === null) return { state: s };
+        // A recalled destructive line still waits for the hold-to-send confirm.
+        const recalled = resolveCommand(text, s.commands);
+        if (recalled?.danger) {
+          return {
+            state: { ...s, rsearch: null, value: text, caret: text.length, confirmPending: { text, cmd: recalled } },
+          };
+        }
         return { state: clearLine({ ...s, rsearch: null }), effect: { kind: 'submit', text } };
       }
       if (isPaletteOpen(s) && s.navigated) {
@@ -357,5 +366,13 @@ export function cliPromptReducer<C extends ConsoleCommand>(
 
     case 'confirm/cancel':
       return { state: { ...s, confirmPending: null } };
+
+    case 'confirm/accept': {
+      if (!s.confirmPending) return { state: s };
+      const { text } = s.confirmPending;
+      const next = { ...s, confirmPending: null };
+      // A line typed since the confirm opened is a new draft: keep it.
+      return { state: s.value.trim() === text ? clearLine(next) : next, effect: { kind: 'submit', text } };
+    }
   }
 }

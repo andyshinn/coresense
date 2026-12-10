@@ -13,6 +13,7 @@ const { api } = vi.hoisted(() => ({
     readSelfTelemetryLive: vi.fn(() => new Promise(() => {})),
     getDeviceStats: vi.fn(() => new Promise(() => {})),
     getAdvertLink: vi.fn(() => new Promise(() => {})),
+    getCompanionSettings: vi.fn(() => new Promise(() => {})),
   },
 }));
 vi.mock('../../../src/renderer/lib/api', async (orig) => ({

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { didYouMean, editDistance } from '../../../../src/renderer/features/node-console/didYouMean';
 import { parseConsoleLine, tokenize } from '../../../../src/renderer/features/node-console/parse';
-import { NODE_COMMANDS, runConsoleLine } from '../../../../src/renderer/features/node-console/registry';
+import { callerTag, redactCredential } from '../../../../src/renderer/features/node-console/radioCli';
+import { consoleCommands, NODE_COMMANDS, runConsoleLine } from '../../../../src/renderer/features/node-console/registry';
 import type { ConsolePort, ConsoleState } from '../../../../src/renderer/features/node-console/types';
+import { ApiError } from '../../../../src/renderer/lib/api';
 import {
   DEFAULT_DEVICE_IDENTITY,
   DEFAULT_DEVICE_INFO,
@@ -49,6 +51,8 @@ function makePort(over: Partial<ConsoleState> = {}) {
     putDeviceRadio: vi.fn(async (_patch: object) => {}),
     getDeviceStats: vi.fn(async () => STATS),
     getDeviceClockSecs: vi.fn(async () => 1_760_000_002),
+    runCli: vi.fn(async (_command: string) => ''),
+    reboot: vi.fn(async () => {}),
     now: () => 1_760_000_000_000,
   } satisfies ConsolePort;
   return port;
@@ -261,7 +265,8 @@ describe('runConsoleLine: reads', () => {
 
   it('help lists every command', async () => {
     const res = await runConsoleLine('help', makePort());
-    expect(res.kind === 'ok' && res.lines).toHaveLength(NODE_COMMANDS.length);
+    // Every app-side command, then the radio CLI's groups.
+    expect(res.kind === 'ok' && res.lines.slice(0, NODE_COMMANDS.length)).toHaveLength(NODE_COMMANDS.length);
     expect(res.kind === 'ok' && res.lines).toContain('set tx <dBm> — Set TX power, through the same path as Radio Settings');
   });
 });
@@ -284,5 +289,204 @@ describe('runConsoleLine: no radio', () => {
       message: 'Unknown command: stat — did you mean stats?',
       refused: true,
     });
+  });
+});
+
+describe('runConsoleLine: the radio CLI (firmware 1.18+)', () => {
+  const v118 = { ...DEFAULT_DEVICE_INFO, firmwareVersion: 'v1.18.0', firmwareVerCode: 14 };
+
+  it('sends a catalogued line as typed and prints the reply', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('> -5');
+    expect(await runConsoleLine('get tz.offset', port)).toMatchObject({ kind: 'ok', lines: ['> -5'] });
+    expect(port.runCli).toHaveBeenCalledWith('get tz.offset');
+  });
+
+  it('keeps app-side commands on the app path', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    await runConsoleLine('set tx 18', port);
+    await runConsoleLine('get name', port);
+    expect(port.runCli).not.toHaveBeenCalled();
+    expect(port.putDeviceRadio).toHaveBeenCalledWith({ txPowerDbm: 18 });
+  });
+
+  it('sends an uncatalogued line too, and suggests on Unknown command', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('> on');
+    expect(await runConsoleLine('get radio.fem.lna', port)).toMatchObject({ kind: 'ok', lines: ['> on'] });
+    port.runCli.mockResolvedValueOnce('Unknown command');
+    expect(await runConsoleLine('get tz.ofset', port)).toMatchObject({
+      kind: 'error',
+      message: 'Unknown command: get tz.ofset — did you mean get tz.offset?',
+      refused: true,
+    });
+  });
+
+  it('says a 1.19 key is missing because of the firmware', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('Unknown command');
+    expect(await runConsoleLine('get ble.name', port)).toMatchObject({
+      kind: 'error',
+      message: 'Unknown command — needs companion firmware 1.19',
+      refused: true,
+    });
+  });
+
+  it('shows an error reply verbatim, as a failure', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('Error, must be from -12 to +14');
+    expect(await runConsoleLine('set tz.offset 20', port)).toMatchObject({
+      kind: 'error',
+      message: 'Error, must be from -12 to +14',
+      refused: false,
+    });
+  });
+
+  it('an empty reply is reported, not shown as a blank line', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('');
+    expect(await runConsoleLine('set cad on', port)).toMatchObject({
+      kind: 'ok',
+      lines: [expect.stringMatching(/no reply/)],
+    });
+  });
+
+  it('reboot goes through CMD_REBOOT', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    expect(await runConsoleLine('reboot', port)).toMatchObject({ kind: 'ok' });
+    expect(port.reboot).toHaveBeenCalledTimes(1);
+    expect(port.runCli).not.toHaveBeenCalled();
+  });
+
+  it('poweroff never answers; a timed-out wait is the expected outcome', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockRejectedValueOnce(new ApiError('no reply', 504, 'cli_timeout'));
+    expect(await runConsoleLine('poweroff', port)).toMatchObject({
+      kind: 'ok',
+      lines: [expect.stringMatching(/powers off, but delivery is not confirmed/)],
+      unconfirmed: true,
+    });
+  });
+
+  it('poweroff is not reported sent when the request failed', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockRejectedValueOnce(new ApiError('transport disconnected', 503, null));
+    expect(await runConsoleLine('poweroff', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/Not confirmed · the link dropped/),
+    });
+    port.runCli.mockRejectedValueOnce(new ApiError('boom', 500, null));
+    expect(await runConsoleLine('shutdown', port)).toMatchObject({ kind: 'error', message: 'Radio CLI failed: boom' });
+  });
+
+  it('classifies the reply under a caller tag, and drops it from a plain reply', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('ab|Unknown command');
+    expect(await runConsoleLine('ab|get frob', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/^Unknown command/),
+      refused: true,
+    });
+    port.runCli.mockResolvedValueOnce('ab|Error, must be from -12 to +14');
+    expect(await runConsoleLine('ab|set tz.offset 20', port)).toMatchObject({ kind: 'error', refused: false });
+    port.runCli.mockResolvedValueOnce('ab|');
+    expect(await runConsoleLine('ab|set cad on', port)).toMatchObject({
+      kind: 'ok',
+      lines: [expect.stringMatching(/no reply/)],
+    });
+    port.runCli.mockResolvedValueOnce('ab|> 5');
+    expect(await runConsoleLine('ab|get tz.offset', port)).toMatchObject({ kind: 'ok', lines: ['> 5'] });
+  });
+
+  it('masks credential arguments, and the PIN as the radio echoes it', () => {
+    const wifi = redactCredential('set wifi.pwd hunter2');
+    expect(wifi?.masked).toBe('set wifi.pwd ••••••');
+    expect(wifi?.hide('OK - hunter2')).toBe('OK - ••••••');
+    expect(redactCredential('  SET PIN 123456 ')?.masked).toBe('SET PIN ••••••');
+    expect(redactCredential('xy|set pin 123456')?.masked).toBe('xy|set pin ••••••');
+    // One 2-byte character and `|` is a tag to the library too.
+    expect(redactCredential('é|set pin 123456')?.masked).toBe('é|set pin ••••••');
+    // The firmware zero-pads the PIN it stores and parses only its digits.
+    expect(redactCredential('set pin 1234')?.hide('> 001234')).toBe('> ••••••');
+    expect(redactCredential('set pin 1234extra')?.hide('> 001234')).toBe('> ••••••');
+    expect(redactCredential('get wifi.pwd')).toBeNull();
+    expect(redactCredential('set wifi.ssid home')).toBeNull();
+  });
+
+  it('refuses a caller-tagged destructive command, which would skip the confirm', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    expect(await runConsoleLine('ab|poweroff', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('type it without the ab| tag'),
+      refused: true,
+    });
+    expect(await runConsoleLine('é|set pin 123456', port)).toMatchObject({ kind: 'error', refused: true });
+    expect(port.runCli).not.toHaveBeenCalled();
+  });
+
+  it('keeps the firmware refusal of an uncatalogued line', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('Error: invalid value');
+    expect(await runConsoleLine('set radio.fem.lna maybe', port)).toMatchObject({
+      kind: 'error',
+      message: 'Error: invalid value',
+      refused: false,
+    });
+  });
+
+  it('finds a caller tag by UTF-8 bytes, as the library does', async () => {
+    expect(callerTag('ab|ver')).toBe('ab|');
+    expect(callerTag('é|ver')).toBe('é|');
+    expect(callerTag('aé|ver')).toBeNull(); // `|` is the 4th byte
+    expect(callerTag('ab|v')).toBeNull(); // 4 bytes: too short
+    const port = makePort({ deviceInfo: v118 });
+    port.runCli.mockResolvedValueOnce('é|Unknown command');
+    expect(await runConsoleLine('é|get frob', port)).toMatchObject({ kind: 'error', refused: true });
+  });
+
+  it('refuses the rescue-console commands without sending', async () => {
+    const port = makePort({ deviceInfo: v118 });
+    expect(await runConsoleLine('erase', port)).toMatchObject({ kind: 'error', refused: true });
+    expect(port.runCli).not.toHaveBeenCalled();
+  });
+
+  it('on 1.17 refuses CLI lines with the firmware reason and sends nothing', async () => {
+    const port = makePort();
+    expect(await runConsoleLine('get tz.offset', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('needs companion firmware 1.18 or later (this radio runs v1.17.1)'),
+      refused: true,
+    });
+    expect(await runConsoleLine('frobnicate', port)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('needs companion firmware 1.18'),
+      refused: true,
+    });
+    expect(port.runCli).not.toHaveBeenCalled();
+    // CMD_REBOOT predates the CLI.
+    expect(await runConsoleLine('reboot', port)).toMatchObject({ kind: 'ok' });
+    expect(port.reboot).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the CLI as unavailable before 1.18, and every command is still resolvable', () => {
+    const old = consoleCommands(makePort().getState());
+    expect(old.find((c) => c.name === 'get tz.offset')?.serialOnly).toBe(true);
+    const now = consoleCommands(makePort({ deviceInfo: v118 }).getState());
+    expect(now.find((c) => c.name === 'get tz.offset')?.serialOnly).toBeUndefined();
+    expect(now.find((c) => c.name === 'erase')?.serialOnly).toBe(true);
+    // App-side wins: one `set tx`, the app's.
+    expect(now.filter((c) => c.name === 'set tx')).toHaveLength(1);
+    expect(now.find((c) => c.name === 'set tx')?.radioCli).toBeUndefined();
+    for (const cmd of now) {
+      const parsed = parseConsoleLine(cmd.name, now);
+      expect(parsed.kind === 'command' && parsed.cmd.name, cmd.name).toBe(cmd.name);
+    }
+  });
+
+  it('help adds the radio CLI by group', async () => {
+    const res = await runConsoleLine('help', makePort({ deviceInfo: v118 }));
+    const lines = res.kind === 'ok' ? res.lines : [];
+    expect(lines.some((l) => l.startsWith('Radio CLI'))).toBe(true);
+    expect(lines.some((l) => l.includes('BLE:') && l.includes('set ble.name'))).toBe(true);
   });
 });
