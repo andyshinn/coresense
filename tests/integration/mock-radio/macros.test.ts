@@ -12,6 +12,7 @@ import {
   connectApp,
   DEFAULT_LINK,
   keyOf,
+  type Mesh,
   type MockApp,
   mockRadioTest,
   PROFILES,
@@ -58,6 +59,70 @@ const replyTo = (messageId: string) => ({ mode: 'reply', messageId }) as const;
 // Austin and Round Rock: 27.5 km apart, Round Rock 13° (NNE) of Austin.
 const AUSTIN = { lat: 30.2672, lon: -97.7431 };
 const ROUND_ROCK = { lat: 30.5083, lon: -97.6789 };
+
+const DISTANCE = '{{ my_pos | distance: peer_pos | unit }} {{ my_pos | bearing: peer_pos }}';
+
+/** Hilltop (in Austin) knowing Alice (in Round Rock), a distance macro saved. */
+async function distanceSetup(world: Mesh['world']) {
+  const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
+  const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
+  world.link(radio, alice, DEFAULT_LINK);
+  radio.knows(alice);
+  const app = await connectApp(radio.connectInProcess());
+  return { app, alice, macro: await saveMacro(app, DISTANCE) };
+}
+
+const PEER_LINK = '{{ peer_rssi }} dBm / {{ peer_snr }} dB';
+const REPLY_LINK = '{{ rssi }} dBm, {{ snr }} dB';
+
+/** A DM from Alice has just arrived over a DEFAULT_LINK; link-metric macros saved. */
+async function dmHeardSetup({ world, radio, transport }: Mesh) {
+  const alice = world.companion({ name: 'Alice' });
+  world.link(radio, alice, DEFAULT_LINK);
+  radio.knows(alice);
+  const app = await connectApp(transport);
+  await world.play((s) => s.dm({ from: alice, text: 'signal report?' }).wait('3s'));
+  return {
+    app,
+    alice,
+    peerLink: await saveMacro(app, PEER_LINK),
+    replyLink: await saveMacro(app, REPLY_LINK),
+    dmId: app.dms(alice)[0]?.id ?? '',
+  };
+}
+
+const IN_CHANNEL = 'here on {{ channel }}';
+const KNOWN_POSTER = '@[{{ sender_name }}] {{ sender_id }} {{ my_pos | distance: sender_pos | unit }}';
+const UNKNOWN_POSTER = '@[{{ sender_name }}] ({{ sender_id }})';
+
+/** Hilltop (Austin) hears a Public post from Alice (a contact, in Round Rock)
+ *  and one from Stranger (never advertised, so no contact); reply macros saved. */
+async function channelPostsSetup(world: Mesh['world']) {
+  const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
+  const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
+  const stranger = world.companion({ name: 'Stranger' });
+  world.link(radio, alice, DEFAULT_LINK);
+  world.link(radio, stranger, DEFAULT_LINK);
+  radio.knows(alice);
+  const app = await connectApp(radio.connectInProcess());
+  await world.play((s) =>
+    s
+      .channelPost({ from: alice, channel: 'Public', text: 'anyone on?' })
+      .wait('3s')
+      .channelPost({ from: stranger, channel: 'Public', text: 'hello?' })
+      .wait('3s'),
+  );
+  const idOf = (body: string) => app.channelMessages('Public').find((m) => m.body === body)?.id ?? '';
+  return {
+    app,
+    alice,
+    inChannel: await saveMacro(app, IN_CHANNEL),
+    knownPoster: await saveMacro(app, KNOWN_POSTER),
+    unknownPoster: await saveMacro(app, UNKNOWN_POSTER),
+    fromAlice: idOf('anyone on?'),
+    fromStranger: idOf('hello?'),
+  };
+}
 
 describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
   const test = mockRadioTest(profile);
@@ -143,12 +208,7 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     });
 
     test('distance and bearing to the contact follow the distance-unit setting', async ({ world }) => {
-      const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
-      const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(radio.connectInProcess());
-      const macro = await saveMacro(app, '{{ my_pos | distance: peer_pos | unit }} {{ my_pos | bearing: peer_pos }}');
+      const { app, alice, macro } = await distanceSetup(world);
 
       const metric = await expand(app, macro, contactKeyOf(alice));
       const put = await app.put('/api/settings/app', { ...stateHolder().getAppSettings(), distanceUnit: 'imperial' });
@@ -158,6 +218,7 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
 
       expect(metric).toEqual({ ok: true, text: '27.5 km 13° NNE' });
       expect(put.status).toBe(200);
+      expect(stateHolder().getAppSettings().distanceUnit).toBe('imperial');
       expect(imperial).toEqual({ ok: true, text: '17.1 mi 13° NNE' });
     });
 
@@ -170,20 +231,15 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     // It also re-reads and re-parses the settings file per render. Right
     // behaviour: render with stateHolder().getAppSettings().distanceUnit.
     // (Deterministic: nothing between the PUT and the render below yields to
-    // the event loop, so the file write cannot have completed.)
+    // the event loop, so the file write cannot have completed.) The setup and
+    // the PUT are checked by the passing test above.
     test.fails('a distance-unit change applies to the very next expansion', async ({ world }) => {
-      const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
-      const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(radio.connectInProcess());
-      const macro = await saveMacro(app, '{{ my_pos | distance: peer_pos | unit }}');
+      const { app, alice, macro } = await distanceSetup(world);
 
       await app.put('/api/settings/app', { ...stateHolder().getAppSettings(), distanceUnit: 'imperial' });
       const imperial = await expand(app, macro, contactKeyOf(alice));
 
-      expect(stateHolder().getAppSettings().distanceUnit).toBe('imperial');
-      expect(imperial).toEqual({ ok: true, text: '17.1 mi' });
+      expect(imperial).toEqual({ ok: true, text: '17.1 mi 13° NNE' });
     });
 
     test('hops are those of the path the radio learned to the contact', async ({ world, radio, transport }) => {
@@ -219,24 +275,6 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
       expect(before.ok && Number(before.text)).toBeLessThan(heardAfter);
       expect(after.ok && Number(after.text)).toBeGreaterThanOrEqual(heardAfter);
       expect(after).toEqual({ ok: true, text: String(stateHolder().getContacts()[0].lastSeenMs) });
-    });
-
-    // NEEDS meshcore-ts (and coresense #33): the radio's contact record carries
-    // no link metrics, so Contact.rssi / .snr are never assigned and peer_rssi /
-    // peer_snr always expand to the placeholder — even right after a DM from
-    // the contact arrived at -80 dBm / 8 dB. A user expects the contact's
-    // last-heard link. Populating them means correlating the 0x88 RX-log push
-    // (which carries the packet and its RSSI/SNR) onto the contact in the lib.
-    test.fails('peer RSSI and SNR are the contact’s last-heard link', async ({ world, radio, transport }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(transport);
-      await world.play((s) => s.dm({ from: alice, text: 'loud and clear?' }).wait('3s'));
-
-      const text = await render(app, '{{ peer_rssi }} dBm / {{ peer_snr }} dB', contactKeyOf(alice));
-
-      expect(text).toBe(`${DEFAULT_LINK.rssi} dBm / ${DEFAULT_LINK.snr} dB`);
     });
   });
 
@@ -341,23 +379,77 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
 
       expect(text).toBe('diamond x2 via North+South (1 hop)');
     });
+  });
+
+  describe('link metrics', () => {
+    test('after a DM, macros using the link metrics expand, with the SNR the radio reported', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, alice, peerLink, replyLink, dmId } = await dmHeardSetup({ world, radio, transport });
+
+      const peer = await expand(app, peerLink, contactKeyOf(alice));
+      const reply = await expand(app, replyLink, replyTo(dmId));
+
+      expect(app.dms(alice).map((m) => [m.id, m.body])).toEqual([[dmId, 'signal report?']]);
+      expect(peer).toMatchObject({ ok: true });
+      // Only the part that does not depend on the pinned gaps below.
+      expect(reply).toEqual({ ok: true, text: expect.stringMatching(new RegExp(`, ${DEFAULT_LINK.snr} dB$`)) });
+    });
+
+    // NEEDS meshcore-ts (and coresense #33): the radio's contact record carries
+    // no link metrics, so Contact.rssi / .snr are never assigned and peer_rssi /
+    // peer_snr always expand to the placeholder — even right after a DM from
+    // the contact arrived at -80 dBm / 8 dB. A user expects the contact's
+    // last-heard link. Populating them means correlating the 0x88 RX-log push
+    // (which carries the packet and its RSSI/SNR) onto the contact in the lib.
+    // Setup checked by the passing test above.
+    test.fails('peer RSSI and SNR are the contact’s last-heard link', async ({ world, radio, transport }) => {
+      const { app, alice, peerLink } = await dmHeardSetup({ world, radio, transport });
+
+      const peer = await expand(app, peerLink, contactKeyOf(alice));
+
+      expect(peer).toEqual({ ok: true, text: `${DEFAULT_LINK.rssi} dBm / ${DEFAULT_LINK.snr} dB` });
+    });
 
     // NEEDS meshcore-ts (and coresense #33): nothing writes Message.meta.rssi —
     // the V3 message frames carry SNR and two reserved bytes, no RSSI — so
-    // `{{ rssi }}` always expands to the placeholder, though the reply's
+    // `{{ rssi }}` always expands to the placeholder, though the replied-to
     // message arrived at -80 dBm. A user replying "copy, -80 dBm" expects the
     // RSSI of the message being replied to. The RSSI is on the 0x88 RX-log
-    // push; the lib has to correlate it onto the message it carried.
+    // push; the lib has to correlate it onto the message it carried. Setup
+    // checked by the passing test above.
     test.fails('rssi is the RSSI of the message being replied to', async ({ world, radio, transport }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(transport);
-      await world.play((s) => s.dm({ from: alice, text: 'signal report?' }).wait('3s'));
+      const { app, replyLink, dmId } = await dmHeardSetup({ world, radio, transport });
 
-      const text = await render(app, '{{ rssi }} dBm, {{ snr }} dB', replyTo(app.dms(alice)[0].id));
+      const reply = await expand(app, replyLink, replyTo(dmId));
 
-      expect(text).toBe(`${DEFAULT_LINK.rssi} dBm, ${DEFAULT_LINK.snr} dB`);
+      expect(reply).toEqual({ ok: true, text: `${DEFAULT_LINK.rssi} dBm, ${DEFAULT_LINK.snr} dB` });
+    });
+  });
+
+  describe('replying to a channel post', () => {
+    test('reply macros expand against posts from a contact and from an unknown poster', async ({ world }) => {
+      const { app, inChannel, knownPoster, unknownPoster, fromAlice, fromStranger } = await channelPostsSetup(world);
+
+      const results = [
+        await expand(app, inChannel, replyTo(fromAlice)),
+        await expand(app, knownPoster, replyTo(fromAlice)),
+        await expand(app, unknownPoster, replyTo(fromStranger)),
+      ];
+
+      expect(app.channelMessages('Public').map((m) => [m.id, m.body, m.fromPublicKeyHex])).toEqual([
+        [fromAlice, 'anyone on?', 'name:Alice'],
+        [fromStranger, 'hello?', 'name:Stranger'],
+      ]);
+      // Alice is a contact (with a position); Stranger never advertised.
+      expect(stateHolder().getContacts()).toEqual([expect.objectContaining({ name: 'Alice', gpsLat: ROUND_ROCK.lat })]);
+      expect(results).toEqual([
+        { ok: true, text: expect.stringMatching(/^here on /) },
+        { ok: true, text: expect.stringMatching(/^@\[/) },
+        { ok: true, text: expect.stringMatching(/^@\[/) },
+      ]);
     });
 
     // BUG (coresense, src/main/macros/requestContext.ts): a reply render gets
@@ -365,16 +457,14 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     // { mode: 'reply', messageId }), and the context takes `channel` from
     // target.channelKey alone, so replying to a channel post expands
     // `{{ channel }}` to the placeholder. Right behaviour: derive the channel
-    // from the replied-to message's key when it is a `ch:` key.
-    test.fails('a reply to a channel post knows which channel it is in', async ({ world, radio, transport }) => {
-      const alice = world.companion({ name: 'Alice' });
-      world.link(radio, alice, DEFAULT_LINK);
-      const app = await connectApp(transport);
-      await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: 'anyone on?' }).wait('3s'));
+    // from the replied-to message's key when it is a `ch:` key. Setup checked
+    // by the passing test above.
+    test.fails('a reply to a channel post knows which channel it is in', async ({ world }) => {
+      const { app, inChannel, fromAlice } = await channelPostsSetup(world);
 
-      const text = await render(app, 'here on {{ channel }}', replyTo(app.channelMessages('Public')[0].id));
+      const result = await expand(app, inChannel, replyTo(fromAlice));
 
-      expect(text).toBe('here on Public');
+      expect(result).toEqual({ ok: true, text: 'here on Public' });
     });
 
     // BUG (coresense, src/main/macros/requestContext.ts + contextBuilder.ts):
@@ -385,36 +475,25 @@ describe.each(PROFILES)('macros on a live session (%s)', (profile) => {
     // `name:Alice` encoding. Right behaviour: take the poster's name from the
     // `name:` sender (shared/sender.ts parseSender) and resolve the contact by
     // exact name, as the channel People roster does — then sender_id is her
-    // key and her advertised position is available.
+    // key and her advertised position is available. Setup checked by the
+    // passing test above.
     test.fails('a reply to a channel post from a known contact resolves the poster', async ({ world }) => {
-      const radio = world.radio({ id: 'me', name: 'Hilltop', location: AUSTIN });
-      const alice = world.companion({ name: 'Alice', location: ROUND_ROCK });
-      world.link(radio, alice, DEFAULT_LINK);
-      radio.knows(alice);
-      const app = await connectApp(radio.connectInProcess());
-      await world.play((s) => s.channelPost({ from: alice, channel: 'Public', text: 'anyone on?' }).wait('3s'));
+      const { app, alice, knownPoster, fromAlice } = await channelPostsSetup(world);
 
-      const text = await render(
-        app,
-        '@[{{ sender_name }}] {{ sender_id }} {{ my_pos | distance: sender_pos | unit }}',
-        replyTo(app.channelMessages('Public')[0].id),
-      );
+      const result = await expand(app, knownPoster, replyTo(fromAlice));
 
-      expect(text).toBe(`@[Alice] ${toHex(alice.publicKey)} 27.5 km`);
+      expect(result).toEqual({ ok: true, text: `@[Alice] ${toHex(alice.publicKey)} 27.5 km` });
     });
 
     // Same bug as above, for a poster who has never advertised: there is no
     // contact, but the name is on the post. Right behaviour: sender_name is
     // the posted name and sender_id is the placeholder, not `name:Stranger`.
-    test.fails('a reply to a channel post from an unknown poster still names them', async ({ world, radio, transport }) => {
-      const stranger = world.companion({ name: 'Stranger' });
-      world.link(radio, stranger, DEFAULT_LINK);
-      const app = await connectApp(transport);
-      await world.play((s) => s.channelPost({ from: stranger, channel: 'Public', text: 'hello?' }).wait('3s'));
+    test.fails('a reply to a channel post from an unknown poster still names them', async ({ world }) => {
+      const { app, unknownPoster, fromStranger } = await channelPostsSetup(world);
 
-      const text = await render(app, '@[{{ sender_name }}] ({{ sender_id }})', replyTo(app.channelMessages('Public')[0].id));
+      const result = await expand(app, unknownPoster, replyTo(fromStranger));
 
-      expect(text).toBe('@[Stranger] (?)');
+      expect(result).toEqual({ ok: true, text: '@[Stranger] (?)' });
     });
   });
 
