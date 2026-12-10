@@ -398,6 +398,22 @@ describe.each(PROFILES)('blocked senders over a mock radio (%s)', (profile) => {
       expect(shownAs(app.channelMessages('Public'))).toEqual([['in a channel', true]]);
     });
 
+    test('unblocking a contact blocked from the Contact Manager shows its DMs and posts again', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const { app, mallory } = await blockedFromContactManager({ world, radio, transport });
+      const [{ groupId }] = contactManagerBlockRules({ publicKeyHex: pk(mallory), name: 'Mallory' });
+
+      const res = await app.del(`/api/blocks/groups/${encodeURIComponent(groupId ?? '')}`);
+
+      expect(res.status).toBe(200);
+      expect(stateHolder().getBlockRules()).toEqual([]);
+      expect(shownAs(app.dms(mallory))).toEqual([['in a DM', false]]);
+      expect(shownAs(app.channelMessages('Public'))).toEqual([['in a channel', false]]);
+    });
+
     test('unblocking a poster shows their hidden posts again', async ({ world, radio, transport }) => {
       const spammer = world.companion({ name: 'Spammer' });
       world.link(radio, spammer, DEFAULT_LINK);

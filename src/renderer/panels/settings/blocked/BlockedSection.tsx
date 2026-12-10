@@ -55,8 +55,10 @@ export function BlockedSection() {
     // Mixed (only reachable through the API): treat as on, so one click
     // turns the whole sender off.
     const enabled = !group.some((r) => r.enabled);
+    const { groupId } = group[0];
     try {
-      await Promise.all(group.map((r) => api.updateBlockRule(client, r.id, { enabled })));
+      if (groupId != null) await api.updateBlockRuleGroup(client, groupId, { enabled });
+      else await api.updateBlockRule(client, group[0].id, { enabled });
     } catch (err) {
       notify.failure('Toggle', err);
     }
@@ -64,7 +66,9 @@ export function BlockedSection() {
   async function remove(group: BlockRule[]) {
     if (!client) return;
     try {
-      await Promise.all(group.map((r) => api.removeBlockRule(client, r.id)));
+      const { groupId } = group[0];
+      if (groupId != null) await api.removeBlockRuleGroup(client, groupId);
+      else await api.removeBlockRule(client, group[0].id);
       notify.success('Unblocked');
     } catch (err) {
       notify.failure('Remove', err);

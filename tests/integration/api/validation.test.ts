@@ -199,6 +199,20 @@ describe('a body that fails its schema', () => {
     expect(bus.names).toEqual([]);
   });
 
+  it('blocks group PUT: keeps the group as it was', async () => {
+    const rules = holder().addBlockRules([{ ...RULE, groupId: 'contact:v' }]);
+    const bus = captureBusEvents();
+
+    await expectInvalidBody(await testRoutes().request('/api/blocks/groups/contact%3Av', json('PUT', {})));
+
+    expect(
+      holder()
+        .getBlockRules()
+        .filter((r) => r.groupId === 'contact:v'),
+    ).toEqual(rules);
+    expect(bus.names).toEqual([]);
+  });
+
   it('blocks PUT: keeps the rule as it was', async () => {
     const [rule] = holder().addBlockRules([RULE]);
     const bus = captureBusEvents();

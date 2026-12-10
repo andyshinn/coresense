@@ -13,6 +13,7 @@ import type {
 } from '../types';
 import type {
   addBlockRulesBodySchema,
+  blockRuleGroupPatchSchema,
   blockRulePatchSchema,
   contactPathBodySchema,
   gpsFirstFixTimeoutBodySchema,
@@ -114,6 +115,7 @@ export type RadioPatchRequest = z.input<typeof radioPatchBodySchema>;
 export type NewBlockRule = z.output<typeof newBlockRuleSchema>;
 export type AddBlockRulesRequest = z.input<typeof addBlockRulesBodySchema>;
 export type BlockRulePatch = z.output<typeof blockRulePatchSchema>;
+export type BlockRuleGroupPatch = z.output<typeof blockRuleGroupPatchSchema>;
 export type ContactPathRequest = z.input<typeof contactPathBodySchema>;
 export type RepeaterNeighboursRequest = z.input<typeof repeaterNeighboursBodySchema>;
 export type RepeaterTraceRequest = z.input<typeof repeaterTraceBodySchema>;
@@ -139,6 +141,10 @@ export interface AddBlockRulesResponse {
 
 export interface BlockRuleResponse {
   rule: BlockRule;
+}
+
+export interface BlockRuleGroupResponse {
+  rules: BlockRule[];
 }
 
 export interface ApiKeyPresenceResponse {

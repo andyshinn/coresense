@@ -462,6 +462,21 @@ class StateHolder {
     if (ok) this.broadcastBlockRuleChange(before);
     return ok;
   }
+  /** Enable / disable every rule of one blocked sender (BlockRule.groupId) as
+   *  one change: one write, one broadcast, never half applied. */
+  updateBlockRuleGroup(groupId: string, patch: Partial<Pick<BlockRule, 'enabled'>>): BlockRule[] {
+    const before = this.blockRuleSnapshot();
+    const updated = blockingStore().updateGroup(groupId, patch);
+    if (updated.length > 0) this.broadcastBlockRuleChange(before);
+    return updated;
+  }
+  /** Unblock a sender: remove every rule in its group as one change. */
+  removeBlockRuleGroup(groupId: string): boolean {
+    const before = this.blockRuleSnapshot();
+    const ok = blockingStore().removeGroup(groupId) > 0;
+    if (ok) this.broadcastBlockRuleChange(before);
+    return ok;
+  }
   /** The rules as they stand now, with a COPY of the regex cache — the store
    *  rebuilds its cache in place on every change. */
   private blockRuleSnapshot(): BlockRuleSnapshot {

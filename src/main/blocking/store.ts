@@ -86,6 +86,27 @@ class BlockingStore {
     return true;
   }
 
+  /** Patch every rule in a group in one write. Returns the updated rules;
+   *  empty (and nothing written) when no rule carries that groupId. */
+  updateGroup(groupId: string, patch: Partial<Pick<BlockRule, 'enabled'>>): BlockRule[] {
+    if (!this.rules.some((r) => r.groupId === groupId)) return [];
+    this.rules = this.rules.map((r) => (r.groupId === groupId ? { ...r, ...patch } : r));
+    this.rebuildRegexCache();
+    settingsStore.saveBlockRules(this.rules);
+    return this.rules.filter((r) => r.groupId === groupId);
+  }
+
+  /** Remove every rule in a group in one write. Returns how many went. */
+  removeGroup(groupId: string): number {
+    const next = this.rules.filter((r) => r.groupId !== groupId);
+    const removed = this.rules.length - next.length;
+    if (removed === 0) return 0;
+    this.rules = next;
+    this.rebuildRegexCache();
+    settingsStore.saveBlockRules(this.rules);
+    return removed;
+  }
+
   /** Increment matchCount for `ruleId`. Debounced flush — counter changes
    *  don't write to disk until the timer fires or `flushNow` is called. */
   bumpMatchCount(ruleId: string): BlockRule | null {

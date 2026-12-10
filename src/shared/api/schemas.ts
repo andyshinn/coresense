@@ -330,6 +330,9 @@ export const blockRulePatchSchema = newBlockRuleSchema
   .pick({ pattern: true, tsFrom: true, enabled: true, note: true })
   .partial();
 
+/** PUT /api/blocks/groups/:groupId: a group is toggled as one sender. */
+export const blockRuleGroupPatchSchema = z.object({ enabled: z.boolean() });
+
 /** A node name, validated and normalised (trimmed, NFC) as shared/radio.ts
  *  defines it; the parsed value is what goes to the radio. */
 const nodeNameSchema = z.string().transform((raw, ctx) => {

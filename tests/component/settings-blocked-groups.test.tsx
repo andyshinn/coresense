@@ -1,13 +1,17 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { removeBlockRule, updateBlockRule } = vi.hoisted(() => ({
+const { removeBlockRule, updateBlockRule, removeBlockRuleGroup, updateBlockRuleGroup } = vi.hoisted(() => ({
   removeBlockRule: vi.fn(),
   updateBlockRule: vi.fn(),
+  removeBlockRuleGroup: vi.fn(),
+  updateBlockRuleGroup: vi.fn(),
 }));
 
 vi.mock('@/lib/notify', () => import('../support/notifyMock'));
-vi.mock('@/lib/api', () => ({ api: { removeBlockRule, updateBlockRule } }));
+vi.mock('@/lib/api', () => ({
+  api: { removeBlockRule, updateBlockRule, removeBlockRuleGroup, updateBlockRuleGroup },
+}));
 
 import { useStore } from '@/lib/store';
 import { BlockedSection } from '@/panels/settings/blocked/BlockedSection';
@@ -31,6 +35,8 @@ const SPAM_RULE = stored('s', { type: 'nameRegex', pattern: '^spam', createdAt: 
 beforeEach(() => {
   removeBlockRule.mockReset().mockResolvedValue({ ok: true });
   updateBlockRule.mockReset().mockResolvedValue({});
+  removeBlockRuleGroup.mockReset().mockResolvedValue({ ok: true });
+  updateBlockRuleGroup.mockReset().mockResolvedValue([]);
   resetNotifyMock();
   useStore.getState().applyBlockRules([KEY_RULE, NAME_RULE, SPAM_RULE]);
 });
@@ -53,28 +59,26 @@ describe('Settings → Blocked senders', () => {
     expect(spam.textContent).toContain('^spam');
   });
 
-  it('unblocking the sender removes both of its rules', async () => {
+  // One request for the whole group, so a dropped connection cannot leave the
+  // sender half blocked.
+  it('unblocking the sender removes its whole group in one request', async () => {
     renderWithClient(<BlockedSection />);
 
     fireEvent.click(within(bodyRows()[0]).getByTitle('Unblock'));
 
-    await waitFor(() => expect(removeBlockRule).toHaveBeenCalledTimes(2));
-    expect(removeBlockRule.mock.calls.map((c) => [c[0], c[1]]).sort()).toEqual([
-      [client, 'k'],
-      [client, 'n'],
-    ]);
+    await waitFor(() => expect(removeBlockRuleGroup).toHaveBeenCalledTimes(1));
+    expect(removeBlockRuleGroup).toHaveBeenCalledWith(client, `contact:${PK}`);
+    expect(removeBlockRule).not.toHaveBeenCalled();
   });
 
-  it('disabling the sender disables both of its rules', async () => {
+  it('disabling the sender disables its whole group in one request', async () => {
     renderWithClient(<BlockedSection />);
 
     fireEvent.click(within(bodyRows()[0]).getByTitle('Disable'));
 
-    await waitFor(() => expect(updateBlockRule).toHaveBeenCalledTimes(2));
-    expect(updateBlockRule.mock.calls.map((c) => [c[1], c[2]]).sort()).toEqual([
-      ['k', { enabled: false }],
-      ['n', { enabled: false }],
-    ]);
+    await waitFor(() => expect(updateBlockRuleGroup).toHaveBeenCalledTimes(1));
+    expect(updateBlockRuleGroup).toHaveBeenCalledWith(client, `contact:${PK}`, { enabled: false });
+    expect(updateBlockRule).not.toHaveBeenCalled();
   });
 
   it('a standalone rule is unblocked on its own', async () => {
@@ -84,6 +88,7 @@ describe('Settings → Blocked senders', () => {
 
     await waitFor(() => expect(removeBlockRule).toHaveBeenCalledTimes(1));
     expect(removeBlockRule).toHaveBeenCalledWith(client, 's');
+    expect(removeBlockRuleGroup).not.toHaveBeenCalled();
   });
 
   it('the filter finds a sender by any of its rules', () => {
