@@ -3,7 +3,6 @@ import {
   type ItemLocation,
   type ItemLocationCallback,
   type ListScrollLocation,
-  scrollToBottomIfAtBottom,
   VirtuosoMessageList,
   VirtuosoMessageListLicense,
   type VirtuosoMessageListProps,
@@ -94,12 +93,20 @@ const COLUMN_LABELS: { column: PacketLogColumn | null; label: string; edge?: 'le
 const NEWEST: ItemLocation = { index: 'LAST', align: 'end' };
 
 /**
+ * Follow instantly while pinned to the bottom, never smoothly. Since message-list 1.19
+ * each controlled snapshot waits for the previous scroll to finish, so a smooth follow
+ * per packet (what `scrollToBottomIfAtBottom` returns) queued a burst of packets behind
+ * each other's animations and left the live log seconds behind the packet count.
+ */
+const followAtBottom: ItemLocationCallback = ({ atBottom }) => (atBottom ? 'auto' : false);
+
+/**
  * Follow new packets only while the viewport is at the bottom, so a user scrolled
  * up to inspect an older packet keeps their place.
  *
  * Also follow while the list hasn't reported a scroll location yet
  * (`scrollHeight` 0). That's the first few frames after a mount, while it's still
- * landing on NEWEST. `scrollToBottomIfAtBottom` alone reads "not at bottom" there,
+ * landing on NEWEST. `followAtBottom` alone reads "not at bottom" there,
  * so a packet arriving mid-landing would be skipped. The list would then settle a
  * row short, outside the at-bottom threshold, and never follow again. Measured in
  * Chromium: about one frame after a remount, several at low CPU.
@@ -109,7 +116,7 @@ const NEWEST: ItemLocation = { index: 'LAST', align: 'end' };
  * newest packet on every mount.
  */
 const followNewPackets: ItemLocationCallback = (params) =>
-  scrollToBottomIfAtBottom(params) || (params.scrollLocation.scrollHeight === 0 ? 'auto' : false);
+  followAtBottom(params) || (params.scrollLocation.scrollHeight === 0 ? 'auto' : false);
 
 function badge(packet: LivePacket, summary: PacketSummary | null): { letter: string; varName: string } {
   if (packet.kind === 'companion') return { letter: 'B', varName: '--cs-ble' };
@@ -248,7 +255,7 @@ export function PacketLog({ packets }: Props) {
       data: visible,
       scrollModifier: {
         type: 'auto-scroll-to-bottom',
-        autoScroll: landing === NEWEST ? followNewPackets : scrollToBottomIfAtBottom,
+        autoScroll: landing === NEWEST ? followNewPackets : followAtBottom,
       },
     }),
     [visible, landing],
@@ -329,7 +336,7 @@ export function PacketLog({ packets }: Props) {
           hydrate, a clear, or a filter that empties and refills the list each
           mount a fresh one and land again. Keeping the list mounted through an
           empty state (its EmptyPlaceholder) would refill at the top instead:
-          `scrollToBottomIfAtBottom` won't scroll an empty list that isn't "at
+          the follow policy won't scroll an empty list that isn't "at
           the bottom".
 
           Don't replace this with an imperative scroll on mount. That scroll runs

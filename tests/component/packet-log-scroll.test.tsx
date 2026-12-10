@@ -203,8 +203,14 @@ describe('PacketLog follow policy', () => {
   const at = (atBottom: boolean, scrollHeight: number, scrollInProgress = false) =>
     ({ atBottom, scrollInProgress, scrollLocation: { scrollHeight } }) as Parameters<ItemLocationCallback>[0];
 
-  it('follows new packets from the bottom', () => {
-    expect(policy()(at(true, 4000))).toBeTruthy();
+  it('follows new packets from the bottom, instantly', () => {
+    // Since message-list 1.19 each snapshot waits for the previous scroll to finish, so
+    // a smooth follow per packet queued a burst behind each other's animations.
+    expect(policy()(at(true, 4000))).toBe('auto');
+  });
+
+  it("doesn't chase a scroll that is in progress away from the bottom", () => {
+    expect(policy()(at(false, 4000, true))).toBe(false);
   });
 
   it('leaves a user scrolled up to inspect an older packet where they are', () => {
