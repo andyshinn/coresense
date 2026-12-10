@@ -132,7 +132,14 @@ export function setLogLevel(level: LogLevel): void {
 //  so we attach before any child() calls happen)
 // ---------------------------------------------------------------------------
 
-log.attachTransport((logObj: unknown) => {
-  const entry = toLogEntry(logObj as TslogObj);
-  ingestLogEntry(entry);
+// The sink reads only the structured record. tslog 5 renders a `line` for every
+// transport in its format (pretty by default) even if write() ignores it, so a
+// no-op formatter skips that second pretty pass on every log call.
+log.attachTransport({
+  name: 'coresense-main',
+  format: () => '',
+  write: (logObj: unknown) => {
+    const entry = toLogEntry(logObj as TslogObj);
+    ingestLogEntry(entry);
+  },
 });
