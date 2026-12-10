@@ -114,6 +114,43 @@ describe('electronPresenter', () => {
     expect(closed).toEqual([]);
   });
 
+  it('keeps a timed-out toast removable — it is still in Action Center', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('win32'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: 'b', silent: true });
+    handlers.close[0]({ reason: 'timedOut' });
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a']);
+  });
+
+  it('lets go of a notification the user dismissed', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('win32'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: 'b', silent: true });
+    handlers.close[0]({ reason: 'userCanceled' });
+    p.remove('summary:c:a');
+    expect(closed).toEqual([]);
+  });
+
+  it('a late event from a replaced notification does not release its replacement', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('darwin'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: '1 message', silent: true });
+    p.show({ id: 'summary:c:a', title: 'T', body: '2 messages', silent: true });
+    // macOS replaced the first by id; nothing was closed to do it.
+    expect(closed).toEqual([]);
+    handlers.close[0]({});
+    handlers.click[0]();
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a']);
+  });
+
+  it('Linux: a re-post closes the copy it replaces, so a later remove leaves none behind', () => {
+    const p = electronPresenter({ caps: notificationCapabilities('linux'), focusWindow: vi.fn() });
+    p.show({ id: 'summary:c:a', title: 'T', body: '1 message', silent: true });
+    p.show({ id: 'summary:c:a', title: 'T', body: '2 messages', silent: true });
+    expect(closed).toEqual(['summary:c:a']);
+    p.remove('summary:c:a');
+    expect(closed).toEqual(['summary:c:a', 'summary:c:a']);
+  });
+
   it('reads the reply text and action index off the event details', () => {
     const p = electronPresenter({ caps: notificationCapabilities('darwin'), focusWindow: vi.fn() });
     const onReply = vi.fn();

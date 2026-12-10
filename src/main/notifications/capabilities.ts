@@ -4,6 +4,10 @@
 export interface Capabilities {
   subtitle: boolean;
   groupId: boolean;
+  /** Posting under an id already on screen replaces that notification (`id`
+   *  is the macOS request identifier / the Windows toast Tag). Linux has no
+   *  `id`: each post is a separate native notification. */
+  replaceById: boolean;
   remove: boolean;
   reply: boolean;
   actions: boolean;
@@ -11,10 +15,10 @@ export interface Capabilities {
 
 export function notificationCapabilities(platform: NodeJS.Platform): Capabilities {
   if (platform === 'darwin') {
-    return { subtitle: true, groupId: true, remove: true, reply: true, actions: true };
+    return { subtitle: true, groupId: true, replaceById: true, remove: true, reply: true, actions: true };
   }
   if (platform === 'win32') {
-    return { subtitle: false, groupId: true, remove: true, reply: true, actions: true };
+    return { subtitle: false, groupId: true, replaceById: true, remove: true, reply: true, actions: true };
   }
-  return { subtitle: false, groupId: false, remove: false, reply: false, actions: false };
+  return { subtitle: false, groupId: false, replaceById: false, remove: false, reply: false, actions: false };
 }

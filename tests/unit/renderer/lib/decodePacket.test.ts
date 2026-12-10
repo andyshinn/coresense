@@ -38,6 +38,11 @@ describe('summarizePacket', () => {
       expect(summary.detail).toBe('69→F3 16B encrypted hop=2');
     });
 
+    it('calls a ciphertext that is missing or not whole AES blocks malformed', () => {
+      expect(summarizePacket('2100f3694d46').detail).toBe('69→F3 0B malformed');
+      expect(summarizePacket(`${PATH_REPLY}aa`).detail).toBe('69→F3 17B malformed');
+    });
+
     it('has no detail when the payload is too short to hold the hashes and MAC', () => {
       expect(summarizePacket('2100f369').detail).toBeNull();
     });
