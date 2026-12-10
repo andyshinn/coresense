@@ -47,7 +47,10 @@ export function makeTestSession(opts: TestSessionOptions = {}): TestSession {
   const transport = new Transports.Loopback();
   const adapter = new SessionAdapter(transport);
   adapter.start();
-  deferTeardown(() => adapter.stop());
+  deferTeardown(async () => {
+    adapter.stop();
+    await handshakeSettled(adapter);
+  });
   if (opts.connected) transportManager.setState('connected');
   if (opts.installAsProtocolSession) {
     setProtocolSession(adapter);
@@ -82,3 +85,24 @@ export function makeTestSession(opts: TestSessionOptions = {}): TestSession {
     };
   }
 }
+
+/** Wait for a handshake the stopped session was running to wind down.
+ *
+ *  stop() bumps the library's connection generation, but a handshake in flight
+ *  only notices at its next step — after a write gap of real time — and then
+ *  logs "handshake abandoned". Left alone, that log can land after the test
+ *  file's worker has closed its RPC channel, which vitest reports as an
+ *  unhandled EnvironmentTeardownError and fails the run.
+ *
+ *  meshcore-ts has no public handle on the handshake, so this reads the
+ *  session's private sync lock, which the handshake holds until it returns.
+ *  A handshake parked on a fake timer that the test has since uninstalled never
+ *  returns (and so never logs), hence the bound. */
+async function handshakeSettled(adapter: SessionAdapter): Promise<void> {
+  const { syncLock } = adapter.session as unknown as { syncLock: Promise<void> };
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([syncLock, new Promise<void>((resolve) => (bound = setTimeout(resolve, HANDSHAKE_SETTLE_BOUND_MS)))]);
+  clearTimeout(bound);
+}
+
+const HANDSHAKE_SETTLE_BOUND_MS = 1_000;
