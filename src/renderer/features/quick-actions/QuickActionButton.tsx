@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
 import { useOnScreen, useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
@@ -27,7 +27,14 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
   const on = useStore((s) => (def.getState ? def.getState(s) : false));
   const unavailable = useStore((s) => def.unavailableReason?.(s) ?? null);
   const disabled = !enabled || unavailable !== null;
-  const tip = unavailable ?? def.label;
+  // Why a disabled action can't run: its own reason (e.g. no GPS module), else
+  // the radio connection it needs.
+  const reason = unavailable ?? (enabled ? null : `${def.label}: connect a radio first`);
+  const tip = reason ?? def.label;
+  const reasonId = useId();
+  // A confirmation open when the action becomes unavailable (e.g. the radio
+  // disconnects) closes rather than staying armed without its trigger.
+  if (disabled && open) setOpen(false);
   // A GPS toggle on screen follows a change made with the radio's own button.
   // The button observes itself, so the rest of the block being visible
   // doesn't keep the poll running.
@@ -71,6 +78,7 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
       onClick={def.confirm ? undefined : fire}
       disabled={disabled}
       aria-label={def.label}
+      aria-describedby={reason ? reasonId : undefined}
       className={className}
     >
       {inner}
@@ -83,7 +91,13 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
     <Tooltip>
       {disabled ? (
         <TooltipTrigger asChild>
-          <span className={cn('flex cursor-not-allowed', variant === 'primary' ? 'w-full' : 'flex-1')}>{button}</span>
+          <span className={cn('flex cursor-not-allowed', variant === 'primary' ? 'w-full' : 'flex-1')}>
+            {button}
+            {/* The reason stays in the accessible description, not only on hover. */}
+            <span id={reasonId} className="sr-only">
+              {reason}
+            </span>
+          </span>
         </TooltipTrigger>
       ) : (
         <TooltipTrigger asChild>{trigger}</TooltipTrigger>
@@ -97,7 +111,7 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
   if (!def.confirm) return withTooltip(button);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open && !disabled} onOpenChange={setOpen}>
       {withTooltip(<PopoverTrigger asChild>{button}</PopoverTrigger>)}
       <PopoverContent side="top" align="center" className="w-56 p-3">
         <p className="text-[12px] font-medium text-cs-text">{def.confirm.title}</p>
@@ -114,7 +128,7 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
             type="button"
             onClick={() => {
               setOpen(false);
-              fire();
+              if (!disabled) fire();
             }}
             className="rounded border border-cs-danger bg-cs-danger px-2.5 py-0.5 text-[12px] font-medium text-cs-bg hover:bg-cs-danger/90"
           >
