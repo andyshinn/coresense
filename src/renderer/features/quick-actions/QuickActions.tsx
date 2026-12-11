@@ -1,5 +1,6 @@
 import { Settings2 } from 'lucide-react';
 import type { Owner } from '../../../shared/types';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../components/ui/tooltip';
 import { useApiClient } from '../../lib/apiClientContext';
 import { useStore } from '../../lib/store';
 import { QUICK_ACTIONS_BY_ID, type QuickActionDef } from './catalog';
@@ -30,41 +31,48 @@ export function QuickActions({ owner, idsOverride, shown = true }: Props) {
   const hasOwner = !!owner;
   const enabledOf = (d: QuickActionDef) => (d.requiresConnection ? connected : hasOwner);
 
+  // Its own provider so the block works outside the sidebar's (settings preview, tests).
   return (
-    <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-[9px] uppercase tracking-wide text-cs-text-dim">Quick actions</span>
-        <button
-          type="button"
-          title="Configure quick actions"
-          aria-label="Configure quick actions"
-          onClick={() => setActiveKey('tool:settings:quickActions')}
-          className="text-cs-text-dim transition-colors hover:text-cs-text"
-        >
-          <Settings2 className="size-3" aria-hidden />
-        </button>
-      </div>
-
-      {defs.length === 0 ? (
-        <button
-          type="button"
-          onClick={() => setActiveKey('tool:settings:quickActions')}
-          className="rounded-md border border-dashed border-cs-border px-2 py-1.5 text-[11px] text-cs-text-dim transition-colors hover:text-cs-text"
-        >
-          Configure quick actions…
-        </button>
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          <QuickActionButton def={defs[0]} ctx={ctx} variant="primary" enabled={enabledOf(defs[0])} shown={shown} />
-          {defs.length > 1 && (
-            <div className="flex gap-1.5">
-              {defs.slice(1).map((d) => (
-                <QuickActionButton key={d.id} def={d} ctx={ctx} variant="secondary" enabled={enabledOf(d)} shown={shown} />
-              ))}
-            </div>
-          )}
+    <TooltipProvider>
+      <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
+        <div className="flex items-center justify-between">
+          <span className="font-mono text-[9px] uppercase tracking-wide text-cs-text-dim">Quick actions</span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Configure quick actions"
+                onClick={() => setActiveKey('tool:settings:quickActions')}
+                className="text-cs-text-dim transition-colors hover:text-cs-text"
+              >
+                <Settings2 className="size-3" aria-hidden />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Configure quick actions</TooltipContent>
+          </Tooltip>
         </div>
-      )}
-    </div>
+
+        {defs.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => setActiveKey('tool:settings:quickActions')}
+            className="rounded-md border border-dashed border-cs-border px-2 py-1.5 text-[11px] text-cs-text-dim transition-colors hover:text-cs-text"
+          >
+            Configure quick actions…
+          </button>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <QuickActionButton def={defs[0]} ctx={ctx} variant="primary" enabled={enabledOf(defs[0])} shown={shown} />
+            {defs.length > 1 && (
+              <div className="flex gap-1.5">
+                {defs.slice(1).map((d) => (
+                  <QuickActionButton key={d.id} def={d} ctx={ctx} variant="secondary" enabled={enabledOf(d)} shown={shown} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }
