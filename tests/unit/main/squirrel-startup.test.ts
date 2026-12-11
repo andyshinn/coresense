@@ -47,6 +47,16 @@ describe('handleSquirrelEvent', () => {
     expect(app.quit).toHaveBeenCalledOnce();
   });
 
+  it('quits once when Update.exe cannot be spawned', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(handleSquirrelEvent('win32', ['exe', '--squirrel-install'])).toBe(true);
+    child.emit('error', new Error('ENOENT'));
+    child.emit('close');
+    expect(app.quit).toHaveBeenCalledOnce();
+    expect(consoleError).toHaveBeenCalledOnce();
+    consoleError.mockRestore();
+  });
+
   it('quits immediately when obsolete', () => {
     expect(handleSquirrelEvent('win32', ['exe', '--squirrel-obsolete'])).toBe(true);
     expect(spawn).not.toHaveBeenCalled();
