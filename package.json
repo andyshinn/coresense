@@ -1,7 +1,7 @@
 {
   "name": "coresense",
   "productName": "CoreSense",
-  "version": "0.0.15-dev.0",
+  "version": "0.0.15-dev.1",
   "description": "An experimental desktop MeshCore client",
   "main": ".vite/build/index.cjs",
   "private": true,
