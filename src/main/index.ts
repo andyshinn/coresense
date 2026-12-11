@@ -72,9 +72,9 @@ process.on('unhandledRejection', (reason) => {
   log.error('unhandled rejection', reason);
 });
 
-if (handleSquirrelEvent()) {
-  app.quit();
-}
+// Squirrel.Windows install/update/uninstall launch: the handler quits once
+// Update.exe finishes the shortcut work, so skip bootstrap and don't quit early.
+const isSquirrelEvent = handleSquirrelEvent();
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -494,6 +494,7 @@ function createWindow() {
 }
 
 app.on('ready', () => {
+  if (isSquirrelEvent) return;
   bootstrap().catch((err) => {
     reportFatalStartupError(err);
     app.quit();
