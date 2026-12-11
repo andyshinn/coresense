@@ -544,7 +544,9 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', (event) => {
-  if (isShuttingDown) return;
+  // Nothing was bootstrapped on a Squirrel launch, so there is nothing to shut
+  // down — and opening messages.db mid-uninstall would only delay the hook.
+  if (isSquirrelEvent || isShuttingDown) return;
   // First quit attempt with a window still up: let the renderer decide whether
   // unsaved Settings changes need a prompt. It replies via POST /api/app/quit.
   if (
