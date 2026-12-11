@@ -1,4 +1,4 @@
-import { type DragEvent, type MouseEvent, useRef, useState } from 'react';
+import { type DragEvent, useRef, useState } from 'react';
 import type { ChannelKey } from '../../../shared/conversationKey';
 import type { Channel } from '../../../shared/types';
 import { SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '../../components/ui/sidebar';
@@ -8,6 +8,7 @@ import { useStore } from '../../lib/store';
 import { shouldShowUnread } from '../../lib/unreads';
 import { cn } from '../../lib/utils';
 import { ACTIVE_BUTTON_CLASS, NavRowTrailing, ShowMoreRow } from './atoms';
+import { ChannelContextMenu } from './ChannelContextMenu';
 
 /** Sub-list of channel rows with drag-to-reorder, presence dimming, unread/mute/pin badges, and capped reveal. */
 export function ChannelSubList({
@@ -20,7 +21,6 @@ export function ChannelSubList({
   onShowMore,
   onSelect,
   onReorder,
-  onContext,
 }: {
   channels: Channel[];
   activeKey: string;
@@ -32,7 +32,6 @@ export function ChannelSubList({
   onShowMore: () => void;
   onSelect: (key: ChannelKey) => void;
   onReorder: (orderedKeys: string[]) => void;
-  onContext: (channel: Channel, e: MouseEvent) => void;
 }) {
   const dragKey = useRef<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -83,25 +82,26 @@ export function ChannelSubList({
             onDrop={(e) => onDrop(e, ch.key)}
             className={dragOver === ch.key ? 'border-t border-cs-accent' : undefined}
           >
-            <SidebarMenuSubButton
-              isActive={active}
-              onClick={() => onSelect(ch.key)}
-              onContextMenu={(e) => onContext(ch, e)}
-              className={cn(ACTIVE_BUTTON_CLASS, !onDevice && 'opacity-50')}
-              asChild
-            >
-              <button type="button" data-testid="channel-nav-item" data-channel-key={ch.key}>
-                <Icon />
-                <span className={cn('flex-1 truncate', !onDevice && 'italic')}>{ch.name}</span>
-                <NavRowTrailing
-                  unread={unread}
-                  showUnread={showUnread}
-                  muted={ch.muted}
-                  pinned={pinSet.has(ch.key)}
-                  pinTestId="channel-pin-indicator"
-                />
-              </button>
-            </SidebarMenuSubButton>
+            <ChannelContextMenu channel={ch} onDevice={onDevice}>
+              <SidebarMenuSubButton
+                isActive={active}
+                onClick={() => onSelect(ch.key)}
+                className={cn(ACTIVE_BUTTON_CLASS, !onDevice && 'opacity-50')}
+                asChild
+              >
+                <button type="button" data-testid="channel-nav-item" data-channel-key={ch.key}>
+                  <Icon />
+                  <span className={cn('flex-1 truncate', !onDevice && 'italic')}>{ch.name}</span>
+                  <NavRowTrailing
+                    unread={unread}
+                    showUnread={showUnread}
+                    muted={ch.muted}
+                    pinned={pinSet.has(ch.key)}
+                    pinTestId="channel-pin-indicator"
+                  />
+                </button>
+              </SidebarMenuSubButton>
+            </ChannelContextMenu>
           </SidebarMenuSubItem>
         );
       })}

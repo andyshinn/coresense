@@ -7,7 +7,6 @@ import { capList } from '../../lib/capList';
 import { useStore } from '../../lib/store';
 import { shouldShowUnread } from '../../lib/unreads';
 import { ShowMoreRow } from './atoms';
-import type { ContactMenuState } from './ContactContextMenu';
 import { ContactSubItem } from './ContactSubItem';
 import { CONTACT_GROUP_ICON, CONTACT_GROUP_LABEL, CONTACT_GROUP_ORDER } from './constants';
 import { KindBranch } from './KindBranch';
@@ -52,7 +51,6 @@ export function ContactsTree({
   unreadByKey,
   capFor,
   onShowMore,
-  onContactMenu,
 }: {
   activeKey: string;
   pinned: ActiveKey[];
@@ -61,7 +59,6 @@ export function ContactsTree({
   /** Row cap for a branch's reveal key; `null` when uncapped or revealed. */
   capFor: (revealKey: string) => number | null;
   onShowMore: (revealKey: string) => void;
-  onContactMenu: (state: ContactMenuState) => void;
 }) {
   const contacts = useStore((s) => s.contacts);
   const pinUnreadToTop = useStore((s) => s.appSettings.pinUnreadToTop);
@@ -101,14 +98,10 @@ export function ContactsTree({
           unread={unread}
           showUnread={shouldShowUnread(unread, active, windowFocused)}
           onSelect={() => setActiveKey(c.key)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            onContactMenu({ contact: c, x: e.clientX, y: e.clientY });
-          }}
         />
       );
     },
-    [activeKey, pinSet, unreadByKey, windowFocused, setActiveKey, onContactMenu],
+    [activeKey, pinSet, unreadByKey, windowFocused, setActiveKey],
   );
 
   const renderKindSub = (kind: ContactKind) => {

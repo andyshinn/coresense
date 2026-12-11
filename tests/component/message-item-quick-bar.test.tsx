@@ -121,6 +121,10 @@ describe('MessageItem quick bar', () => {
 // Re-send is the one item where the right-click/overflow gap costs a recovery
 // action, so assert it survives the MessageItem → MessageQuickBar →
 // OverflowMenu hand-off rather than only unit-testing buildMessageMenuItems.
+// The "…" trigger is a Radix DropdownMenu trigger, which opens on a primary
+// pointerdown (as a native menu button does), not on click.
+const openMore = () => fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0 });
+
 describe('MessageItem overflow menu: Re-send', () => {
   const renderOwn = (message: Message, onResend?: (m: Message) => void) =>
     renderWithClient(
@@ -142,21 +146,21 @@ describe('MessageItem overflow menu: Re-send', () => {
     const onResend = vi.fn();
     const failed = mine({ state: 'failed' });
     renderOwn(failed, onResend);
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    openMore();
     fireEvent.click(screen.getByText('Re-send'));
     expect(onResend).toHaveBeenCalledWith(failed);
   });
 
   test('a delivered own message does not', () => {
     renderOwn(mine({ state: 'sent' }), vi.fn());
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    openMore();
     expect(screen.getByText('Delete message')).toBeTruthy();
     expect(screen.queryByText('Re-send')).toBeNull();
   });
 
   test('without an onResend handler a failed message offers nothing to click', () => {
     renderOwn(mine({ state: 'failed' }));
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    openMore();
     expect(screen.queryByText('Re-send')).toBeNull();
   });
 });

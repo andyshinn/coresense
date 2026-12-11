@@ -1,39 +1,38 @@
 import { BellOff, Copy, Minus, PinIcon, PinOff, Plus, Trash } from 'lucide-react';
-import type { ActiveKey } from '../../../shared/keys';
+import type { ReactElement } from 'react';
 import type { Channel } from '../../../shared/types';
-import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
+import { ContextMenuEntries, EntryContextMenu, type MenuEntry, menuItem, menuSeparator } from '../../components/menuEntries';
 import { api } from '../../lib/api';
 import { useApiClient } from '../../lib/apiClientContext';
 import { copyToClipboard } from '../../lib/clipboard';
 import { notify } from '../../lib/notify';
 import { useStore } from '../../lib/store';
 
-/** State payload for a positioned channel context menu. */
-export interface ChannelMenuState {
+/** Right-click menu wrapped around a channel row — pin/mute/copy + add/remove from device + delete. */
+export function ChannelContextMenu({
+  channel,
+  onDevice,
+  children,
+}: {
   channel: Channel;
   onDevice: boolean;
-  x: number;
-  y: number;
+  /** The row element the menu opens on (Radix merges its handlers onto it). */
+  children: ReactElement;
+}) {
+  return (
+    <EntryContextMenu content={<ChannelMenuItems channel={channel} onDevice={onDevice} />}>{children}</EntryContextMenu>
+  );
 }
 
-/** Right-click menu for a channel row — pin/mute/copy + add/remove from device + delete. */
-export function ChannelContextMenu({
-  state,
-  isPinned,
-  onTogglePin,
-  onClose,
-}: {
-  state: ChannelMenuState;
-  isPinned: boolean;
-  onTogglePin: (key: ActiveKey) => void;
-  onClose: () => void;
-}) {
+/** Mounted only while the menu is open, so its hooks cost nothing per row. */
+function ChannelMenuItems({ channel, onDevice }: { channel: Channel; onDevice: boolean }) {
+  const isPinned = useStore((s) => s.ui.pinned.includes(channel.key));
+  const onTogglePin = useStore((s) => s.togglePin);
   const client = useApiClient();
-  const { channel, onDevice, x, y } = state;
   const transport = useStore((s) => s.transportState);
   const connected = transport === 'connected';
 
-  const items: ContextMenuEntry[] = [
+  const items: MenuEntry[] = [
     menuItem(isPinned ? 'Unpin' : 'Pin to top', () => onTogglePin(channel.key), {
       icon: isPinned ? PinOff : PinIcon,
       testid: 'pin-toggle-menu-item',
@@ -97,5 +96,5 @@ export function ChannelContextMenu({
     ),
   ];
 
-  return <ContextMenu x={x} y={y} items={items} onClose={onClose} />;
+  return <ContextMenuEntries items={items} />;
 }

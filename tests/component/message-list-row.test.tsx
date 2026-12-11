@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Item } from '@/components/messageListItems';
@@ -71,13 +71,28 @@ describe('MessageList row hand-off', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(screen.queryByTestId('message-quick-bar')).toBeNull();
 
-    // The menu attaches its dismiss listeners on the next tick.
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    fireEvent.keyDown(window, { key: 'Escape' });
+    // Radix dismisses on an Escape that reaches the document while the menu
+    // (which takes focus on open) has it.
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.getByTestId('message-quick-bar')).toBeTruthy();
+  });
+
+  it('moves focus into the right-click menu and drives it from the keyboard', async () => {
+    useStore.setState({ pendingDeleteMessageId: null });
+    renderList();
+    fireEvent.contextMenu(screen.getByText('hi'));
+    const menu = screen.getByRole('menu');
+    // Focus lands in the menu, so the keyboard reaches it straight away.
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+
+    // Roving focus: End jumps to the last item (Delete message), Enter runs it.
+    fireEvent.keyDown(document.activeElement as Element, { key: 'End' });
+    expect(document.activeElement?.textContent).toBe('Delete message');
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Enter' });
+
+    expect(useStore.getState().pendingDeleteMessageId).toBe('m1');
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('renders the clock in the stored time format', () => {
@@ -111,10 +126,8 @@ describe('MessageList row hand-off', () => {
     // Live in its own conversation: the row offers Re-send.
     fireEvent.contextMenu(screen.getByText('secret for A'));
     expect(screen.getByRole('menuitem', { name: /re-send/i })).toBeTruthy();
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
 
     rerender(
       <TooltipProvider>

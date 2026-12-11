@@ -4,7 +4,7 @@ import { contactKey } from '../../../shared/conversationKey';
 import { parseSender } from '../../../shared/sender';
 import type { Message } from '../../../shared/types';
 import type { BlockSenderDialogPrefill } from '../../components/BlockSenderDialog';
-import { type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
+import { type MenuEntry, menuItem, menuSeparator } from '../../components/menuEntries';
 import { copyToClipboard } from '../../lib/clipboard';
 import { notify } from '../../lib/notify';
 import { formatAllPathsHeard, formatFirstPathHeard } from './paths';
@@ -22,7 +22,7 @@ export interface BuildMessageMenuOpts {
 
 /** Push `entry` only when the list doesn't already end with a separator, so a
  *  group whose items were all filtered out doesn't leave a double rule. */
-function pushSeparator(items: ContextMenuEntry[]): void {
+function pushSeparator(items: MenuEntry[]): void {
   if (items.length > 0 && items[items.length - 1].kind !== 'separator') items.push(menuSeparator);
 }
 
@@ -36,10 +36,10 @@ export function buildMessageMenuItems({
   onBlock,
   onDelete,
   onResend,
-}: BuildMessageMenuOpts): ContextMenuEntry[] {
+}: BuildMessageMenuOpts): MenuEntry[] {
   const copy = (text: string, label: string) => copyToClipboard(text, () => notify.success(label));
 
-  const items: ContextMenuEntry[] = [menuItem('Copy text', () => copy(message.body, 'Copied message text'), { icon: Copy })];
+  const items: MenuEntry[] = [menuItem('Copy text', () => copy(message.body, 'Copied message text'), { icon: Copy })];
 
   const sender = parseSender(message.fromPublicKeyHex);
   const realPk = sender.kind === 'pubkey' ? sender.pk : undefined;
