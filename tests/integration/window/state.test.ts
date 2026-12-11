@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,10 +8,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const electron = vi.hoisted(() => ({
   clearPersistedState: vi.fn(),
+  /** Electron keeps Local State in sessionData, NOT userData when unpackaged. */
+  sessionDir: '',
   displays: [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
 }));
 
 vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) => {
+      if (name !== 'sessionData') throw new Error(`unexpected getPath(${name})`);
+      return electron.sessionDir;
+    },
+  },
   BrowserWindow: { clearPersistedState: electron.clearPersistedState },
   screen: { getAllDisplays: () => electron.displays },
 }));
@@ -26,7 +34,7 @@ const markerPath = () => join(userDataDir(), 'window-state.migrated');
 const writeLegacy = (v: unknown) => writeFileSync(legacyPath(), JSON.stringify(v), 'utf8');
 /** What Chromium commits to disk once Electron has persisted the window. */
 const writeLocalState = (windowStates: unknown = { main: { left: 0, top: 0, right: 1, bottom: 1 } }) =>
-  writeFileSync(join(userDataDir(), 'Local State'), JSON.stringify({ windowStates }), 'utf8');
+  writeFileSync(join(electron.sessionDir, 'Local State'), JSON.stringify({ windowStates }), 'utf8');
 
 /** One app launch: prepare, construct (faked), afterCreate. */
 function launch() {
@@ -42,6 +50,8 @@ function fakeWindow() {
 
 beforeEach(() => {
   electron.clearPersistedState.mockReset();
+  electron.sessionDir = join(userDataDir(), 'session');
+  mkdirSync(electron.sessionDir, { recursive: true });
   electron.displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
 });
 
@@ -120,6 +130,31 @@ describe('prepareMainWindowState', () => {
     const second = prepareMainWindowState();
     expect(electron.clearPersistedState).not.toHaveBeenCalled();
     expect(second.options.x).toBeUndefined();
+  });
+
+  it('ignores a Local State file in userData (Electron reads sessionData)', () => {
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
+    launch();
+    writeFileSync(
+      join(userDataDir(), 'Local State'),
+      JSON.stringify({ windowStates: { main: { left: 0, top: 0, right: 1, bottom: 1 } } }),
+    );
+    expect(launch().options).toMatchObject({ x: 100, y: 80 });
+  });
+
+  it('re-seeds when only the pre-migration Electron entry is on disk (killed before commit)', () => {
+    // Downgrade left an Electron entry behind and a newer legacy file.
+    writeLocalState({ main: { left: 5, top: 5, right: 805, bottom: 605 } });
+    writeLegacy({ x: 200, y: 150, width: 1000, height: 700, maximized: false });
+    launch();
+    // Force-quit before Chromium committed: disk still holds the old entry.
+    const second = launch();
+    expect(second.options).toMatchObject({ x: 200, y: 150, width: 1000, height: 700 });
+    expect(existsSync(legacyPath())).toBe(true);
+    // Once a commit replaces it, the legacy file is retired.
+    writeLocalState({ main: { left: 200, top: 150, right: 1200, bottom: 850 } });
+    expect(launch().options.x).toBeUndefined();
+    expect(existsSync(legacyPath())).toBe(false);
   });
 
   it('re-seeds from a legacy file rewritten after migration (downgrade then upgrade)', () => {

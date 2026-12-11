@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BrowserWindow, type BrowserWindowConstructorOptions, screen } from 'electron';
+import { app, BrowserWindow, type BrowserWindowConstructorOptions, screen } from 'electron';
 import { errorMessage } from '../../shared/errors';
 import { clampFiniteInt } from '../../shared/math';
 import { child } from '../log';
@@ -11,7 +11,7 @@ import { isPlainObject, readJsonFile } from '../storage/jsonFile';
 // Main-window bounds and display mode are persisted by Electron itself
 // (BaseWindowConstructorOptions.windowStatePersistence, Electron 44+): it saves
 // on every move/resize/maximize/fullscreen change and on close, keyed by the
-// window `name`, into Chromium's "Local State" file in userData. On restore it
+// window `name`, into Chromium's "Local State" file in sessionData. On restore it
 // picks the display nearest the saved bounds and fits them into its work area,
 // so multi-monitor and unplugged-display cases are handled there.
 //
@@ -27,7 +27,7 @@ const log = child('window');
 export const MAIN_WINDOW_NAME = 'main';
 
 const LEGACY_FILE = 'window-state.json';
-/** Holds a digest of the legacy file content that was seeded into Electron. */
+/** Records which legacy content was seeded into Electron (MigrationMarker). */
 const MIGRATION_MARKER = 'window-state.migrated';
 const LOCAL_STATE_FILE = 'Local State';
 const DEFAULTS = { width: 1100, height: 720 };
@@ -70,11 +70,15 @@ export function prepareMainWindowState(): MainWindowStateSetup {
 
   // Chromium writes Local State lazily (seconds later, or at shutdown), so the
   // legacy file is only removed on a later launch, once Local State on disk
-  // holds the entry seeded from exactly this file's content. That also makes a
-  // failed removal harmless: the next launch just retries it rather than
-  // re-seeding over newer Electron state.
+  // shows a commit made after seeding from exactly this file's content: the
+  // marker holds the file's digest plus the on-disk entry as it was before the
+  // seed, and an entry that differs from that snapshot can only have been
+  // written since. That also makes a failed removal harmless: the next launch
+  // just retries it rather than re-seeding over newer Electron state.
   const digest = createHash('sha256').update(raw).digest('hex');
-  if (readMarker() === digest && localStateHasMainWindow()) {
+  const onDisk = committedMainWindowEntry();
+  const marker = readMarker();
+  if (marker?.digest === digest && onDisk !== null && onDisk !== marker.before) {
     retireLegacy(path);
     return defaults;
   }
@@ -102,7 +106,8 @@ export function prepareMainWindowState(): MainWindowStateSetup {
       // the restore size.
       if (legacy.maximized) window.maximize();
       try {
-        writeFileSync(markerPath(), digest, 'utf8');
+        const record: MigrationMarker = { digest, before: onDisk };
+        writeFileSync(markerPath(), JSON.stringify(record), 'utf8');
         log.info('seeded Electron window state from window-state.json');
       } catch (err) {
         log.warn(`failed to record window state migration: ${errorMessage(err)}`);
@@ -122,20 +127,35 @@ function readRaw(path: string): string | undefined {
   }
 }
 
-function readMarker(): string | undefined {
-  try {
-    return readFileSync(markerPath(), 'utf8').trim();
-  } catch {
-    return undefined;
-  }
+interface MigrationMarker {
+  /** sha256 of the legacy file content that was seeded. */
+  digest: string;
+  /** The committed Local State entry (serialized) just before seeding. */
+  before: string | null;
 }
 
-/** Whether Chromium's Local State file on disk has a persisted entry for the
- *  main window (`windowStates.<name>`, see electron_constants.h). */
-function localStateHasMainWindow(): boolean {
-  const stored = readJsonFile(join(userDataDir(), LOCAL_STATE_FILE), isPlainObject, () => undefined);
+function readMarker(): MigrationMarker | undefined {
+  const stored = readJsonFile(markerPath(), isPlainObject, () => undefined);
+  if (!stored || typeof stored.digest !== 'string') return undefined;
+  return { digest: stored.digest, before: typeof stored.before === 'string' ? stored.before : null };
+}
+
+/** The main window's entry in Chromium's Local State file ON DISK
+ *  (`windowStates.<name>`, see electron_constants.h), serialized for
+ *  comparison, or null when there is none. Electron's pref store lives in
+ *  sessionData, which differs from userData in unpackaged builds
+ *  (runtime/devUserDataRedirect.ts). */
+function committedMainWindowEntry(): string | null {
+  let dir: string;
+  try {
+    dir = app.getPath('sessionData');
+  } catch {
+    return null;
+  }
+  const stored = readJsonFile(join(dir, LOCAL_STATE_FILE), isPlainObject, () => undefined);
   const states = stored?.windowStates;
-  return isPlainObject(states) && isPlainObject(states[MAIN_WINDOW_NAME]);
+  const entry = isPlainObject(states) ? states[MAIN_WINDOW_NAME] : undefined;
+  return isPlainObject(entry) ? JSON.stringify(entry) : null;
 }
 
 function retireLegacy(path: string): void {
