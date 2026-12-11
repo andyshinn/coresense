@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Issue #64: owner-card quick-action buttons showed no hover tooltip unless
@@ -76,5 +76,38 @@ describe('quick-action hover tooltips (#64)', () => {
     render(['flood']);
     hover(screen.getByRole('button', { name: 'Configure quick actions' }));
     await waitFor(() => expect(tooltip()?.textContent).toBe('Configure quick actions'));
+  });
+
+  it('a connection-disabled button explains it needs a radio, on hover and in its description', async () => {
+    useStore.setState({ transportState: 'idle' });
+    render(['flood']);
+    const button = screen.getByRole('button', { name: 'Flood advert' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'Flood advert: connect a radio first',
+    );
+
+    hover(button.parentElement as HTMLElement);
+    await waitFor(() => expect(tooltip()?.textContent).toBe('Flood advert: connect a radio first'));
+  });
+
+  it('the disabled GPS reason is in the button accessible description without hovering', () => {
+    useStore.setState({ deviceCapabilities: { ...DEFAULT_DEVICE_CAPABILITIES, gps: false } });
+    render(['flood', 'gps']);
+    const button = screen.getByRole('button', { name: 'Toggle GPS' });
+    expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(GPS_UNAVAILABLE_REASON);
+  });
+
+  it('an open Reboot confirmation closes when the radio disconnects', async () => {
+    render(['flood', 'reboot']);
+    fireEvent.click(screen.getByRole('button', { name: 'Reboot radio' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy());
+
+    act(() => useStore.setState({ transportState: 'idle' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
+
+    // Reconnecting doesn't re-arm it.
+    act(() => useStore.setState({ transportState: 'connected' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 });
