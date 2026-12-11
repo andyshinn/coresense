@@ -87,6 +87,18 @@ describe('OverflowMenu', () => {
     expect(menu.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(3);
   });
 
+  test('leaves the rest of the page clickable while open', () => {
+    // A modal menu sets pointer-events: none on <body>, so the first click on
+    // e.g. the composer would only dismiss the menu.
+    render(
+      <OverflowMenu message={message} isSelf={false} senderName="nate" onBlock={() => {}} open onOpenChange={() => {}}>
+        <button type="button">⋯</button>
+      </OverflowMenu>,
+    );
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(document.body.style.pointerEvents).not.toBe('none');
+  });
+
   test('closes after running an item', () => {
     const onOpenChange = vi.fn();
     render(

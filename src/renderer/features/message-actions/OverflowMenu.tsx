@@ -21,7 +21,10 @@ interface Props {
  *  right-click menu does — two renderers, one item list. */
 export function OverflowMenu({ message, isSelf, senderName, onBlock, onResend, open, onOpenChange, children }: Props) {
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+    // Non-modal, like the Popover it replaced: a modal menu blocks pointer
+    // events on the page, so the first click on the composer (or anywhere)
+    // would only dismiss the menu.
+    <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent
         side="top"
