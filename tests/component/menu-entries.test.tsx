@@ -144,3 +144,13 @@ describe('restoreFocusUnlessMoved', () => {
     input.remove();
   });
 });
+
+describe('menu content styles', () => {
+  // jsdom runs no CSS animations, so Presence always unmounts at once here and
+  // can't reproduce the real bug: with an exit animation, Chromium keeps the
+  // closing menu mounted and focused, so Escape→Enter fires a dismissed item.
+  test('has no exit animation, so a closed menu unmounts immediately', async () => {
+    const { menuContentClass } = await import('@/components/ui/menu-styles');
+    expect(menuContentClass).not.toMatch(/data-\[state=closed\]/);
+  });
+});
