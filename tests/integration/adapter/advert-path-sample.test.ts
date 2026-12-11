@@ -188,17 +188,19 @@ describe('advert-triggered advert-path sampling', () => {
     expect(advertPathCommands(s)).toHaveLength(2);
   });
 
-  // A round trip the radio never answered is the case the cooldown exists for:
-  // it must still hold off the sampler, or a dead link gets a command per advert.
-  it('still waits out the cooldown after an ask the radio never answered', async () => {
+  // A round trip the radio never answered is the case the cooldown exists for.
+  // It must still hold off the sampler AFTER the request has settled as failed,
+  // or a dead link gets a command per advert.
+  it('still waits out the cooldown after an ask that failed', async () => {
     const s = connected();
     s.receive(contactSyncFrame(PK, 'Erin'));
-    s.receive(newAdvertFrame(PK, 'Erin'));
-    await vi.waitFor(() => expect(advertPathCommands(s)).toHaveLength(1));
+    const ask = vi.spyOn(s.adapter, 'getAdvertPath').mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(null);
+    const failed = await fetchAdvertPath(PK);
+    expect(failed).toEqual({ status: 'failed', message: 'timed out' });
 
     s.receive(newAdvertFrame(PK, 'Erin'));
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(advertPathCommands(s)).toHaveLength(1);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });
