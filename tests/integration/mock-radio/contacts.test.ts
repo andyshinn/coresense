@@ -226,6 +226,38 @@ describe.each(PROFILES)('contacts on a mock radio (%s)', (profile) => {
   });
 
   describe('adverts from new nodes', () => {
+    test('in auto-add mode a new node shows up live, heard now, with its inbound hops (#45)', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      const dave = world.companion({ name: 'Dave' });
+      const relay = world.repeater({ name: 'Relay' });
+      const app = await connectApp(transport);
+      const before = Date.now();
+
+      radio.hears(dave, { via: [relay] });
+      await app.advance(3_000);
+      const pool = (await app.get('/api/discovered-contacts')).body as Array<Record<string, unknown>>;
+
+      // The firmware announces an auto-added node with the 33-byte PUSH_ADVERT,
+      // not PUSH_NEW_ADVERT (that one means "refused"), so this is the frame
+      // that has to put Dave in the list without a reconnect.
+      expect(radio).toHavePushed('ADVERT');
+      expect(radio).not.toHavePushed('NEW_ADVERT');
+      expect(appContacts()).toEqual(['Dave']);
+      expect(pool).toEqual([
+        expect.objectContaining({
+          key: keyOf(dave),
+          onRadio: true,
+          lastHeardMs: expect.any(Number),
+          observedHops: 1,
+          observedPathHex: toHex(relay.publicKey).slice(0, 2),
+        }),
+      ]);
+      expect(pool[0].lastHeardMs).toBeGreaterThanOrEqual(before);
+    });
+
     test('in manual-add mode a new node is only discovered until it is added, then it can be messaged', async ({
       world,
       radio,
