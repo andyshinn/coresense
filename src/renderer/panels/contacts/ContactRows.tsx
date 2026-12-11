@@ -148,9 +148,11 @@ export function RowActions({ c }: { c: DiscoveredContact }) {
   );
 }
 
-// `firstHeardMs` is when this install first saw the node, whether over the air
-// or from a contact-list sync — not when it was first heard on air (#45).
-export const FIRST_SEEN_HINT = 'When this app first saw this node — on air or from a contact-list sync';
+// `firstHeardMs` is stamped when this install creates the node's contact entry,
+// from an advert heard on air or a contact-list sync — not when it was first
+// heard on air (#45). Clearing the entry resets it.
+export const FIRST_SEEN_HINT =
+  'When this app first recorded this contact — from an advert heard on air or a contact-list sync';
 
 function SortHeader({
   field,

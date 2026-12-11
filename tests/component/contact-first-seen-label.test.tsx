@@ -38,9 +38,12 @@ describe('"First seen" labelling', () => {
     useStore.setState((s) => ({ contactManager: { ...s.contactManager, layout: 'table', sortField: 'firstHeard' } }));
     renderWithClient(<ContactManager />);
 
-    expect(screen.getAllByText('First seen').length).toBeGreaterThan(0);
+    // The sort Select shows the selected option's label in its trigger.
+    const sortTriggers = screen.getAllByRole('combobox').filter((el) => el.textContent === 'First seen');
+    expect(sortTriggers).toHaveLength(1);
+    // And the table column header, with the tooltip saying what it measures.
+    expect(screen.getByRole('button', { name: 'First seen' }).getAttribute('title')).toMatch(/first recorded this contact/i);
     expect(screen.queryByText(/First heard/i)).toBeNull();
-    expect(screen.getByRole('button', { name: 'First seen' }).getAttribute('title')).toMatch(/first saw this node/i);
   });
 
   it('names the right-rail row "First seen"', () => {
