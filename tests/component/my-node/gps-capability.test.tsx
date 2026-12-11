@@ -100,13 +100,14 @@ describe('GPS controls on a radio without a GPS module', () => {
     expect(api.getGpsReceiver).not.toHaveBeenCalled();
   });
 
-  it('the GPS quick action is disabled with the reason as its tooltip and never fires', () => {
+  it('the GPS quick action is disabled with the reason as its tooltip and never fires', async () => {
     seed({ gps: false });
     renderWithClient(<QuickActions owner={useStore.getState().owner} idsOverride={['gps']} />);
 
     const button = screen.getByRole('button', { name: 'Toggle GPS' });
     expect(button).toHaveProperty('disabled', true);
-    expect(button.getAttribute('title')).toBe(GPS_UNAVAILABLE_REASON);
+    fireEvent.pointerMove(button.parentElement as HTMLElement, { pointerType: 'mouse' });
+    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toBe(GPS_UNAVAILABLE_REASON));
     fireEvent.click(button);
     expect(api.putGpsConfig).not.toHaveBeenCalled();
   });

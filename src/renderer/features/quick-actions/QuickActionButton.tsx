@@ -1,5 +1,7 @@
+import type * as React from 'react';
 import { useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
 import { useOnScreen, useRadioSettingsWatch } from '../../hooks/useRadioSettingsWatch';
 import { useStore } from '../../lib/store';
 import { cn } from '../../lib/utils';
@@ -15,13 +17,17 @@ interface Props {
 }
 
 /** One owner-card quick action. Toggles show a live state dot; actions with a
- *  `confirm` open a small anchored popover before firing. */
+ *  `confirm` open a small anchored popover before firing.
+ *
+ *  The label (or why the action is unavailable) shows in the app's Radix
+ *  tooltip, not a native `title`: Chromium's native tooltip didn't appear on
+ *  the unlit buttons (#64). */
 export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: Props) {
   const [open, setOpen] = useState(false);
   const on = useStore((s) => (def.getState ? def.getState(s) : false));
   const unavailable = useStore((s) => def.unavailableReason?.(s) ?? null);
   const disabled = !enabled || unavailable !== null;
-  const title = unavailable ?? def.label;
+  const tip = unavailable ?? def.label;
   // A GPS toggle on screen follows a change made with the radio's own button.
   // The button observes itself, so the rest of the block being visible
   // doesn't keep the poll running.
@@ -36,7 +42,8 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
   };
 
   const className = cn(
-    'relative flex items-center justify-center gap-1.5 rounded-md border text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+    // A disabled button gets no pointer events (its tooltip wrapper takes the hover).
+    'relative flex items-center justify-center gap-1.5 rounded-md border text-xs transition-colors disabled:pointer-events-none disabled:opacity-50',
     variant === 'primary' ? 'h-8 w-full px-2' : 'h-7 flex-1 px-0',
     isToggle && on
       ? 'border-cs-accent/30 bg-cs-accent-soft/15 text-cs-text'
@@ -57,29 +64,41 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
     </>
   );
 
-  if (!def.confirm) {
-    return (
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={fire}
-        disabled={disabled}
-        title={title}
-        aria-label={def.label}
-        className={className}
-      >
-        {inner}
-      </button>
-    );
-  }
+  const button = (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={def.confirm ? undefined : fire}
+      disabled={disabled}
+      aria-label={def.label}
+      className={className}
+    >
+      {inner}
+    </button>
+  );
+
+  // A disabled button receives no pointer events, so a span takes its place as
+  // the tooltip trigger, filling the same slot in the row.
+  const withTooltip = (trigger: React.ReactElement) => (
+    <Tooltip>
+      {disabled ? (
+        <TooltipTrigger asChild>
+          <span className={cn('flex cursor-not-allowed', variant === 'primary' ? 'w-full' : 'flex-1')}>{button}</span>
+        </TooltipTrigger>
+      ) : (
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      )}
+      <TooltipContent side="top" className="max-w-60">
+        {tip}
+      </TooltipContent>
+    </Tooltip>
+  );
+
+  if (!def.confirm) return withTooltip(button);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button ref={buttonRef} type="button" disabled={disabled} title={title} aria-label={def.label} className={className}>
-          {inner}
-        </button>
-      </PopoverTrigger>
+      {withTooltip(<PopoverTrigger asChild>{button}</PopoverTrigger>)}
       <PopoverContent side="top" align="center" className="w-56 p-3">
         <p className="text-[12px] font-medium text-cs-text">{def.confirm.title}</p>
         {def.confirm.body && <p className="mt-1 text-[11px] text-cs-text-muted">{def.confirm.body}</p>}
