@@ -28,7 +28,7 @@ import { publish as publishMapBus } from '../../../lib/map/bus';
 import { notify } from '../../../lib/notify';
 import { type RepeaterAdminTab, useStore } from '../../../lib/store';
 import { fmtDateTime, fmtRelative } from '../../../lib/time';
-import { StatusPill, TypeGlyph } from '../../../panels/contacts/ContactRows';
+import { FIRST_SEEN_HINT, StatusPill, TypeGlyph } from '../../../panels/contacts/ContactRows';
 import { Placeholder } from '../atoms';
 import { CardActionButton } from './ContactCard';
 
@@ -228,9 +228,9 @@ export function ContactDetail({ publicKeyHex, showPath = true }: Props) {
           title={rc.lastAdvertMs == null ? undefined : `Node's own clock — ${fmtDateTime(rc.lastAdvertMs, timeFormat)}`}
         />
         <KeyValueRow
-          label="First heard"
+          label="First seen"
           value={rc.firstHeardMs == null ? '—' : fmtRelative(rc.firstHeardMs)}
-          title={rc.firstHeardMs == null ? undefined : fmtDateTime(rc.firstHeardMs, timeFormat)}
+          title={rc.firstHeardMs == null ? undefined : `${FIRST_SEEN_HINT} — ${fmtDateTime(rc.firstHeardMs, timeFormat)}`}
         />
         {/* Two hop counts, two directions, never merged (#45 item 7). `hops` is
             derived from out_path_len — the route the radio would SEND over —

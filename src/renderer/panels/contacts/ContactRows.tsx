@@ -148,7 +148,21 @@ export function RowActions({ c }: { c: DiscoveredContact }) {
   );
 }
 
-function SortHeader({ field, label, className }: { field: CmSortField; label: string; className?: string }) {
+// `firstHeardMs` is when this install first saw the node, whether over the air
+// or from a contact-list sync — not when it was first heard on air (#45).
+export const FIRST_SEEN_HINT = 'When this app first saw this node — on air or from a contact-list sync';
+
+function SortHeader({
+  field,
+  label,
+  title,
+  className,
+}: {
+  field: CmSortField;
+  label: string;
+  title?: string;
+  className?: string;
+}) {
   const sortField = useStore((s) => s.contactManager.sortField);
   const sortDir = useStore((s) => s.contactManager.sortDir);
   const setCmSort = useStore((s) => s.setCmSort);
@@ -157,6 +171,7 @@ function SortHeader({ field, label, className }: { field: CmSortField; label: st
     <button
       type="button"
       onClick={() => setCmSort(field)}
+      title={title}
       className={cn('flex items-center gap-1 uppercase hover:text-cs-text-muted', className)}
     >
       {label}
@@ -222,7 +237,7 @@ export function TableView({ rows }: { rows: DiscoveredContact[] }) {
             <SortHeader field="hops" label="Hops" />
           </th>
           <th className={cn(th, 'w-27')}>
-            <SortHeader field="firstHeard" label="First heard" />
+            <SortHeader field="firstHeard" label="First seen" title={FIRST_SEEN_HINT} />
           </th>
           <th className={cn(th, 'w-27')}>
             <SortHeader field="lastHeard" label="Last heard" />
@@ -282,7 +297,7 @@ export function TableView({ rows }: { rows: DiscoveredContact[] }) {
               </td>
               <td
                 className={cn('whitespace-nowrap px-2 font-mono text-[11px] text-cs-text-dim', pad)}
-                title={fmtDateTime(c.firstHeardMs, timeFormat)}
+                title={`${FIRST_SEEN_HINT} — ${fmtDateTime(c.firstHeardMs, timeFormat)}`}
               >
                 {fmtRelative(c.firstHeardMs)}
               </td>

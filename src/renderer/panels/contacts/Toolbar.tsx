@@ -34,7 +34,7 @@ const HEARD_LABEL: Record<CmHeard, string> = {
 
 const SORT_LABEL: Record<CmSortField, string> = {
   lastHeard: 'Last heard',
-  firstHeard: 'First heard',
+  firstHeard: 'First seen',
   name: 'Name',
   type: 'Type',
   hops: 'Hops',
