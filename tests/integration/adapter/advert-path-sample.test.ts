@@ -1,5 +1,6 @@
 import { Protocol } from '@andyshinn/meshcore-ts';
 import { describe, expect, it, vi } from 'vitest';
+import { fetchAdvertPath } from '../../../src/main/state/advertPath';
 import { discoveredStore } from '../../../src/main/storage/discoveredContacts';
 import { transportManager } from '../../../src/main/transport/manager';
 import { advertPathReply, contactSyncFrame, newAdvertFrame, OUT_PATH_UNKNOWN } from '../../support/companionFrames';
@@ -146,6 +147,54 @@ describe('advert-triggered advert-path sampling', () => {
     await vi.waitFor(() => expect(advertPathCommands(s)).toHaveLength(1));
     s.receive(advertPathReply(1_760_000_000, 0x01, 'aa'));
     await vi.waitFor(() => expect(discoveredStore.get(PK)?.observed_hops).toBe(1));
+
+    s.receive(newAdvertFrame(PK, 'Erin'));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(advertPathCommands(s)).toHaveLength(1);
+  });
+
+  // The rail asks when a contact is opened, and for most contacts the ring has
+  // no entry: a confirmed miss. That miss must not hold off the advert sampler
+  // for the cooldown. The advert that arrives next is exactly the moment the
+  // ring is guaranteed to hold the node, and it is the only automatic trigger.
+  // Skipping it leaves Hops empty until another advert after the cooldown.
+  it('re-asks on an advert that lands inside the cooldown after a confirmed miss', async () => {
+    const s = connected();
+    s.receive(contactSyncFrame(PK, 'Erin'));
+    s.rejectCommands(Protocol.ERR_CODE.NOT_FOUND, Protocol.CMD.GET_ADVERT_PATH);
+    const miss = await fetchAdvertPath(PK);
+    expect(miss).toEqual({ status: 'notCached', fromCache: false });
+
+    s.receive(newAdvertFrame(PK, 'Erin'));
+
+    await vi.waitFor(() => expect(advertPathCommands(s)).toHaveLength(2));
+  });
+
+  // The bypass is spent by the advert that uses it. A radio that misses even
+  // right after an advert must not get one command per advert after that.
+  it('does not re-ask on every advert when the radio misses even after one', async () => {
+    const s = connected();
+    s.receive(contactSyncFrame(PK, 'Erin'));
+    s.rejectCommands(Protocol.ERR_CODE.NOT_FOUND, Protocol.CMD.GET_ADVERT_PATH);
+    await fetchAdvertPath(PK);
+    s.receive(newAdvertFrame(PK, 'Erin'));
+    await vi.waitFor(() => expect(advertPathCommands(s)).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 10));
+
+    s.receive(newAdvertFrame(PK, 'Erin'));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(advertPathCommands(s)).toHaveLength(2);
+  });
+
+  // A round trip the radio never answered is the case the cooldown exists for:
+  // it must still hold off the sampler, or a dead link gets a command per advert.
+  it('still waits out the cooldown after an ask the radio never answered', async () => {
+    const s = connected();
+    s.receive(contactSyncFrame(PK, 'Erin'));
+    s.receive(newAdvertFrame(PK, 'Erin'));
+    await vi.waitFor(() => expect(advertPathCommands(s)).toHaveLength(1));
 
     s.receive(newAdvertFrame(PK, 'Erin'));
     await new Promise((r) => setTimeout(r, 10));

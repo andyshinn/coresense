@@ -100,12 +100,27 @@ const inFlight = new Map<string, Promise<AdvertPathResult>>();
  *  one command per contact the user actually looks at. */
 const lastAsked = new Map<string, number>();
 
+/** Pubkeys whose last round trip the radio ANSWERED with "not cached", when
+ *  that ask was not itself triggered by an advert.
+ *
+ *  A confirmed miss is the one cooldown a fresh advert may skip. The miss says
+ *  the ring held nothing at that moment. An advert arriving afterwards is the
+ *  one moment the ring is guaranteed to hold the node, and the sampler is the
+ *  only automatic trigger for it. Without this, opening a contact (the rail's
+ *  auto-measure) and then hearing it inside the minute left Hops empty until a
+ *  second advert came after the cooldown. A timeout or failure is NOT a
+ *  confirmed miss and keeps its cooldown. A miss in answer to an advert-
+ *  triggered ask is not recorded, so a radio that keeps missing costs at most
+ *  one command per advert after each user-initiated miss, not one per advert. */
+const confirmedMiss = new Set<string>();
+
 /** Drop this module's per-pubkey state. Tests reuse the module across fresh
  *  temp databases, so a cooldown armed against one database must not silence a
  *  measurement against the next (see tests/support/sqlite-temp.ts). */
 export function resetAdvertPathState(): void {
   inFlight.clear();
   lastAsked.clear();
+  confirmedMiss.clear();
 }
 
 /** Answer from the sqlite mirror, without touching the radio.
@@ -152,7 +167,10 @@ function adoptHeard(pubkey: string, recvUnix: number): boolean {
   return heard !== null && discoveredStore.markHeard(pubkey, heard);
 }
 
-async function ask(pubkey: string, key: string): Promise<AdvertPathResult> {
+async function ask(pubkey: string, key: string, afterAdvert: boolean): Promise<AdvertPathResult> {
+  // Whatever this ask resolves to replaces the last confirmed miss; only a
+  // fresh, non-advert miss arms it again (below).
+  confirmedMiss.delete(pubkey);
   // Stamp before the round trip, not after. A command that times out is exactly
   // the one we must not re-issue in a tight loop, and the lib's own request
   // timeout means a dead radio answers slowly rather than not at all.
@@ -186,6 +204,7 @@ async function ask(pubkey: string, key: string): Promise<AdvertPathResult> {
       if (!transportManager.isConnected()) {
         return { status: 'failed', message: 'radio link dropped before it answered' };
       }
+      if (!afterAdvert) confirmedMiss.add(pubkey);
       return { status: 'notCached', fromCache: false };
     }
     // path_len 0xFF: the entry exists, but the path it cached is the flood /
@@ -229,7 +248,15 @@ async function ask(pubkey: string, key: string): Promise<AdvertPathResult> {
  *  displayed one row at a time.
  *
  *  Never rejects. Everything the radio can do wrong is a status. */
-export async function fetchAdvertPath(keyOrPubkey: string, opts: { force?: boolean } = {}): Promise<AdvertPathResult> {
+export async function fetchAdvertPath(
+  keyOrPubkey: string,
+  opts: {
+    force?: boolean;
+    /** The caller just heard an advert from this node. Skips the cooldown
+     *  only after a confirmed miss (see confirmedMiss). */
+    afterAdvert?: boolean;
+  } = {},
+): Promise<AdvertPathResult> {
   const pubkey = pubkeyFromKey(keyOrPubkey);
   const key = contactKey(pubkey);
 
@@ -238,7 +265,8 @@ export async function fetchAdvertPath(keyOrPubkey: string, opts: { force?: boole
   const running = inFlight.get(pubkey);
   if (running) return running;
 
-  if (!opts.force) {
+  const missThenAdvert = opts.afterAdvert === true && confirmedMiss.has(pubkey);
+  if (!opts.force && !missThenAdvert) {
     const asked = lastAsked.get(pubkey);
     if (asked !== undefined && Date.now() - asked < ADVERT_PATH_COOLDOWN_MS) return stored(pubkey);
   }
@@ -255,7 +283,7 @@ export async function fetchAdvertPath(keyOrPubkey: string, opts: { force?: boole
     return { status: 'failed', message: errorMessage(err) };
   }
 
-  const p = ask(pubkey, key);
+  const p = ask(pubkey, key, opts.afterAdvert === true);
   inFlight.set(pubkey, p);
   try {
     return await p;
@@ -289,5 +317,7 @@ export function sampleAdvertPathAfterAdvert(pubkey: string): void {
   // fetchAdvertPath resolves a status for everything it can foresee; the catch
   // is for what it can't, because an unhandled rejection here would be raised
   // from inside a frame handler on the main process.
-  void fetchAdvertPath(pubkey).catch((err: Error) => log.debug(`advert path sample failed: ${err.message}`));
+  void fetchAdvertPath(pubkey, { afterAdvert: true }).catch((err: Error) =>
+    log.debug(`advert path sample failed: ${err.message}`),
+  );
 }
