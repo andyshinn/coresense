@@ -25,7 +25,12 @@ export function sortByPinned<T>(
     if (ap && !bp) return -1;
     if (!ap && bp) return 1;
     if (ap && bp && pinnedIdx) {
-      return (pinnedIdx.get(key(a)) ?? 0) - (pinnedIdx.get(key(b)) ?? 0);
+      // Pinned items absent from pinnedOrder (e.g. radio favourites the user
+      // never pinned locally) go after the ordered ones and fall through to
+      // the order/label tiers, so they sort deterministically.
+      const ai = pinnedIdx.get(key(a)) ?? Number.POSITIVE_INFINITY;
+      const bi = pinnedIdx.get(key(b)) ?? Number.POSITIVE_INFINITY;
+      if (ai !== bi) return ai - bi;
     }
     if (order) {
       const ao = order(a) ?? Number.POSITIVE_INFINITY;

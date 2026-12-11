@@ -14,6 +14,8 @@ import { KindBranch } from './KindBranch';
 import { ParentBranch } from './ParentBranch';
 import { sortByPinned } from './sorting';
 
+const isRadioFavourite = (c: Contact) => c.favourite === true;
+
 /** Sorted contacts bucketed by kind, plus the per-kind and overall unread sums
  *  the branch headers show. */
 function useContactBuckets(sortedContacts: Contact[], unreadByKey: Record<string, number>) {
@@ -72,7 +74,8 @@ export function ContactsTree({
   const setLeftNavGroup = useStore((s) => s.setLeftNavGroup);
 
   const sortedContacts = useMemo(
-    () => sortByPinned(contacts, pinSet, pinned, (c) => c.name, pinUnreadToTop ? unreadByKey : null),
+    // Radio favourites share the pin tier with local pins (#47), after them.
+    () => sortByPinned(contacts, pinSet, pinned, (c) => c.name, pinUnreadToTop ? unreadByKey : null, isRadioFavourite),
     [contacts, pinSet, pinned, pinUnreadToTop, unreadByKey],
   );
   const { contactsByKind, unreadByKind, unreadTotal } = useContactBuckets(sortedContacts, unreadByKey);

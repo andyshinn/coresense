@@ -1,4 +1,4 @@
-import { BellOff, Copy, Megaphone, PinIcon, PinOff, Trash } from 'lucide-react';
+import { BellOff, Copy, Megaphone, PinIcon, PinOff, Star, StarOff, Trash } from 'lucide-react';
 import type { ActiveKey } from '../../../shared/keys';
 import type { Contact } from '../../../shared/types';
 import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
@@ -15,7 +15,7 @@ export interface ContactMenuState {
   y: number;
 }
 
-/** Right-click menu for a contact row — open/pin/mute + copy key + self-advert + remove. */
+/** Right-click menu for a contact row — open/pin/radio-favourite/mute + copy key + self-advert + remove. */
 export function ContactContextMenu({
   state,
   isPinned,
@@ -38,6 +38,23 @@ export function ContactContextMenu({
     menuItem(isPinned ? 'Unpin' : 'Pin to top', () => onTogglePin(contact.key), {
       icon: isPinned ? PinOff : PinIcon,
     }),
+    // The radio-level favourite (firmware flag bit 0), distinct from the
+    // app-local pin above. Writes the radio, so it needs a live connection;
+    // the lib re-emits the contact list on success, which updates the row.
+    menuItem(
+      contact.favourite ? 'Remove radio favourite' : 'Favourite on radio',
+      async () => {
+        if (!client) return;
+        const next = !contact.favourite;
+        try {
+          await api.setFavourite(client, contact.publicKeyHex, next);
+          notify.success(next ? `Favourited "${contact.name}" on radio` : `Removed "${contact.name}" radio favourite`);
+        } catch (err) {
+          notify.failure('Favourite', err);
+        }
+      },
+      { icon: contact.favourite ? StarOff : Star, disabled: !connected || !client },
+    ),
     menuItem(
       contact.muted ? 'Unmute' : 'Mute',
       async () => {

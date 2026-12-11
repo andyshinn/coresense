@@ -52,7 +52,7 @@ describe('PUT /api/contacts/:key', () => {
   it('upserts the contact and broadcasts the list', async () => {
     stateHolder().setContacts([alice]);
     const broadcast = captureBus('contacts');
-    const edited: Contact = { ...alice, pinned: true, muted: true };
+    const edited: Contact = { ...alice, muted: true };
 
     const res = await testRoutes().request(`/api/contacts/c%3A${ON_RADIO}`, json('PUT', edited));
 

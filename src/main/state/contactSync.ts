@@ -144,7 +144,7 @@ export function noteHeard(keyOrPubkey: string | undefined): void {
   if (discoveredStore.markHeard(pubkey, Date.now())) scheduleDiscoveredEmit();
 }
 
-/** Merge coresense-only fields (pinned/muted) from current holder contacts into
+/** Merge coresense-only fields (muted) from current holder contacts into
  *  the lib's authoritative contact list, persist, and emit. The lib owns
  *  favourite/outPath/preferDirect/pathManual/pathLearnedAt. */
 export function applyLibContacts(libContacts: Models.Contact[]): void {
@@ -156,7 +156,7 @@ export function applyLibContacts(libContacts: Models.Contact[]): void {
     const { key } = c;
     if (!isContactKey(key)) return [];
     const old = prev.get(key);
-    return [old ? { ...c, key, pinned: old.pinned, muted: old.muted } : { ...c, key }];
+    return [old ? { ...c, key, muted: old.muted } : { ...c, key }];
   });
   holder.setContacts(merged);
   // The holder is updated synchronously above; only the broadcast is coalesced,

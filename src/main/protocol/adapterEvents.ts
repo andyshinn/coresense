@@ -71,7 +71,7 @@ export function wireSessionEvents(session: MeshCoreSession): void {
   });
   ev.on('channels', (chs) => {
     // The lib owns radio fields (name/kind/secretHex/idx) but never carries
-    // coresense's app-only fields (order/muted/pinned), so a wholesale replace
+    // coresense's app-only fields (order/muted), so a wholesale replace
     // would wipe a user's drag-reorder and mute state on every sync. Merge to
     // preserve them, seeding `order` from the radio slot `idx` on first sight.
     const merged = mergeSyncedChannels(holder.getChannels(), chs);

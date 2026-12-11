@@ -30,6 +30,19 @@ describe('sortByPinned', () => {
     expect(sort(items, { pinnedOrder: ['y', 'x'] })).toEqual(['y', 'x']);
   });
 
+  it('sorts pinned items missing from pinnedOrder after ordered ones, then by label (#47)', () => {
+    // A radio favourite is pinned-tier without being in the local pin order;
+    // two of them used to compare equal (both ?? 0) and keep input order.
+    const items: Item[] = [
+      { id: 'zed', pinned: true },
+      { id: 'mid', pinned: true },
+      { id: 'alpha', pinned: true },
+      { id: 'plain' },
+    ];
+    expect(sort(items, { pinnedOrder: ['mid'] })).toEqual(['mid', 'alpha', 'zed', 'plain']);
+    expect(sort([...items].reverse(), { pinnedOrder: ['mid'] })).toEqual(['mid', 'alpha', 'zed', 'plain']);
+  });
+
   it('falls back to ascending order() then label', () => {
     const items: Item[] = [
       { id: 'b', ord: 2 },
