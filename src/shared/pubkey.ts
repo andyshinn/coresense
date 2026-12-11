@@ -6,3 +6,10 @@ export function abbreviatePubkey(pk: string, opts: { head?: number; tail?: numbe
   if (pk.length <= head + tail + 2) return pk;
   return `${pk.slice(0, head)}…${tail > 0 ? pk.slice(-tail) : ''}`;
 }
+
+/** True for a full 32-byte (64 hex char) public key — the only kind the radio
+ *  can address. A DM from an unknown sender leaves a contact holding just the
+ *  6-byte sender prefix, which radio-side writes (favourite, …) cannot reach. */
+export function isFullPubkeyHex(pk: string): boolean {
+  return /^[0-9a-f]{64}$/i.test(pk);
+}

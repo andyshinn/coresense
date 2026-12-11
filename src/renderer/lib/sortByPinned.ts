@@ -1,6 +1,6 @@
 import type { Channel } from '../../shared/types';
 
-/** Returns a sorted copy applying tiers: unread → pinned (then pinnedOrder) → order asc → label (localeCompare, case-insensitive). */
+/** Returns a sorted copy applying tiers: unread → pinned (then pinnedOrder) → order asc → label (localeCompare, case-insensitive) → key. */
 export function sortByPinned<T>(
   items: readonly T[],
   opts: {
@@ -37,7 +37,13 @@ export function sortByPinned<T>(
       const bo = order(b) ?? Number.POSITIVE_INFINITY;
       if (ao !== bo) return ao - bo;
     }
-    return label(a).localeCompare(label(b));
+    // Key as the last resort, so identical labels never fall back to the
+    // input order (which a fresh radio snapshot can reshuffle).
+    const byLabel = label(a).localeCompare(label(b));
+    if (byLabel !== 0) return byLabel;
+    const ak = key(a);
+    const bk = key(b);
+    return ak < bk ? -1 : ak > bk ? 1 : 0;
   });
 }
 

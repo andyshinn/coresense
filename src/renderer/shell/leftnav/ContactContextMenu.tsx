@@ -1,5 +1,6 @@
 import { BellOff, Copy, Megaphone, PinIcon, PinOff, Star, StarOff, Trash } from 'lucide-react';
 import type { ActiveKey } from '../../../shared/keys';
+import { isFullPubkeyHex } from '../../../shared/pubkey';
 import type { Contact } from '../../../shared/types';
 import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
 import { api } from '../../lib/api';
@@ -39,7 +40,8 @@ export function ContactContextMenu({
       icon: isPinned ? PinOff : PinIcon,
     }),
     // The radio-level favourite (firmware flag bit 0), distinct from the
-    // app-local pin above. Writes the radio, so it needs a live connection;
+    // app-local pin above. Writes the radio, so it needs a live connection
+    // and a full pubkey (a prefix-only DM sender has no radio record);
     // the lib re-emits the contact list on success, which updates the row.
     menuItem(
       contact.favourite ? 'Remove radio favourite' : 'Favourite on radio',
@@ -53,7 +55,10 @@ export function ContactContextMenu({
           notify.failure('Favourite', err);
         }
       },
-      { icon: contact.favourite ? StarOff : Star, disabled: !connected || !client },
+      {
+        icon: contact.favourite ? StarOff : Star,
+        disabled: !connected || !client || !isFullPubkeyHex(contact.publicKeyHex),
+      },
     ),
     menuItem(
       contact.muted ? 'Unmute' : 'Mute',

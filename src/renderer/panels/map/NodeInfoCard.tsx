@@ -1,6 +1,6 @@
 import { MessageSquare, Star, X } from 'lucide-react';
 import { hasValidFix } from '../../../shared/geo';
-import { abbreviatePubkey } from '../../../shared/pubkey';
+import { abbreviatePubkey, isFullPubkeyHex } from '../../../shared/pubkey';
 import type { Contact } from '../../../shared/types';
 import { MARKER_TYPES, MarkerShape } from '../../components/map/markers/MarkerShape';
 import { Button } from '../../components/ui/button';
@@ -82,7 +82,7 @@ export function NodeInfoCard({ contact }: Props) {
           size="sm"
           variant="outline"
           onClick={onStar}
-          disabled={!connected || !client}
+          disabled={!connected || !client || !isFullPubkeyHex(contact.publicKeyHex)}
           aria-pressed={favourite}
           aria-label={favourite ? 'Remove radio favourite' : 'Favourite on radio'}
           title={favourite ? 'Remove radio favourite' : 'Favourite on radio'}

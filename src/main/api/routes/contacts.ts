@@ -7,6 +7,7 @@ import {
   telemetryPermsSchema,
 } from '../../../shared/api/schemas';
 import { contactKey, pubkeyFromKey } from '../../../shared/conversationKey';
+import type { Contact } from '../../../shared/types';
 import { emit } from '../../events/bus';
 import { announceDeletedMessages } from '../../messaging/deleteMessages';
 import { protocolSession } from '../../protocol';
@@ -25,7 +26,13 @@ export function registerContactRoutes(api: Hono): void {
     const body = await readJson(c, contactSchema);
     if (body.key !== key) return c.json({ error: 'body key does not match the path', code: 'invalid_body' }, 400);
     const holder = stateHolder();
-    holder.upsertContact(body);
+    // `favourite` is radio-owned: PUT /favourite writes it and the lib's
+    // snapshot mirrors it here. A client's copy can predate that snapshot (the
+    // mute toggle PUTs the whole contact), so keep the holder's value (#47).
+    const existing = holder.getContacts().find((x) => x.key === key);
+    const { favourite: _clientFavourite, ...rest } = body;
+    const next: Contact = existing?.favourite === undefined ? rest : { ...rest, favourite: existing.favourite };
+    holder.upsertContact(next);
     emit.contacts(holder.getContacts());
     return c.json({ ok: true });
   });
