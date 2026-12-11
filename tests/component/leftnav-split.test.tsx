@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { useStore } from '@/lib/store';
@@ -86,6 +86,26 @@ describe('LeftNav', () => {
     });
     expect(useStore.getState().addChannelOpen).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('keeps the Add channel popover open once the menu that opened it has closed', async () => {
+    renderNav();
+    fireEvent.contextMenu(screen.getByText('Channels'));
+    const item = screen.getByText('Add channel…').closest('[role="menuitem"]') as HTMLElement;
+    await waitFor(() => expect(screen.getByRole('menu').contains(document.activeElement)).toBe(true));
+    // From the keyboard: Enter on the focused item.
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: 'Enter' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    // The closing menu hands focus back on a later tick; the popover must have
+    // taken it by then, or it dismisses itself as focus moving outside.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(useStore.getState().addChannelOpen).toBe(true);
+    const popover = screen.getByRole('dialog');
+    expect(popover.contains(document.activeElement)).toBe(true);
   });
 
   it('leaves the Channels row to the native menu while disconnected', () => {

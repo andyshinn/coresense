@@ -120,12 +120,12 @@ export function ChannelsBranch({
       <PopoverContent
         align="start"
         sideOffset={6}
+        // Radix's default open focus (the first picker row) is load-bearing:
+        // opened from the row's context menu, the closing menu would otherwise
+        // hand focus back to the Channels row, which this popover reads as
+        // focus leaving it and dismisses itself. The later form view focuses
+        // its own name input via autoFocus.
         className="w-72 p-0"
-        onOpenAutoFocus={(e) => {
-          // Let the form's autoFocus input win instead of Radix's default
-          // focus-to-content behavior.
-          e.preventDefault();
-        }}
       >
         <AddChannelPopover onClose={() => setAddChannelOpen(false)} />
       </PopoverContent>
