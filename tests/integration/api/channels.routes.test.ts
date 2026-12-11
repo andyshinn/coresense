@@ -48,7 +48,7 @@ describe('PUT /api/channels/:key', () => {
   it('upserts the channel and broadcasts the list', async () => {
     stateHolder().setChannels([general]);
     const broadcast = captureBus('channels');
-    const edited: Channel = { ...general, muted: true, pinned: true };
+    const edited: Channel = { ...general, muted: true };
 
     const res = await testRoutes().request('/api/channels/ch%3AGeneral', json('PUT', edited));
 

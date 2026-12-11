@@ -58,7 +58,7 @@ export function MapClusters({ map }: Props) {
     const filtered = contacts.filter((c) => {
       if (!hasValidFix(c)) return false;
       if (!settings.kindFilters[c.kind]) return false;
-      if (settings.favouritesOnly && !c.pinned) return false;
+      if (settings.favouritesOnly && c.favourite !== true) return false;
       if (!settings.staleFadeEnabled) {
         // Stale fade off → hide anything older than the cutoff.
         if (typeof c.lastSeenMs === 'number' && now - c.lastSeenMs > cutoff) return false;

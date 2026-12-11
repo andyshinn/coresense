@@ -4,7 +4,7 @@ import { SidebarMenuSubButton, SidebarMenuSubItem } from '../../components/ui/si
 import { CONTACT_ICON } from '../../lib/conversationIcons';
 import { ACTIVE_BUTTON_CLASS, NavRowTrailing } from './atoms';
 
-/** Single contact row in a sub-list with unread/mute/pin badges. */
+/** Single contact row in a sub-list with unread/mute/pin/radio-favourite badges. */
 export function ContactSubItem({
   contact,
   active,
@@ -37,7 +37,14 @@ export function ContactSubItem({
         <button type="button" data-testid="contact-nav-item" data-contact-key={contact.key}>
           <Icon />
           <span className="flex-1 truncate">{contact.name}</span>
-          <NavRowTrailing unread={unread} showUnread={showUnread} muted={contact.muted} pinned={pinned} />
+          <NavRowTrailing
+            unread={unread}
+            showUnread={showUnread}
+            muted={contact.muted}
+            pinned={pinned}
+            pinTestId="contact-pin-indicator"
+            favourite={contact.favourite === true}
+          />
         </button>
       </SidebarMenuSubButton>
     </SidebarMenuSubItem>

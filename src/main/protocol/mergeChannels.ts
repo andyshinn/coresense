@@ -10,7 +10,7 @@ type LibChannel = Omit<Channel, 'key'> & { key: string };
  *
  *  meshcore-ts only carries radio-owned fields (key/name/kind/secretHex/idx);
  *  coresense adds app-owned fields the lib never sends — `order` (LeftNav sort
- *  position), `muted`, and `pinned`. A plain `setChannels(incoming)` would wipe
+ *  position) and `muted`. A plain `setChannels(incoming)` would wipe
  *  those on every sync, so instead we take radio-owned fields from `incoming`
  *  and preserve app-owned fields from `prev` (keyed by channel key).
  *
@@ -41,7 +41,6 @@ export function mergeSyncedChannels(prev: Channel[], incoming: LibChannel[]): Ch
         key,
         order: existing?.order ?? ch.idx,
         muted: existing?.muted,
-        pinned: existing?.pinned,
         createdAt: existing?.createdAt ?? Date.now(),
       },
     ];

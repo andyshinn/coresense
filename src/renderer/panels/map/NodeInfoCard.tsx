@@ -4,7 +4,10 @@ import { abbreviatePubkey } from '../../../shared/pubkey';
 import type { Contact } from '../../../shared/types';
 import { MARKER_TYPES, MarkerShape } from '../../components/map/markers/MarkerShape';
 import { Button } from '../../components/ui/button';
+import { api } from '../../lib/api';
+import { useApiClient } from '../../lib/apiClientContext';
 import { publish as publishMapBus } from '../../lib/map/bus';
+import { notify } from '../../lib/notify';
 import { useStore } from '../../lib/store';
 import { fmtRelative } from '../../lib/time';
 
@@ -15,7 +18,9 @@ interface Props {
 export function NodeInfoCard({ contact }: Props) {
   const setSelectedContact = useStore((s) => s.setSelectedContact);
   const setActiveKey = useStore((s) => s.setActiveKey);
-  const togglePin = useStore((s) => s.togglePin);
+  const connected = useStore((s) => s.transportState === 'connected');
+  const client = useApiClient();
+  const favourite = contact.favourite === true;
   const meta = MARKER_TYPES[contact.kind];
 
   const onClose = () => setSelectedContact(null);
@@ -27,12 +32,17 @@ export function NodeInfoCard({ contact }: Props) {
       publishMapBus({ kind: 'flyTo', lng: contact.gpsLon, lat: contact.gpsLat, zoom: 14 });
     }
   };
-  // No explicit persist: the ui-state subscriber in app/useUiStatePersistence
-  // picks up the togglePin mutation and writes it on the leading edge. The
-  // hand-rolled PUT that used to live here predates that hook and raced its
-  // dedupe, so a star could be written twice.
-  const onStar = () => {
-    togglePin(contact.key);
+  // The star is the radio favourite (firmware flag bit 0) — the same flag the
+  // map's "Favourites only" filter reads and the Contact Manager shows (#47).
+  // The library re-emits the contact list on success, which refreshes this card.
+  const onStar = async () => {
+    if (!client) return;
+    try {
+      await api.setFavourite(client, contact.publicKeyHex, !favourite);
+      notify.success(favourite ? `Removed "${contact.name}" radio favourite` : `Favourited "${contact.name}" on radio`);
+    } catch (err) {
+      notify.failure('Favourite', err);
+    }
   };
 
   return (
@@ -72,11 +82,13 @@ export function NodeInfoCard({ contact }: Props) {
           size="sm"
           variant="outline"
           onClick={onStar}
-          aria-pressed={Boolean(contact.pinned)}
-          aria-label={contact.pinned ? 'Unstar' : 'Star'}
+          disabled={!connected || !client}
+          aria-pressed={favourite}
+          aria-label={favourite ? 'Remove radio favourite' : 'Favourite on radio'}
+          title={favourite ? 'Remove radio favourite' : 'Favourite on radio'}
           className="px-2"
         >
-          <Star className={contact.pinned ? 'size-3.5 fill-current' : 'size-3.5'} />
+          <Star className={favourite ? 'size-3.5 fill-cs-warn text-cs-warn' : 'size-3.5'} />
         </Button>
       </div>
     </div>

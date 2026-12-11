@@ -1,4 +1,4 @@
-import { BellOff, Ellipsis, Star } from 'lucide-react';
+import { BellOff, Ellipsis, Pin, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '../../components/ui/sidebar';
 import { cn } from '../../lib/utils';
@@ -32,25 +32,37 @@ export function UnreadChip({ count, muted, className }: { count: number; muted?:
   );
 }
 
-/** Trailing badges of a channel or contact row: unread chip, muted bell, pin star. */
+/** Trailing badges of a channel or contact row: unread chip, muted bell, the
+ *  app-local pin (ui.pinned, a pin glyph) and — contacts only — the radio
+ *  favourite flag (amber star, matching the Contact Manager). Two notions, two
+ *  glyphs: a row can carry both. */
 export function NavRowTrailing({
   unread,
   showUnread,
   muted,
   pinned,
   pinTestId,
+  favourite = false,
 }: {
   unread: number;
   showUnread: boolean;
   muted: boolean | undefined;
   pinned: boolean;
   pinTestId?: string;
+  favourite?: boolean;
 }) {
   return (
     <>
       {showUnread && <UnreadChip count={unread} />}
       {muted && <BellOff aria-label="muted" className="size-3 text-cs-text-dim/60" />}
-      {pinned && <Star data-testid={pinTestId} aria-hidden="true" className="size-3 text-cs-accent" fill="currentColor" />}
+      {favourite && (
+        <Star
+          data-testid="contact-favourite-indicator"
+          aria-label="radio favourite"
+          className="size-3 shrink-0 fill-cs-warn text-cs-warn"
+        />
+      )}
+      {pinned && <Pin data-testid={pinTestId} aria-label="pinned" className="size-3 shrink-0 text-cs-accent" />}
     </>
   );
 }

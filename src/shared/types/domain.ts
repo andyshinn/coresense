@@ -48,7 +48,6 @@ export interface Channel {
   kind: ChannelKind;
   secretHex?: string;
   muted?: boolean;
-  pinned?: boolean;
   /** Slot index on the radio (0..N). Set after the protocol session learns it
    *  via RESP_CHANNEL_INFO. Required for outbound CMD_SEND_CHAN_TXT_MSG and
    *  used to dispatch incoming RESP_CHANNEL_MSG_RECV(_V3) frames to the right
@@ -93,15 +92,11 @@ export interface Contact {
   /** Relay count to this contact, derived by the library from the advert's
    *  out_path_len — unlike rssi/snr above, this one is real. */
   hops?: number;
-  /** @deprecated Nothing writes it — the radio sync only preserves an existing
-   *  value — so every read is undefined. The nav pin is `UiState.pinned`; the
-   *  radio flag is `favourite` below. Until #47 resolves which one the map
-   *  filter and NodeInfoCard star should read, don't add new reads. */
-  pinned?: boolean;
   /** Radio-level favourite — maps to the firmware contact flag bit 0, which
    *  protects the contact from overwrite-oldest eviction. Distinct from
-   *  `UiState.pinned` (app-only pin-to-top in the nav) and from the deprecated
-   *  `Contact.pinned`. */
+   *  `UiState.pinned` (app-only pin-to-top in the nav). The left nav sorts it
+   *  into the pin tier with its own star glyph; the map's "Favourites only"
+   *  filter and NodeInfoCard star read and write it (#47). */
   favourite?: boolean;
   /** Which telemetry this contact may read from MY radio when that group's
    *  TelemetryPolicy mode is 1 (per contact) — firmware contact flags bits

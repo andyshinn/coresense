@@ -3,8 +3,8 @@ import { mergeSyncedChannels } from '../../../../src/main/protocol/mergeChannels
 import type { Channel } from '../../../../src/shared/types';
 
 // The radio (meshcore-ts) enumerates channels carrying only radio-owned fields
-// (key/name/kind/secretHex/idx). coresense adds app-owned fields (order/muted/
-// pinned) that the lib never sends. `mergeSyncedChannels` reconciles a fresh
+// (key/name/kind/secretHex/idx). coresense adds app-owned fields (order/muted)
+// that the lib never sends. `mergeSyncedChannels` reconciles a fresh
 // radio list with the persisted list so a sync never wipes app state.
 describe('mergeSyncedChannels', () => {
   it('seeds order from the radio slot idx when a channel is first seen', () => {
@@ -37,14 +37,13 @@ describe('mergeSyncedChannels', () => {
     expect(merged.find((c) => c.key === 'ch:Zulu')?.order).toBe(1);
   });
 
-  it('preserves app-owned muted/pinned flags across a re-sync', () => {
-    const prev: Channel[] = [{ key: 'ch:Alpha', name: 'Alpha', kind: 'private', idx: 0, muted: true, pinned: true }];
+  it('preserves app-owned muted flag across a re-sync', () => {
+    const prev: Channel[] = [{ key: 'ch:Alpha', name: 'Alpha', kind: 'private', idx: 0, muted: true }];
     const incoming: Channel[] = [{ key: 'ch:Alpha', name: 'Alpha', kind: 'private', idx: 0 }];
 
     const merged = mergeSyncedChannels(prev, incoming);
 
     expect(merged[0]?.muted).toBe(true);
-    expect(merged[0]?.pinned).toBe(true);
   });
 
   it('takes radio-owned fields (name/idx) from the incoming list', () => {
