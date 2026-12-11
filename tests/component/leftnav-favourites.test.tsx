@@ -123,6 +123,16 @@ describe('LeftNav radio favourites (#47)', () => {
     expect(setFavourite).toHaveBeenCalledWith(client, PK.b, false);
   });
 
+  it('disables the favourite toggle for a prefix-only contact the radio cannot update', () => {
+    const s = useStore.getState();
+    useStore.setState({
+      contacts: [...s.contacts, { key: 'c:abcdef123456', publicKeyHex: 'abcdef123456', name: 'Stranger', kind: 'chat' }],
+    });
+    renderNav();
+    fireEvent.contextMenu(row('Stranger'));
+    expect(screen.getByText('Favourite on radio').closest('button')?.disabled).toBe(true);
+  });
+
   it('disables the favourite toggle while disconnected', () => {
     seed({ transport: 'idle' });
     renderNav();

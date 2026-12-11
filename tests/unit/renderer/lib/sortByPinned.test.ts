@@ -43,6 +43,16 @@ describe('sortByPinned', () => {
     expect(sort([...items].reverse(), { pinnedOrder: ['mid'] })).toEqual(['mid', 'alpha', 'zed', 'plain']);
   });
 
+  it('breaks identical labels by key so input order never decides (#47)', () => {
+    const items: Item[] = [
+      { id: 'k2', pinned: true },
+      { id: 'k1', pinned: true },
+    ];
+    const opts = { pinnedOrder: [], label: () => 'Relay' };
+    expect(sort(items, opts)).toEqual(['k1', 'k2']);
+    expect(sort([...items].reverse(), opts)).toEqual(['k1', 'k2']);
+  });
+
   it('falls back to ascending order() then label', () => {
     const items: Item[] = [
       { id: 'b', ord: 2 },

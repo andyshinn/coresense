@@ -1,9 +1,9 @@
 import { type Map as MapLibreMap, Marker } from 'maplibre-gl';
 import { useEffect, useMemo, useRef } from 'react';
-import { hasValidFix } from '../../../shared/geo';
 import { HOUR_MS } from '../../../shared/time';
 import type { Contact } from '../../../shared/types';
 import { useStore } from '../../lib/store';
+import { filterMapContacts } from './cluster/filterMapContacts';
 import type { CachedMarker } from './cluster/markerCache';
 import {
   buildSpiderCenterElement,
@@ -53,18 +53,16 @@ export function MapClusters({ map }: Props) {
   // Supercluster query does. Memo so we don't re-walk the contact list on
   // every pan.
   const groupedItems = useMemo(() => {
-    const now = Date.now();
-    const cutoff = settings.lastHeardHours > 0 ? settings.lastHeardHours * HOUR_MS : Number.POSITIVE_INFINITY;
-    const filtered = contacts.filter((c) => {
-      if (!hasValidFix(c)) return false;
-      if (!settings.kindFilters[c.kind]) return false;
-      if (settings.favouritesOnly && c.favourite !== true) return false;
-      if (!settings.staleFadeEnabled) {
-        // Stale fade off → hide anything older than the cutoff.
-        if (typeof c.lastSeenMs === 'number' && now - c.lastSeenMs > cutoff) return false;
-      }
-      return true;
-    });
+    const filtered = filterMapContacts(
+      contacts,
+      {
+        kindFilters: settings.kindFilters,
+        favouritesOnly: settings.favouritesOnly,
+        lastHeardHours: settings.lastHeardHours,
+        staleFadeEnabled: settings.staleFadeEnabled,
+      },
+      Date.now(),
+    );
     return groupByColocation(filtered, settings.coLocationMeters);
   }, [
     contacts,

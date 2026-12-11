@@ -61,6 +61,20 @@ describe('PUT /api/contacts/:key', () => {
     expect(stateHolder().getContacts()).toEqual([edited]);
     expect(broadcast.last()).toEqual([edited]);
   });
+
+  it('keeps the radio-owned favourite flag over a stale client copy (#47)', async () => {
+    // The radio confirmed the favourite and the lib's snapshot landed in the
+    // holder, but the renderer muted from a copy that predates it.
+    stateHolder().setContacts([{ ...alice, favourite: true }]);
+    const broadcast = captureBus('contacts');
+    const stale: Contact = { ...alice, favourite: false, muted: true };
+
+    const res = await testRoutes().request(`/api/contacts/c%3A${ON_RADIO}`, json('PUT', stale));
+
+    expect(res.status).toBe(200);
+    expect(stateHolder().getContacts()).toEqual([{ ...alice, favourite: true, muted: true }]);
+    expect(broadcast.last()).toEqual([{ ...alice, favourite: true, muted: true }]);
+  });
 });
 
 describe('GET /api/discovered-contacts', () => {
