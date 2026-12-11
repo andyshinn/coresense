@@ -199,6 +199,21 @@ describe('buildReplyContext', () => {
     it('still honours a stored meta.hops when no paths are present', () => {
       expect(reply({ message: { ...message, meta: { hops: 3 } } }).hops).toBe(3);
     });
+
+    // #59: a message we sent has no hop count — its paths are relay echoes.
+    // The echoes themselves stay in `paths` (they are real observations).
+    it('is null for a message we sent, while its relay echoes stay in paths', () => {
+      const sent: Message = {
+        ...libShaped,
+        fromPublicKeyHex: undefined,
+        state: 'heard',
+        meta: { ...libShaped.meta, hops: 2 },
+      };
+      const ctx = reply({ message: sent });
+      expect(ctx.hops).toBeNull();
+      expect(ctx.paths).toHaveLength(1);
+      expect(ctx.paths[0].hash_mode).toBe(1);
+    });
   });
 
   it('reports length 0 and empty hops for a direct path', () => {

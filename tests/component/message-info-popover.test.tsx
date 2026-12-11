@@ -41,4 +41,39 @@ describe('MessageInfoPopover', () => {
     // matches, so assert presence across all matches instead.
     expect(screen.getAllByText('K5TH').length).toBeGreaterThan(0);
   });
+
+  // #59: a sent message's paths are relay echoes; there is no hop count to show.
+  test('omits the Hops row for a message we sent', () => {
+    const relayed = {
+      id: 'p',
+      hashMode: 1,
+      finalSnr: 0,
+      hops: [
+        { kind: 'origin' as const, shortId: 'me', name: 'Me' },
+        { kind: 'hop' as const, shortId: 'a1' },
+        { kind: 'sink' as const, shortId: 'me', name: 'My radio' },
+      ],
+    };
+    render(
+      <MessageInfoPopover
+        message={{ ...message, fromPublicKeyHex: undefined, state: 'heard', meta: { hops: 1, paths: [relayed] } }}
+        senderName=""
+        open
+        onOpenChange={() => {}}
+      >
+        <button type="button">i</button>
+      </MessageInfoPopover>,
+    );
+    expect(screen.getByText('You')).toBeTruthy();
+    expect(screen.queryByText('Hops')).toBeNull();
+  });
+
+  test('still shows Hops for a received message', () => {
+    render(
+      <MessageInfoPopover message={{ ...message, meta: { hops: 2 } }} senderName="K5TH" open onOpenChange={() => {}}>
+        <button type="button">i</button>
+      </MessageInfoPopover>,
+    );
+    expect(screen.getByText('Hops')).toBeTruthy();
+  });
 });

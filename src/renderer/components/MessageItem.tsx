@@ -63,7 +63,8 @@ const STATE_LABEL: Record<Message['state'], string> = {
  * conversation list (via MessageList's ItemRow) and the Unreads triage previews. Rich
  * shows avatar + sender header + bubble + meta; compact is one inline line with
  * the sender in front. Both densities show hop count + path-hash mode (from the
- * first path seen) next to the timestamp. Interactivity is opt-in: callers that
+ * first path seen) next to the timestamp; our own sent messages show no hop
+ * count (#59, see firstPathStats). Interactivity is opt-in: callers that
  * pass `onSelect` get a clickable, selectable row; Unreads passes none and gets
  * a static container.
  */

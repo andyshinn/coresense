@@ -5,6 +5,7 @@ import type { Message, MessageHop } from '../../../src/shared/types';
 const msg = (meta: Message['meta']): Message => ({
   id: '1',
   key: 'ch:x',
+  fromPublicKeyHex: 'name:nodey',
   body: 'hi',
   ts: 0,
   state: 'received',
@@ -67,6 +68,30 @@ describe('firstPathStats', () => {
   // The DM shape: snr only. Nothing to derive, so null is the honest answer.
   it('returns null hops for the library-shaped DM meta (snr only)', () => {
     expect(firstPathStats(msg({ snr: 5.5 })).hops).toBeNull();
+  });
+
+  // #59: a message we sent has no meaningful hop count. Its `meta.paths` are
+  // relay echoes (how far a repeater's rebroadcast travelled back to us), not
+  // the route the message took to anyone, so the count is suppressed. The
+  // hash mode is still a true property of the echo and is kept.
+  describe('self-sent messages (#59)', () => {
+    const sent = (meta: Message['meta']): Message => ({ ...msg(meta), fromPublicKeyHex: undefined, state: 'heard' });
+
+    it('reports no hop count for a sent message with relay echoes, but keeps the hash mode', () => {
+      const m = sent({
+        paths: [{ id: 'p', hashMode: 2, finalSnr: 0, hops: [hop('origin'), hop('hop'), hop('hop'), hop('sink')] }],
+      });
+      expect(firstPathStats(m)).toEqual({ hops: null, hashMode: 2 });
+    });
+
+    it('ignores a bare meta.hops on a sent message', () => {
+      expect(firstPathStats(sent({ hops: 3 }))).toEqual({ hops: null, hashMode: null });
+    });
+
+    it('treats a null sender (the stored self encoding) as self too', () => {
+      const m = { ...sent({ hops: 3 }), fromPublicKeyHex: null as unknown as undefined };
+      expect(firstPathStats(m).hops).toBeNull();
+    });
   });
 });
 
