@@ -17,7 +17,6 @@ export default defineConfig({
     rollupOptions: {
       external: [
         'electron',
-        'electron-squirrel-startup',
         '@stoprocent/noble',
         'serialport',
         'ws',
