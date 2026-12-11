@@ -110,4 +110,13 @@ describe('quick-action hover tooltips (#64)', () => {
     act(() => useStore.setState({ transportState: 'connected' }));
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
+
+  it('an owner-only action without an identity says so, not "connect a radio"', () => {
+    renderWithClient(<QuickActions owner={null} idsOverride={['flood', 'copyKey']} />);
+    const button = screen.getByRole('button', { name: 'Copy public key' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'Copy public key: no radio identity yet',
+    );
+  });
 });

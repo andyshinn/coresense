@@ -28,8 +28,10 @@ export function QuickActionButton({ def, ctx, variant, enabled, shown = true }: 
   const unavailable = useStore((s) => def.unavailableReason?.(s) ?? null);
   const disabled = !enabled || unavailable !== null;
   // Why a disabled action can't run: its own reason (e.g. no GPS module), else
-  // the radio connection it needs.
-  const reason = unavailable ?? (enabled ? null : `${def.label}: connect a radio first`);
+  // what it's waiting on — the connection, or (owner-only actions) the radio's identity.
+  const reason =
+    unavailable ??
+    (enabled ? null : `${def.label}: ${def.requiresConnection ? 'connect a radio first' : 'no radio identity yet'}`);
   const tip = reason ?? def.label;
   const reasonId = useId();
   // A confirmation open when the action becomes unavailable (e.g. the radio
