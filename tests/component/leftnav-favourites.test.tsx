@@ -130,15 +130,15 @@ describe('LeftNav radio favourites (#47)', () => {
     });
     renderNav();
     fireEvent.contextMenu(row('Stranger'));
-    expect(screen.getByText('Favourite on radio').closest('button')?.disabled).toBe(true);
+    expect(screen.getByText('Favourite on radio').closest('[role="menuitem"]')?.hasAttribute('data-disabled')).toBe(true);
   });
 
   it('disables the favourite toggle while disconnected', () => {
     seed({ transport: 'idle' });
     renderNav();
     fireEvent.contextMenu(row('Alice'));
-    const item = screen.getByText('Favourite on radio').closest('button');
-    expect(item?.disabled).toBe(true);
+    const item = screen.getByText('Favourite on radio').closest('[role="menuitem"]');
+    expect(item?.hasAttribute('data-disabled')).toBe(true);
     fireEvent.click(screen.getByText('Favourite on radio'));
     expect(setFavourite).not.toHaveBeenCalled();
   });
