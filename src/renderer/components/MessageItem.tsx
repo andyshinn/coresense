@@ -1,4 +1,5 @@
 import { Check, CircleExclamationPoint, Clock, Send } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { firstPathStats, type PathStats } from '../../shared/messagePath';
 import type { Message, MessageStyle, TimeFormatPref } from '../../shared/types';
 import { DeleteConfirmPopover } from '../features/message-actions/DeleteConfirmPopover';
@@ -12,6 +13,7 @@ import { ColoredUsername } from './ColoredUsername';
 import { ContactAvatar } from './ContactAvatar';
 import { HopBadge } from './HopBadge';
 import { MessageBody } from './MessageBody';
+import { EntryContextMenu } from './menuEntries';
 import { PathHashBadge } from './PathHashBadge';
 import { RssiChip } from './RssiChip';
 
@@ -29,7 +31,12 @@ export interface MessageItemProps {
   /** Briefly applies a pulsing background to mark a search-jump landing. */
   flash?: boolean;
   onSelect?: () => void;
+  /** Raw right-click handler, for rows that must swallow it without a menu. */
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** Right-click menu on the message box: `content` is the items element (only
+   *  mounted while open — see EntryContextMenu), `onOpenChange` reports the
+   *  menu opening and closing so the list can drop its hover bars. */
+  contextMenu?: { content: ReactNode; onOpenChange: (open: boolean) => void };
   onReply?: (name: string) => void;
   onReact?: (name: string, emoji: string) => void;
   /** Absent for static previews (Unreads) that render no quick bar/action menu. */
@@ -78,6 +85,7 @@ export function MessageItem({
   flash,
   onSelect,
   onContextMenu,
+  contextMenu,
   onReply,
   onReact,
   onBlock,
@@ -154,6 +162,25 @@ export function MessageItem({
       </>
     );
 
+  const interactiveBox = (
+    // biome-ignore lint/a11y/useSemanticElements: cannot be a <button> because MentionPill renders a nested button
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onContextMenu={onContextMenu}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect?.();
+        }
+      }}
+      className={boxClass}
+    >
+      {content}
+    </div>
+  );
+
   return (
     <div
       data-testid={interactive ? 'message-row' : undefined}
@@ -179,22 +206,13 @@ export function MessageItem({
         <DeleteConfirmPopover messageId={message.id} conversationKey={message.key} preview={message.body} />
       )}
       {interactive ? (
-        // biome-ignore lint/a11y/useSemanticElements: cannot be a <button> because MentionPill renders a nested button
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onSelect}
-          onContextMenu={onContextMenu}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelect?.();
-            }
-          }}
-          className={boxClass}
-        >
-          {content}
-        </div>
+        contextMenu ? (
+          <EntryContextMenu content={contextMenu.content} onOpenChange={contextMenu.onOpenChange}>
+            {interactiveBox}
+          </EntryContextMenu>
+        ) : (
+          interactiveBox
+        )
       ) : (
         <div className={boxClass}>{content}</div>
       )}

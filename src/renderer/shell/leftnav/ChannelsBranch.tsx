@@ -2,6 +2,7 @@ import { Hash, Plus } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import type { ActiveKey } from '../../../shared/keys';
 import { AddChannelPopover } from '../../components/AddChannelPopover';
+import { ContextMenuEntries, menuItem } from '../../components/menuEntries';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { SidebarMenuAction } from '../../components/ui/sidebar';
 import { api } from '../../lib/api';
@@ -10,7 +11,6 @@ import { notify } from '../../lib/notify';
 import { sortChannels } from '../../lib/sortByPinned';
 import { useStore } from '../../lib/store';
 import { EmptySubHint } from './atoms';
-import type { ChannelMenuState } from './ChannelContextMenu';
 import { ChannelSubList } from './ChannelSubList';
 import { ParentBranch } from './ParentBranch';
 
@@ -24,8 +24,6 @@ export function ChannelsBranch({
   unreadByKey,
   cap,
   onShowMore,
-  onChannelMenu,
-  onBranchMenu,
 }: {
   connected: boolean;
   activeKey: string;
@@ -35,9 +33,6 @@ export function ChannelsBranch({
   /** Max rows before the Show-more affordance; `null` when uncapped or revealed. */
   cap: number | null;
   onShowMore: () => void;
-  onChannelMenu: (state: ChannelMenuState) => void;
-  /** Right-click on the branch row itself (only offered while connected). */
-  onBranchMenu: (x: number, y: number) => void;
 }) {
   const client = useApiClient();
   const channels = useStore((s) => s.channels);
@@ -77,10 +72,14 @@ export function ChannelsBranch({
         icon={Hash}
         open={open}
         onToggle={() => setLeftNavGroup('channels', !open)}
-        onContextMenu={(e) => {
-          if (!connected) return;
-          e.preventDefault();
-          onBranchMenu(e.clientX, e.clientY);
+        // Right-click on the branch row itself — only offered while connected.
+        contextMenu={{
+          disabled: !connected,
+          content: (
+            <ContextMenuEntries
+              items={[menuItem('Add channel…', () => setAddChannelOpen(true), { icon: Plus, disabled: !connected })]}
+            />
+          ),
         }}
         trailingAction={
           <SidebarMenuAction
@@ -115,15 +114,6 @@ export function ChannelsBranch({
             onShowMore={onShowMore}
             onSelect={setActiveKey}
             onReorder={onReorder}
-            onContext={(channel, e) => {
-              e.preventDefault();
-              onChannelMenu({
-                channel,
-                onDevice: channelPresence.has(channel.key),
-                x: e.clientX,
-                y: e.clientY,
-              });
-            }}
           />
         )}
       </ParentBranch>

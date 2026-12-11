@@ -1,6 +1,7 @@
 import { ChevronRight, type LucideIcon } from 'lucide-react';
 import { Collapsible } from 'radix-ui';
-import type { MouseEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { EntryContextMenu } from '../../components/menuEntries';
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '../../components/ui/sidebar';
 import { cn } from '../../lib/utils';
 import { UnreadChip } from './atoms';
@@ -13,7 +14,7 @@ export function ParentBranch({
   onToggle,
   unreadTotal = 0,
   trailingAction,
-  onContextMenu,
+  contextMenu,
   children,
 }: {
   label: string;
@@ -23,7 +24,9 @@ export function ParentBranch({
   unreadTotal?: number;
   /** Optional action rendered absolute-positioned right of the button — typically wraps a PopoverTrigger via SidebarMenuAction asChild. */
   trailingAction?: ReactNode;
-  onContextMenu?: (e: MouseEvent<HTMLButtonElement>) => void;
+  /** Right-click menu on the branch row: `content` is the items element (see
+   *  EntryContextMenu); `disabled` lets the native menu through instead. */
+  contextMenu?: { content: ReactNode; disabled?: boolean };
   children: ReactNode;
 }) {
   // In icon-collapsed mode the submenu is hidden via CSS, so a normal
@@ -39,20 +42,29 @@ export function ParentBranch({
     }
     onToggle();
   };
+  const button = (
+    <SidebarMenuButton tooltip={label} onClick={handleClick}>
+      <Icon />
+      <span>{label}</span>
+      {unreadTotal > 0 && <UnreadChip count={unreadTotal} className="ml-auto" />}
+      <ChevronRight
+        className={cn(
+          'transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90',
+          unreadTotal > 0 ? '' : 'ml-auto',
+        )}
+      />
+    </SidebarMenuButton>
+  );
   return (
     <Collapsible.Root open={open} className="group/collapsible" asChild>
       <SidebarMenuItem>
-        <SidebarMenuButton tooltip={label} onClick={handleClick} onContextMenu={onContextMenu}>
-          <Icon />
-          <span>{label}</span>
-          {unreadTotal > 0 && <UnreadChip count={unreadTotal} className="ml-auto" />}
-          <ChevronRight
-            className={cn(
-              'transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90',
-              unreadTotal > 0 ? '' : 'ml-auto',
-            )}
-          />
-        </SidebarMenuButton>
+        {contextMenu ? (
+          <EntryContextMenu content={contextMenu.content} disabled={contextMenu.disabled}>
+            {button}
+          </EntryContextMenu>
+        ) : (
+          button
+        )}
         {trailingAction}
         <Collapsible.Content>{children}</Collapsible.Content>
       </SidebarMenuItem>

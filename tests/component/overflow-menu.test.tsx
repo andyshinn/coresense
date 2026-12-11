@@ -75,6 +75,29 @@ describe('OverflowMenu', () => {
     expect(screen.queryByText('Dismiss locally')).toBeNull();
   });
 
+  test('is announced as a menu of menuitems, not a dialog of buttons', () => {
+    render(
+      <OverflowMenu message={message} isSelf={false} senderName="nate" onBlock={() => {}} open onOpenChange={() => {}}>
+        <button type="button">⋯</button>
+      </OverflowMenu>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const menu = screen.getByRole('menu');
+    expect(screen.getByText('Copy public key').closest('[role="menuitem"]')).toBeTruthy();
+    expect(menu.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(3);
+  });
+
+  test('closes after running an item', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <OverflowMenu message={message} isSelf={false} senderName="nate" onBlock={() => {}} open onOpenChange={onOpenChange}>
+        <button type="button">⋯</button>
+      </OverflowMenu>,
+    );
+    fireEvent.click(screen.getByText('View contact'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   test('omits Block sender on your own message', () => {
     const mine: Message = { id: 'm9', key: 'ch:x', body: 'yo', ts: 0, state: 'sent' };
     render(

@@ -1,40 +1,36 @@
 import { BellOff, Copy, Megaphone, PinIcon, PinOff, Star, StarOff, Trash } from 'lucide-react';
-import type { ActiveKey } from '../../../shared/keys';
+import type { ReactElement } from 'react';
 import { isFullPubkeyHex } from '../../../shared/pubkey';
 import type { Contact } from '../../../shared/types';
-import { ContextMenu, type ContextMenuEntry, menuItem, menuSeparator } from '../../components/ContextMenu';
+import { ContextMenuEntries, EntryContextMenu, type MenuEntry, menuItem, menuSeparator } from '../../components/menuEntries';
 import { api } from '../../lib/api';
 import { useApiClient } from '../../lib/apiClientContext';
 import { copyToClipboard } from '../../lib/clipboard';
 import { notify } from '../../lib/notify';
 import { useStore } from '../../lib/store';
 
-/** State payload for a positioned contact context menu. */
-export interface ContactMenuState {
+/** Right-click menu wrapped around a contact row — open/pin/radio-favourite/mute + copy key + self-advert + remove. */
+export function ContactContextMenu({
+  contact,
+  children,
+}: {
   contact: Contact;
-  x: number;
-  y: number;
+  /** The row element the menu opens on (Radix merges its handlers onto it). */
+  children: ReactElement;
+}) {
+  return <EntryContextMenu content={<ContactMenuItems contact={contact} />}>{children}</EntryContextMenu>;
 }
 
-/** Right-click menu for a contact row — open/pin/radio-favourite/mute + copy key + self-advert + remove. */
-export function ContactContextMenu({
-  state,
-  isPinned,
-  onTogglePin,
-  onClose,
-}: {
-  state: ContactMenuState;
-  isPinned: boolean;
-  onTogglePin: (key: ActiveKey) => void;
-  onClose: () => void;
-}) {
+/** Mounted only while the menu is open, so its hooks cost nothing per row. */
+function ContactMenuItems({ contact }: { contact: Contact }) {
+  const isPinned = useStore((s) => s.ui.pinned.includes(contact.key));
+  const onTogglePin = useStore((s) => s.togglePin);
   const client = useApiClient();
-  const { contact, x, y } = state;
   const transport = useStore((s) => s.transportState);
   const connected = transport === 'connected';
   const setActiveKey = useStore((s) => s.setActiveKey);
 
-  const items: ContextMenuEntry[] = [
+  const items: MenuEntry[] = [
     menuItem('Open', () => setActiveKey(contact.key)),
     menuItem(isPinned ? 'Unpin' : 'Pin to top', () => onTogglePin(contact.key), {
       icon: isPinned ? PinOff : PinIcon,
@@ -105,5 +101,5 @@ export function ContactContextMenu({
     ),
   ];
 
-  return <ContextMenu x={x} y={y} items={items} onClose={onClose} />;
+  return <ContextMenuEntries items={items} />;
 }

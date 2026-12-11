@@ -7,6 +7,7 @@ import {
   type VirtuosoMessageListMethods,
 } from '@virtuoso.dev/message-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ContactKey } from '../../shared/conversationKey';
 import { senderDisplayName } from '../../shared/sender';
 import type { Contact, Message, MessageStyle, TimeFormatPref } from '../../shared/types';
 import { buildMessageMenuItems } from '../features/message-actions/menuItems';
@@ -14,9 +15,9 @@ import { useStore } from '../lib/store';
 import { fmtDate } from '../lib/time';
 import { VIRTUOSO_LICENSE_KEY } from '../lib/virtuosoLicense';
 import { BlockSenderDialog, type BlockSenderDialogPrefill } from './BlockSenderDialog';
-import { ContextMenu } from './ContextMenu';
 import { MessageDivider } from './MessageDivider';
 import { MessageItem } from './MessageItem';
+import { ContextMenuEntries } from './menuEntries';
 import {
   buildItems,
   computeDividerInsertIdx,
@@ -71,17 +72,13 @@ interface RowContext {
   // buildMessageMenuItems keys "Re-send" off `onResend != null`, so a
   // non-null wrapper forwarder would offer the item with nothing behind it.
   onResend?: (m: Message) => void;
-  onContextMenu: (m: Message, e: React.MouseEvent) => void;
-  /** True while the right-click menu is open, so rows drop their hover bar. */
+  onViewContact: (key: ContactKey) => void;
+  /** Rows report their right-click menu opening/closing here… */
+  onContextMenuOpenChange: (id: string, open: boolean) => void;
+  /** …so that while one is open, every row drops its hover bar. */
   contextMenuOpen: boolean;
   emptyText: string;
   allowDelete: boolean;
-}
-
-interface MessageMenuState {
-  message: Message;
-  x: number;
-  y: number;
 }
 
 /** How long a search-jump landing keeps its highlight. Matches the
@@ -131,7 +128,15 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
       selected={context.selectedId === m.id}
       flash={context.flashId === m.id}
       onSelect={stale ? undefined : () => context.onSelect(m.id)}
-      onContextMenu={stale ? (e) => e.preventDefault() : (e) => context.onContextMenu(m, e)}
+      onContextMenu={stale ? (e) => e.preventDefault() : undefined}
+      contextMenu={
+        stale
+          ? undefined
+          : {
+              content: <MessageMenuItems message={m} isSelf={isSelf} senderName={senderName} context={context} />,
+              onOpenChange: (open) => context.onContextMenuOpenChange(m.id, open),
+            }
+      }
       onReply={stale ? undefined : context.onReply}
       onReact={stale ? undefined : context.onReact}
       onBlock={stale ? undefined : context.onBlock}
@@ -142,6 +147,30 @@ const ItemRow: ItemContent<Item, RowContext> = ({ data, context }) => {
     />
   );
 };
+
+/** A row's right-click items — mounted only while that row's menu is open. */
+function MessageMenuItems({
+  message,
+  isSelf,
+  senderName,
+  context,
+}: {
+  message: Message;
+  isSelf: boolean;
+  senderName: string;
+  context: RowContext;
+}) {
+  const items = buildMessageMenuItems({
+    message,
+    isSelf,
+    senderName,
+    onResend: context.onResend,
+    onViewContact: context.onViewContact,
+    onBlock: context.onBlock,
+    onDelete: context.allowDelete ? (m) => useStore.getState().setPendingDeleteMessageId(m.id) : undefined,
+  });
+  return <ContextMenuEntries items={items} />;
+}
 
 const EmptyText = ({ text }: { text: string }) => (
   <div className="flex h-full items-center justify-center px-6 text-center text-xs text-cs-text-dim">
@@ -173,7 +202,13 @@ export function MessageList({
   const windowFocused = useStore((s) => s.windowFocused);
   const timeFormat = useStore((s) => s.appSettings.timeFormat);
   const listRef = useRef<VirtuosoMessageListMethods<Item, RowContext>>(null);
-  const [menu, setMenu] = useState<MessageMenuState | null>(null);
+  // The message whose right-click menu is open, if any.
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const handleContextMenuOpenChange = useCallback((id: string, open: boolean) => {
+    // Clear only our own id: with two rows' menus handing over, the old one's
+    // close can land after the new one's open.
+    setMenuOpenId((cur) => (open ? id : cur === id ? null : cur));
+  }, []);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [blockPrefill, setBlockPrefill] = useState<BlockSenderDialogPrefill | null>(null);
 
@@ -199,7 +234,7 @@ export function MessageList({
   // Reset transient state when switching conversations.
   useEffect(() => {
     if (prevKeyRef.current !== conversationKey) {
-      setMenu(null);
+      setMenuOpenId(null);
       setFlashId(null);
       setBlockPrefill(null);
       useStore.getState().setPendingDeleteMessageId(null);
@@ -471,11 +506,6 @@ export function MessageList({
     if (windowFocused) maybeMarkRead();
   }, [windowFocused, maybeMarkRead]);
 
-  const handleContextMenu = (m: Message, e: React.MouseEvent) => {
-    e.preventDefault();
-    setMenu({ message: m, x: e.clientX, y: e.clientY });
-  };
-
   const context: RowContext = {
     conversationKey,
     contactByPk,
@@ -489,8 +519,9 @@ export function MessageList({
     onBlock: setBlockPrefill,
     onMacro,
     onResend,
-    onContextMenu: handleContextMenu,
-    contextMenuOpen: menu != null,
+    onViewContact: setActiveKey,
+    onContextMenuOpenChange: handleContextMenuOpenChange,
+    contextMenuOpen: menuOpenId != null,
     emptyText,
     allowDelete,
   };
@@ -523,32 +554,6 @@ export function MessageList({
           shortSizeAlign="bottom-smooth"
         />
       </VirtuosoMessageListLicense>
-      {menu &&
-        (() => {
-          const sender = menu.message.fromPublicKeyHex ? contactByPk.get(menu.message.fromPublicKeyHex) : undefined;
-          const senderName = sender?.name ?? senderDisplayName(menu.message.fromPublicKeyHex);
-          return (
-            <ContextMenu
-              x={menu.x}
-              y={menu.y}
-              items={buildMessageMenuItems({
-                message: menu.message,
-                isSelf: menu.message.fromPublicKeyHex === undefined,
-                onResend,
-                onViewContact: (key) => setActiveKey(key),
-                onBlock: setBlockPrefill,
-                onDelete: allowDelete
-                  ? (m) => {
-                      setMenu(null);
-                      useStore.getState().setPendingDeleteMessageId(m.id);
-                    }
-                  : undefined,
-                senderName,
-              })}
-              onClose={() => setMenu(null)}
-            />
-          );
-        })()}
       {blockPrefill && <BlockSenderDialog open prefill={blockPrefill} onClose={() => setBlockPrefill(null)} />}
     </div>
   );

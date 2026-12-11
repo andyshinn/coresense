@@ -59,12 +59,19 @@ describe('LeftNav', () => {
     expect(useStore.getState().searchQuery).toBe('');
   });
 
-  it('keeps at most one context menu open, switching between kinds', () => {
+  it('keeps at most one context menu open, switching between kinds', async () => {
     renderNav();
 
     fireEvent.contextMenu(screen.getByText('Public'));
     expect(screen.getByText('Copy name')).toBeTruthy();
+    // Radix arms its outside-pointerdown dismissal on the next tick.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
 
+    // A real right-click: the pointerdown dismisses the open menu, then the
+    // contextmenu opens the new row's.
+    fireEvent.pointerDown(screen.getByText('Alice'), { button: 2 });
     fireEvent.contextMenu(screen.getByText('Alice'));
     expect(screen.getByText('Copy public key')).toBeTruthy();
     expect(screen.queryByText('Copy name')).toBeNull();
@@ -78,6 +85,14 @@ describe('LeftNav', () => {
       fireEvent.click(screen.getByText('Add channel…'));
     });
     expect(useStore.getState().addChannelOpen).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('leaves the Channels row to the native menu while disconnected', () => {
+    useStore.setState({ transportState: 'idle' });
+    renderNav();
+    // Not default-prevented ⇒ Electron's own context menu still gets it.
+    expect(fireEvent.contextMenu(screen.getByText('Channels'))).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
