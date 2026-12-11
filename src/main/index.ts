@@ -53,7 +53,7 @@ import { installStartupTransport } from './transport/select';
 import { startUpdates } from './updates/wiring';
 import { isQuitConfirmed, shouldDeferQuit } from './window/quit';
 import { getMainWindow, setMainWindow } from './window/registry';
-import { flushWindowState, loadWindowState, trackWindow } from './window/state';
+import { prepareMainWindowState } from './window/state';
 
 const SHUTDOWN_BLE_TIMEOUT_MS = 5000;
 // Per server handle (mDNS, HTTP/WS, bridge). Each normally closes at once; the
@@ -355,12 +355,11 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 function createWindow() {
-  const saved = loadWindowState();
+  // Bounds + maximized/fullscreen are persisted by Electron itself
+  // (windowStatePersistence); see window/state.ts for the legacy migration.
+  const windowState = prepareMainWindowState();
   const mainWindow = new BrowserWindow({
-    x: saved.x,
-    y: saved.y,
-    width: saved.width,
-    height: saved.height,
+    ...windowState.options,
     minWidth: 720,
     minHeight: 480,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0c0a06' : '#fbf9f3',
@@ -394,8 +393,7 @@ function createWindow() {
       spellcheck: false,
     },
   });
-  if (saved.maximized) mainWindow.maximize();
-  trackWindow(mainWindow);
+  windowState.afterCreate(mainWindow);
   setMainWindow(mainWindow);
 
   // Broadcast authoritative window focus to the renderer. The notification
@@ -620,9 +618,10 @@ async function shutdown() {
   // Drain any pending block-rule counter increments into the settings
   // write queue so flushSettings() below can await them.
   blockingStore().flushNow();
-  // Drain any in-flight settings / window-state writes before exit so the
-  // user's last UI tweaks survive a quit.
-  await Promise.all([settle('settings flush', flushSettings()), settle('window state flush', flushWindowState())]);
+  // Drain any in-flight settings writes before exit so the user's last UI
+  // tweaks survive a quit. (Window state needs no flush: Electron saves it as
+  // app.exit() destroys the window and commits Local State on shutdown.)
+  await settle('settings flush', flushSettings());
   // Compact the FTS5 index before closing the DB. Cheap on small indexes,
   // worth doing periodically on larger ones to keep query latency low.
   try {
