@@ -102,6 +102,12 @@ const rendererConnected = (): boolean => serverHandle?.hasOpenClients() ?? false
 let bridgeHandle: BridgeHandle | null = null;
 let mdnsHandle: MdnsHandle | null = null;
 
+/** Set just before bootstrap() opens the first window. A Dock click (macOS
+ *  `activate`) while bootstrap is still awaiting must not open the window early:
+ *  the preload's IPC handlers and the server port aren't ready yet, and the
+ *  window's persistence `name` can't be in use twice. */
+let bootstrapped = false;
+
 async function bootstrap() {
   // Initialise API key (logs banner on first run).
   getApiKey();
@@ -221,6 +227,7 @@ async function bootstrap() {
   startNotifications();
   startUpdates();
 
+  bootstrapped = true;
   createWindow();
 }
 
@@ -355,6 +362,11 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 function createWindow() {
+  const existing = getMainWindow();
+  if (existing && !existing.isDestroyed()) {
+    existing.show();
+    return;
+  }
   // Bounds + maximized/fullscreen are persisted by Electron itself
   // (windowStatePersistence); see window/state.ts for the legacy migration.
   const windowState = prepareMainWindowState();
@@ -535,7 +547,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  if (bootstrapped && BrowserWindow.getAllWindows().length === 0) {
     createWindow();
   }
 });

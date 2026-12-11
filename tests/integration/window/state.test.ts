@@ -22,7 +22,19 @@ import { userDataDir } from '../../../src/main/runtime/userData';
 import { MAIN_WINDOW_NAME, prepareMainWindowState } from '../../../src/main/window/state';
 
 const legacyPath = () => join(userDataDir(), 'window-state.json');
+const markerPath = () => join(userDataDir(), 'window-state.migrated');
 const writeLegacy = (v: unknown) => writeFileSync(legacyPath(), JSON.stringify(v), 'utf8');
+/** What Chromium commits to disk once Electron has persisted the window. */
+const writeLocalState = (windowStates: unknown = { main: { left: 0, top: 0, right: 1, bottom: 1 } }) =>
+  writeFileSync(join(userDataDir(), 'Local State'), JSON.stringify({ windowStates }), 'utf8');
+
+/** One app launch: prepare, construct (faked), afterCreate. */
+function launch() {
+  const setup = prepareMainWindowState();
+  const win = fakeWindow();
+  setup.afterCreate(win as never);
+  return { ...setup, win };
+}
 
 function fakeWindow() {
   return { maximize: vi.fn() };
@@ -51,19 +63,75 @@ describe('prepareMainWindowState', () => {
     expect(electron.clearPersistedState).not.toHaveBeenCalled();
   });
 
-  it('seeds the constructor bounds from the legacy file and removes it after create', () => {
+  it('seeds the constructor bounds from the legacy file, keeping it until Local State has the entry', () => {
     writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
     const { options, afterCreate } = prepareMainWindowState();
     expect(options).toMatchObject({ x: 100, y: 80, width: 1300, height: 900 });
     // A legacy file is only ever written by a pre-migration build, so it is the
     // freshest record: drop any Electron entry so the seed isn't overridden.
     expect(electron.clearPersistedState).toHaveBeenCalledWith(MAIN_WINDOW_NAME);
-    // Not removed until the window exists (and so has persisted the seed).
-    expect(existsSync(legacyPath())).toBe(true);
     const win = fakeWindow();
     afterCreate(win as never);
     expect(win.maximize).not.toHaveBeenCalled();
+    // Chromium commits Local State lazily, so the legacy file must survive this
+    // launch; a marker records which content was seeded.
+    expect(existsSync(legacyPath())).toBe(true);
+    expect(existsSync(markerPath())).toBe(true);
+  });
+
+  it('retires the legacy file on the next launch once Local State has the entry', () => {
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: true });
+    launch();
+    writeLocalState();
+    electron.clearPersistedState.mockReset();
+
+    const second = launch();
+    // Electron's own state now wins: no seed, no clear, no re-maximize.
+    expect(second.options.x).toBeUndefined();
+    expect(second.options).toMatchObject({ width: 1100, height: 720 });
+    expect(electron.clearPersistedState).not.toHaveBeenCalled();
+    expect(second.win.maximize).not.toHaveBeenCalled();
     expect(existsSync(legacyPath())).toBe(false);
+    expect(existsSync(markerPath())).toBe(false);
+  });
+
+  it('re-seeds when the first launch was killed before Local State reached disk', () => {
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
+    launch();
+    // No Local State written: the app was force-quit inside Chromium's commit delay.
+    const second = launch();
+    expect(second.options).toMatchObject({ x: 100, y: 80, width: 1300, height: 900 });
+    expect(existsSync(legacyPath())).toBe(true);
+  });
+
+  it('re-seeds when Local State on disk has no entry for the main window', () => {
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
+    launch();
+    writeLocalState({ other: {} });
+    expect(launch().options).toMatchObject({ x: 100, y: 80 });
+  });
+
+  it('does not clear newer Electron state while a migrated legacy file lingers', () => {
+    // e.g. the first retire attempt failed: marker + Local State say migrated.
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
+    launch();
+    writeLocalState();
+    electron.clearPersistedState.mockReset();
+    const second = prepareMainWindowState();
+    expect(electron.clearPersistedState).not.toHaveBeenCalled();
+    expect(second.options.x).toBeUndefined();
+  });
+
+  it('re-seeds from a legacy file rewritten after migration (downgrade then upgrade)', () => {
+    writeLegacy({ x: 100, y: 80, width: 1300, height: 900, maximized: false });
+    launch();
+    writeLocalState();
+    electron.clearPersistedState.mockReset();
+    writeLegacy({ x: 200, y: 150, width: 1000, height: 700, maximized: false });
+    const second = launch();
+    expect(second.options).toMatchObject({ x: 200, y: 150, width: 1000, height: 700 });
+    expect(electron.clearPersistedState).toHaveBeenCalledWith(MAIN_WINDOW_NAME);
+    expect(existsSync(legacyPath())).toBe(true);
   });
 
   it('re-applies a legacy maximized flag after create (Electron then persists it)', () => {
@@ -91,22 +159,19 @@ describe('prepareMainWindowState', () => {
     expect(prepareMainWindowState().options).toMatchObject({ x: -1300, y: 50 });
   });
 
-  it('treats garbage legacy fields as defaults and still retires the file', () => {
+  it('treats garbage legacy fields as defaults', () => {
     writeLegacy({ x: 'nope', y: null, width: 'wide', height: 1e9, maximized: 'yes' });
-    const { options, afterCreate } = prepareMainWindowState();
+    const { options, win } = launch();
     expect(options).toMatchObject({ width: 1100, height: 8000 });
     expect(options.x).toBeUndefined();
-    const win = fakeWindow();
-    afterCreate(win as never);
     expect(win.maximize).not.toHaveBeenCalled();
-    expect(existsSync(legacyPath())).toBe(false);
   });
 
   it('retires a corrupt legacy file without seeding from it', () => {
     writeFileSync(legacyPath(), '{nope', 'utf8');
-    const { options, afterCreate } = prepareMainWindowState();
+    const { options } = launch();
     expect(options).toMatchObject({ width: 1100, height: 720 });
-    afterCreate(fakeWindow() as never);
+    expect(electron.clearPersistedState).not.toHaveBeenCalled();
     expect(existsSync(legacyPath())).toBe(false);
   });
 

@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BrowserWindow, type BrowserWindowConstructorOptions, screen } from 'electron';
 import { errorMessage } from '../../shared/errors';
@@ -14,8 +15,8 @@ import { isPlainObject, readJsonFile } from '../storage/jsonFile';
 // picks the display nearest the saved bounds and fits them into its work area,
 // so multi-monitor and unplugged-display cases are handled there.
 //
-// The only thing left here is a one-shot migration from the file older builds
-// wrote (window-state.json). Electron saves its state at the end of the
+// The only thing left here is a migration from the file older builds wrote
+// (window-state.json). Electron saves its state at the end of the
 // BrowserWindow constructor, using the constructor's x/y/width/height when it
 // has nothing stored, so passing the legacy bounds to the constructor seeds it.
 
@@ -26,6 +27,9 @@ const log = child('window');
 export const MAIN_WINDOW_NAME = 'main';
 
 const LEGACY_FILE = 'window-state.json';
+/** Holds a digest of the legacy file content that was seeded into Electron. */
+const MIGRATION_MARKER = 'window-state.migrated';
+const LOCAL_STATE_FILE = 'Local State';
 const DEFAULTS = { width: 1100, height: 720 };
 
 interface LegacyWindowState {
@@ -52,48 +56,106 @@ function legacyPath(): string {
   return join(userDataDir(), LEGACY_FILE);
 }
 
+function markerPath(): string {
+  return join(userDataDir(), MIGRATION_MARKER);
+}
+
 export function prepareMainWindowState(): MainWindowStateSetup {
   const base = { name: MAIN_WINDOW_NAME, windowStatePersistence: true } as const;
+  // Electron restores its saved state over these when it has one.
+  const defaults: MainWindowStateSetup = { options: { ...base, ...DEFAULTS }, afterCreate: () => {} };
   const path = legacyPath();
-  if (!existsSync(path)) {
-    // Electron restores its saved state over these when it has one.
-    return { options: { ...base, ...DEFAULTS }, afterCreate: () => {} };
+  const raw = readRaw(path);
+  if (raw === undefined) return defaults;
+
+  // Chromium writes Local State lazily (seconds later, or at shutdown), so the
+  // legacy file is only removed on a later launch, once Local State on disk
+  // holds the entry seeded from exactly this file's content. That also makes a
+  // failed removal harmless: the next launch just retries it rather than
+  // re-seeding over newer Electron state.
+  const digest = createHash('sha256').update(raw).digest('hex');
+  if (readMarker() === digest && localStateHasMainWindow()) {
+    retireLegacy(path);
+    return defaults;
   }
 
-  const legacy = readLegacy(path);
-  if (legacy) {
-    // Only a pre-migration build writes the legacy file, so when it exists it
-    // is the freshest record (e.g. after a downgrade and re-upgrade). Drop any
-    // Electron entry so the constructor seed below isn't restored over.
-    try {
-      BrowserWindow.clearPersistedState(MAIN_WINDOW_NAME);
-    } catch (err) {
-      log.warn(`failed to clear persisted window state: ${errorMessage(err)}`);
-    }
+  const legacy = parseLegacy(raw);
+  if (!legacy) {
+    // Corrupt: nothing worth recovering, so no reason to keep it around.
+    retireLegacy(path);
+    return defaults;
   }
-  const seed = legacy ?? { ...DEFAULTS, maximized: false };
+  // Only a pre-migration build writes the legacy file, so a file we haven't
+  // already migrated is the freshest record (e.g. after a downgrade and
+  // re-upgrade). Drop any Electron entry so the constructor seed below isn't
+  // restored over.
+  try {
+    BrowserWindow.clearPersistedState(MAIN_WINDOW_NAME);
+  } catch (err) {
+    log.warn(`failed to clear persisted window state: ${errorMessage(err)}`);
+  }
   return {
-    options: { ...base, x: seed.x, y: seed.y, width: seed.width, height: seed.height },
+    options: { ...base, x: legacy.x, y: legacy.y, width: legacy.width, height: legacy.height },
     afterCreate(window) {
       // The constructor has persisted the seeded normal bounds; maximizing now
       // makes Electron record the maximized flag while keeping those bounds as
       // the restore size.
-      if (seed.maximized) window.maximize();
+      if (legacy.maximized) window.maximize();
       try {
-        rmSync(path, { force: true });
-        rmSync(`${path}.tmp`, { force: true });
-        log.info('migrated window-state.json to Electron window state persistence');
+        writeFileSync(markerPath(), digest, 'utf8');
+        log.info('seeded Electron window state from window-state.json');
       } catch (err) {
-        log.warn(`failed to remove legacy window state: ${errorMessage(err)}`);
+        log.warn(`failed to record window state migration: ${errorMessage(err)}`);
       }
     },
   };
 }
 
-function readLegacy(path: string): LegacyWindowState | undefined {
-  // A corrupt file just means default bounds; nothing to report.
-  const stored = readJsonFile(path, isPlainObject, () => undefined);
-  if (!stored) return undefined;
+function readRaw(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      log.warn(`failed to read legacy window state: ${errorMessage(err)}`);
+    }
+    return undefined;
+  }
+}
+
+function readMarker(): string | undefined {
+  try {
+    return readFileSync(markerPath(), 'utf8').trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether Chromium's Local State file on disk has a persisted entry for the
+ *  main window (`windowStates.<name>`, see electron_constants.h). */
+function localStateHasMainWindow(): boolean {
+  const stored = readJsonFile(join(userDataDir(), LOCAL_STATE_FILE), isPlainObject, () => undefined);
+  const states = stored?.windowStates;
+  return isPlainObject(states) && isPlainObject(states[MAIN_WINDOW_NAME]);
+}
+
+function retireLegacy(path: string): void {
+  try {
+    rmSync(path, { force: true });
+    rmSync(`${path}.tmp`, { force: true });
+    rmSync(markerPath(), { force: true });
+  } catch (err) {
+    log.warn(`failed to remove legacy window state: ${errorMessage(err)}`);
+  }
+}
+
+function parseLegacy(raw: string): LegacyWindowState | undefined {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isPlainObject(stored)) return undefined;
   const width = clampFiniteInt(stored.width, 600, 8000, DEFAULTS.width);
   const height = clampFiniteInt(stored.height, 400, 8000, DEFAULTS.height);
   const x = finite(stored.x);
