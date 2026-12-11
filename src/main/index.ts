@@ -17,7 +17,6 @@ import {
   session,
   type WebContents,
 } from 'electron';
-import started from 'electron-squirrel-startup';
 import { errorMessage } from '../shared/errors';
 import { IPC, type IpcSyncReplies } from '../shared/ipc';
 import { planBridgeBinding } from '../shared/ports';
@@ -43,6 +42,7 @@ import { protocolSession } from './protocol';
 import { openExternal, openExternalIfWeb, revealPath } from './runtime/shell';
 import { buildCsp } from './security/csp';
 import { startServer } from './server';
+import { handleSquirrelEvent } from './squirrel-startup';
 import { flushHolderPersistence, stateHolder } from './state/holder';
 import { closeDb } from './storage/db';
 import { optimizeFts } from './storage/search';
@@ -72,7 +72,7 @@ process.on('unhandledRejection', (reason) => {
   log.error('unhandled rejection', reason);
 });
 
-if (started) {
+if (handleSquirrelEvent()) {
   app.quit();
 }
 

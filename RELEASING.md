@@ -14,7 +14,7 @@ so `package.json` decides what ships:
 
 - **`dependencies`** holds only what the packaged main process `require()`s at
   runtime: the externals listed in `vite.main.config.mts` (`@stoprocent/noble`,
-  `ws`, `electron-squirrel-startup`) and their dependency closure.
+  `ws`) and their dependency closure.
 - **`devDependencies`** holds everything else, including every library Vite
   bundles into `.vite/` (React, Radix, MapLibre, Hono, zod, meshcore-ts, ...).
   A bundled library listed under `dependencies` would ship twice.
