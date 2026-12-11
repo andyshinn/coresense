@@ -59,4 +59,35 @@ describe('MessageItem path stats', () => {
     expect(badgeTexts(container)).toContain('1h');
     expect(badgeTexts(container)).toContain('3b');
   });
+
+  // #59: sent messages have no hop count. Their paths are relay echoes, which
+  // still carry a valid hash mode and drive the ✓×N heard counter.
+  describe('on a message we sent', () => {
+    const echo = (id: string) => ({
+      id,
+      hashMode: 2,
+      finalSnr: 0,
+      hops: [hop('origin'), hop('hop'), hop('hop'), hop('sink')],
+    });
+    const sent: Message = {
+      id: 'm2',
+      key: 'ch:x',
+      body: 'outbound',
+      ts: 0,
+      state: 'heard',
+      meta: { paths: [echo('p1'), echo('p2')], hops: 2 },
+    };
+
+    for (const style of ['rich', 'compact'] as const) {
+      it(`hides the hop badge but keeps hash mode and the heard counter (${style})`, () => {
+        const { container, getByTestId } = render(
+          <MessageItem message={sent} isSelf style={style} senderName="" timeFormat="24h" />,
+        );
+        const badges = badgeTexts(container);
+        expect(badges.some((t) => t?.endsWith('h'))).toBe(false);
+        expect(badges).toContain('2b');
+        expect(getByTestId('message-state').getAttribute('data-heard')).toBe('2');
+      });
+    }
+  });
 });

@@ -9,10 +9,12 @@
 // One definition, imported by both, is the fix — do not re-derive a hop count
 // anywhere else.
 
+import { parseSender } from './sender';
 import type { Message, MessagePath } from './types';
 
 export interface PathStats {
-  /** Relay hop count, or null when unknown. 0 is a valid value (direct). */
+  /** Relay hop count, or null when unknown or not meaningful (a message we
+   *  sent). 0 is a valid value (direct). */
   hops: number | null;
   /** Bytes per hop used in the path encoding (1/2/3), or null when unknown. */
   hashMode: number | null;
@@ -33,11 +35,19 @@ export function relayHopCount(path: MessagePath): number {
  * without a correlated mesh observation; meshcore-ts sets it from path_len on
  * flood arrivals (DMs, and channel messages since 0.11.0). A direct-routed
  * arrival (`meta.direct`) has no count, so it reads as unknown.
+ *
+ * A message we sent has no hop count at all (#59): it left our radio, so it
+ * never travelled a route TO us. Its `meta.paths` are relay echoes — a
+ * repeater's rebroadcast heard back — whose relay count says how far the echo
+ * came, not how far the message went. `hops` is null for it; the echo's hash
+ * mode is still a true property of the packet and is kept, and the ✓×N heard
+ * counter reads `meta.paths.length`, not this.
  */
 export function firstPathStats(message: Message): PathStats {
+  const isSelf = parseSender(message.fromPublicKeyHex).kind === 'self';
   const path = message.meta?.paths?.[0];
   if (path) {
-    return { hops: relayHopCount(path), hashMode: path.hashMode };
+    return { hops: isSelf ? null : relayHopCount(path), hashMode: path.hashMode };
   }
-  return { hops: message.meta?.hops ?? null, hashMode: null };
+  return { hops: isSelf ? null : (message.meta?.hops ?? null), hashMode: null };
 }
