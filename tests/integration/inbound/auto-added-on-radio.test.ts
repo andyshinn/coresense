@@ -61,6 +61,36 @@ describe('a contact the radio auto-added lands on-radio immediately', () => {
   });
 });
 
+describe('a PUSH_ADVERT is a live reception (#45)', () => {
+  it('stamps last heard on a contact the radio has just auto-added', async () => {
+    const { receive } = makeTestSession();
+    const before = Date.now();
+
+    receive(pushAdvert(ADDED));
+    await settleRefresh();
+    receive(contactSyncFrame(ADDED, 'Auto Added'));
+
+    // 0x80 is the ONLY frame the firmware sends for an auto-added node, so if
+    // it does not stamp last_heard_ms the column never moves in auto-add mode.
+    expect(discoveredStore.get(ADDED)?.last_heard_ms).toBeGreaterThanOrEqual(before);
+  });
+
+  it('advances last heard when a stored contact advertises again', async () => {
+    const { receive } = makeTestSession();
+    receive(contactSyncFrame(ADDED, 'Known'));
+    // A GET_CONTACTS listing is not a reception.
+    const afterSync = discoveredStore.get(ADDED)?.last_heard_ms;
+    const before = Date.now();
+
+    receive(pushAdvert(ADDED));
+    await settleRefresh();
+    receive(contactSyncFrame(ADDED, 'Known'));
+
+    expect(afterSync).toBe(0);
+    expect(discoveredStore.get(ADDED)?.last_heard_ms).toBeGreaterThanOrEqual(before);
+  });
+});
+
 describe('a contact the radio refused (PUSH_NEW_ADVERT)', () => {
   it('stays off-radio but still counts as heard', () => {
     const { receive } = makeTestSession();

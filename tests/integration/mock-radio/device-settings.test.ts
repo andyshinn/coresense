@@ -171,6 +171,21 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
       });
     });
 
+    test('saving telemetry or share-position leaves the radio in manual-add mode (#45)', async ({ world }) => {
+      const radio = world.radio({ id: 'manual', name: 'Manual', prefs: { manualAddContacts: 1 } });
+      const app = await connectApp(radio.connectInProcess());
+
+      const policy = await app.settle(app.put('/api/device/telemetry-policy', { base: 2 }));
+      const identity = await app.settle(app.put('/api/device/identity', { sharePositionInAdvert: true }));
+
+      // Byte 1 of SET_OTHER_PARAMS is the radio's auto-add master switch. Both
+      // saves send that frame, and once forced it to 0 (auto-add everything).
+      expect([policy.status, identity.status]).toEqual([200, 200]);
+      expect(radio).toHaveReceivedCommand('SET_OTHER_PARAMS');
+      expect(radio.state.prefs.manualAddContacts).toBe(1);
+      expect(stateHolder().getAutoAddConfig()).toMatchObject({ mode: 'selected', manualAddContacts: 1 });
+    });
+
     test('a partial telemetry-policy change keeps the fields it did not name', async ({ radio, transport }) => {
       const app = await connectApp(transport);
       await app.settle(app.put('/api/device/telemetry-policy', { base: 2, env: 1 }));
