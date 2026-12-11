@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const app = vi.hoisted(() => ({ quit: vi.fn() }));
 const spawn = vi.hoisted(() => vi.fn());
+const logError = vi.hoisted(() => vi.fn());
 
 vi.mock('electron', () => ({ app }));
 vi.mock('node:child_process', () => ({ spawn }));
+vi.mock('../../../src/main/log', () => ({ log: { error: logError } }));
 
 import { handleSquirrelEvent } from '../../../src/main/squirrel-startup';
 
@@ -16,6 +18,7 @@ const updateExe = path.resolve(path.dirname(process.execPath), '..', 'Update.exe
 let child: EventEmitter;
 beforeEach(() => {
   app.quit.mockReset();
+  logError.mockReset();
   child = new EventEmitter();
   spawn.mockReset().mockReturnValue(child);
 });
@@ -48,13 +51,11 @@ describe('handleSquirrelEvent', () => {
   });
 
   it('quits once when Update.exe cannot be spawned', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(handleSquirrelEvent('win32', ['exe', '--squirrel-install'])).toBe(true);
     child.emit('error', new Error('ENOENT'));
     child.emit('close');
     expect(app.quit).toHaveBeenCalledOnce();
-    expect(consoleError).toHaveBeenCalledOnce();
-    consoleError.mockRestore();
+    expect(logError).toHaveBeenCalledOnce();
   });
 
   it('quits immediately when obsolete', () => {
