@@ -3,6 +3,7 @@ import { expect } from '@andyshinn/meshcore-mock-radio/vitest';
 import { describe } from 'vitest';
 import { stateHolder } from '../../../src/main/state/holder';
 import { discoveredStore } from '../../../src/main/storage/discoveredContacts';
+import { captureBus } from '../../support/bus';
 import {
   connectApp,
   DEFAULT_LINK,
@@ -234,11 +235,16 @@ describe.each(PROFILES)('contacts on a mock radio (%s)', (profile) => {
       const dave = world.companion({ name: 'Dave' });
       const relay = world.repeater({ name: 'Relay' });
       const app = await connectApp(transport);
+      // What an already-open window receives. A row that only reaches the REST
+      // snapshot still leaves the Contact Manager stale until a reload.
+      const liveContacts = captureBus('contacts');
+      const liveDiscovered = captureBus('discovered');
       const before = Date.now();
 
       radio.hears(dave, { via: [relay] });
       await app.advance(3_000);
       const pool = (await app.get('/api/discovered-contacts')).body as Array<Record<string, unknown>>;
+      const pushedDave = liveDiscovered.last()?.find((d) => d.key === keyOf(dave));
 
       // The firmware announces an auto-added node with the 33-byte PUSH_ADVERT,
       // not PUSH_NEW_ADVERT (that one means "refused"), so this is the frame
@@ -256,6 +262,13 @@ describe.each(PROFILES)('contacts on a mock radio (%s)', (profile) => {
         }),
       ]);
       expect(pool[0].lastHeardMs).toBeGreaterThanOrEqual(before);
+      expect(liveContacts.last()?.map((c) => c.name)).toEqual(['Dave']);
+      expect(pushedDave).toMatchObject({
+        onRadio: true,
+        lastHeardMs: pool[0].lastHeardMs,
+        observedHops: 1,
+        observedPathHex: toHex(relay.publicKey).slice(0, 2),
+      });
     });
 
     test('in manual-add mode a new node is only discovered until it is added, then it can be messaged', async ({

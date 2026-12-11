@@ -75,19 +75,32 @@ describe('a PUSH_ADVERT is a live reception (#45)', () => {
     expect(discoveredStore.get(ADDED)?.last_heard_ms).toBeGreaterThanOrEqual(before);
   });
 
-  it('advances last heard when a stored contact advertises again', async () => {
-    const { receive } = makeTestSession();
-    receive(contactSyncFrame(ADDED, 'Known'));
+  it('advances last heard when a stored contact advertises again, even with an old advert clock', async () => {
+    const { receive, sentWithCode } = makeTestSession();
+    // The node's own advert clock says a year ago. It is the sender's claim,
+    // not a reception time, and must not stand in for one.
+    const OLD_ADVERT_UNIX = Math.floor(Date.now() / 1000) - 365 * 24 * 3600;
+    receive(contactSyncFrame(ADDED, 'Known', { lastAdvertUnix: OLD_ADVERT_UNIX }));
     // A GET_CONTACTS listing is not a reception.
     const afterSync = discoveredStore.get(ADDED)?.last_heard_ms;
+    const lookupsBefore = sentWithCode(Protocol.CMD.GET_CONTACT_BY_KEY).length;
     const before = Date.now();
 
     receive(pushAdvert(ADDED));
     await settleRefresh();
-    receive(contactSyncFrame(ADDED, 'Known'));
+    // The refresh lookup is what the reply below answers; without it the
+    // record would be read as an unrelated frame.
+    expect(sentWithCode(Protocol.CMD.GET_CONTACT_BY_KEY).length).toBe(lookupsBefore + 1);
+    receive(contactSyncFrame(ADDED, 'Known', { lastAdvertUnix: OLD_ADVERT_UNIX }));
 
     expect(afterSync).toBe(0);
     expect(discoveredStore.get(ADDED)?.last_heard_ms).toBeGreaterThanOrEqual(before);
+    // The library once stamped lastSeenMs on the push and then overwrote it
+    // with the sender's clock when the lookup reply landed ~50 ms later.
+    const contact = stateHolder()
+      .getContacts()
+      .find((c) => c.publicKeyHex === ADDED);
+    expect(contact?.lastSeenMs).toBeGreaterThanOrEqual(before);
   });
 });
 

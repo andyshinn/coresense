@@ -174,15 +174,24 @@ describe.each(PROFILES)('device settings on a mock radio (%s)', (profile) => {
     test('saving telemetry or share-position leaves the radio in manual-add mode (#45)', async ({ world }) => {
       const radio = world.radio({ id: 'manual', name: 'Manual', prefs: { manualAddContacts: 1 } });
       const app = await connectApp(radio.connectInProcess());
-
-      const policy = await app.settle(app.put('/api/device/telemetry-policy', { base: 2 }));
-      const identity = await app.settle(app.put('/api/device/identity', { sharePositionInAdvert: true }));
+      const otherParams = () => radio.frames.filter((f) => f.kind === 'command' && f.type === 'SET_OTHER_PARAMS').length;
 
       // Byte 1 of SET_OTHER_PARAMS is the radio's auto-add master switch. Both
       // saves send that frame, and once forced it to 0 (auto-add everything).
+      // Each save is checked on its own, so one frame cannot cover both.
+      const sent0 = otherParams();
+      const policy = await app.settle(app.put('/api/device/telemetry-policy', { base: 2 }));
+      const afterPolicy = { sent: otherParams() - sent0, manual: radio.state.prefs.manualAddContacts };
+      const sent1 = otherParams();
+      const identity = await app.settle(app.put('/api/device/identity', { sharePositionInAdvert: true }));
+      const afterIdentity = { sent: otherParams() - sent1, manual: radio.state.prefs.manualAddContacts };
+
       expect([policy.status, identity.status]).toEqual([200, 200]);
-      expect(radio).toHaveReceivedCommand('SET_OTHER_PARAMS');
-      expect(radio.state.prefs.manualAddContacts).toBe(1);
+      expect(afterPolicy).toEqual({ sent: 1, manual: 1 });
+      expect(afterIdentity).toEqual({ sent: 1, manual: 1 });
+      // Each frame also did the job it was sent for.
+      expect(radio.state.prefs.telemetryModes.base).toBe(2);
+      expect(radio.state.prefs.advertLocPolicy).toBe(1);
       expect(stateHolder().getAutoAddConfig()).toMatchObject({ mode: 'selected', manualAddContacts: 1 });
     });
 
