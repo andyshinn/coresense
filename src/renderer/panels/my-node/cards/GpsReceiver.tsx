@@ -12,6 +12,7 @@ import {
   preGateGpsReceiver,
   viewForError,
 } from '../../../features/gps/receiver';
+import { useValueDraft } from '../../../hooks/useValueDraft';
 import { type ApiClient, api } from '../../../lib/api';
 import { notify } from '../../../lib/notify';
 import { useStore } from '../../../lib/store';
@@ -32,8 +33,7 @@ function SecondsSetting({
   disabled: boolean;
   onSet: (seconds: number) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [draft, setDraft] = useValueDraft(value);
   const valid = Number.isInteger(draft) && draft >= 0 && draft <= max;
   return (
     <div className="flex items-center justify-between gap-3 text-xs">
