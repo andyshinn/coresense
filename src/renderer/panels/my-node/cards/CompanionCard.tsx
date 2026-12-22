@@ -1,5 +1,5 @@
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import {
   type CompanionSetting,
   type CompanionSettingPatch,
@@ -12,6 +12,7 @@ import { errorMessage } from '../../../../shared/errors';
 import { Button } from '../../../components/ui/button';
 import { Switch } from '../../../components/ui/switch';
 import { useCompanionSettings } from '../../../features/my-node/useCompanionSettings';
+import { useValueDraft } from '../../../hooks/useValueDraft';
 import { useApiClient } from '../../../lib/apiClientContext';
 import { notify } from '../../../lib/notify';
 import { useStore } from '../../../lib/store';
@@ -82,8 +83,7 @@ function DraftField({
   extra?: ReactNode;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [draft, setDraft] = useValueDraft(value);
   const dirty = draft !== value;
   const invalid = dirty ? validate(draft) : null;
   return (
