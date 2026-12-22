@@ -58,6 +58,8 @@ const osxNotarize =
     : undefined;
 
 const config: ForgeConfig = {
+  // Plain log output for `pnpm start` instead of the tabbed terminal UI.
+  logger: { interactive: false },
   packagerConfig: {
     asar: true,
     // No executableName override: the binary keeps the branded productName
