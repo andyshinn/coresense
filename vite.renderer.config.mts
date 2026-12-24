@@ -21,7 +21,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src/renderer'),
+      '@': path.resolve(import.meta.dirname, 'src/renderer'),
     },
   },
   // Electron 44 ships a newer Chromium, so target chrome134 (Electron 35's) as

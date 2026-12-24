@@ -8,15 +8,15 @@ import { defineConfig } from 'vitest/config';
 // (e.g. the Hono API routes) fails to resolve them. Alias both to a static
 // stub for every project.
 const buildInfoAlias = {
-  '~build/git': path.resolve(__dirname, 'tests/support/build-info-stub.ts'),
-  '~build/package': path.resolve(__dirname, 'tests/support/build-info-stub.ts'),
+  '~build/git': path.resolve(import.meta.dirname, 'tests/support/build-info-stub.ts'),
+  '~build/package': path.resolve(import.meta.dirname, 'tests/support/build-info-stub.ts'),
 };
 
 // Every project resolves `@` to the renderer, as vite.renderer.config.mts and
 // tsconfig's `paths` do, plus the build-info stubs above.
 const sharedResolve = {
   alias: {
-    '@': path.resolve(__dirname, 'src/renderer'),
+    '@': path.resolve(import.meta.dirname, 'src/renderer'),
     ...buildInfoAlias,
   },
 };
