@@ -30,7 +30,7 @@
     "forge.config.ts",
     "forge.env.d.ts",
     "vite.*.config.mts",
-    "vitest.config.ts",
+    "vitest.config.mts",
     "playwright.config.ts"
   ]
 }
