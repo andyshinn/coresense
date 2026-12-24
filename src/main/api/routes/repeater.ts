@@ -7,6 +7,7 @@ import type {
   RepeaterLoginResponse,
   RepeaterNeighboursResponse,
   RepeaterOwnerResponse,
+  RepeaterSavedPasswordResponse,
   RepeaterSessionResponse,
   RepeaterTraceResponse,
 } from '../../../shared/api/contract';
@@ -19,7 +20,15 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { adminSessions } from '../../bridge/adminSession';
 import { bus } from '../../events/bus';
+import { child } from '../../log';
 import { protocolSession } from '../../protocol';
+import {
+  forgetPassword,
+  getSavedPassword,
+  hasSavedPassword,
+  savedPasswordsAvailable,
+  savePassword,
+} from '../../repeater-admin/savedPasswords';
 import { noteHeard } from '../../state/contactSync';
 import {
   type MeshLockHolder,
@@ -32,6 +41,8 @@ import {
 import { noteRepeaterLogin } from '../../telemetry/subscriptions';
 import { readJson } from '../body';
 import { fail503 } from '../errors';
+
+const log = child('repeater-routes');
 
 /** How long a status request holds the mesh lock while its reply is out. The
  *  library doesn't surface RESP_SENT's estimated timeout for status requests,
@@ -116,13 +127,43 @@ export function registerRepeaterRoutes(api: Hono): void {
   api.post('/api/repeater/:key/login', async (c) => {
     const key = c.req.param('key');
     const body = await readJson(c, repeaterLoginBodySchema);
+    let password: string;
+    let passwordSaved: boolean | undefined;
+    if ('useSaved' in body) {
+      const saved = await getSavedPassword(key);
+      if (saved === null) {
+        return c.json(
+          { error: 'No password is saved for this node', code: 'no_saved_password' } satisfies ApiErrorBody,
+          404,
+        );
+      }
+      password = saved;
+    } else {
+      password = body.password;
+      // Saved on submit, whatever the login's outcome (a wrong password just
+      // times out, so there's no reliable "it worked" to wait for).
+      if (body.remember && password) {
+        try {
+          await savePassword(key, password);
+          passwordSaved = true;
+        } catch (err) {
+          log.warn(`could not save the password for ${key}: ${errorMessage(err)}`);
+          passwordSaved = false;
+        }
+      }
+    }
     return underMeshLock(c, 'login', key, async () => {
       try {
-        const result = await protocolSession().repeaterLogin(key, body.password);
+        const result = await protocolSession().repeaterLogin(key, password);
         // Restores the node's live telemetry, if wanted; it queues for the
         // mesh lock this login still holds.
         noteRepeaterLogin(key);
-        return c.json({ ok: true, session: adminSessions.getSession(key), login: result } satisfies RepeaterLoginResponse);
+        return c.json({
+          ok: true,
+          session: adminSessions.getSession(key),
+          login: result,
+          ...(passwordSaved === undefined ? {} : { passwordSaved }),
+        } satisfies RepeaterLoginResponse);
       } catch (err) {
         // The companion matches a login reply by key prefix alone, so the
         // node's telemetry push (or its reply to a SUBSCRIBE) took its place.
@@ -138,6 +179,24 @@ export function registerRepeaterRoutes(api: Hono): void {
         return fail503(c, err);
       }
     });
+  });
+
+  // Remembered login password. Only presence is ever answered; the plaintext
+  // stays in main (repeater-admin/savedPasswords.ts).
+  api.get('/api/repeater/:key/saved-password', async (c) => {
+    const key = c.req.param('key');
+    const [saved, available] = await Promise.all([hasSavedPassword(key), savedPasswordsAvailable()]);
+    return c.json({ saved, available } satisfies RepeaterSavedPasswordResponse);
+  });
+
+  api.delete('/api/repeater/:key/saved-password', async (c) => {
+    const key = c.req.param('key');
+    try {
+      await forgetPassword(key);
+    } catch (err) {
+      return fail503(c, err);
+    }
+    return c.json({ saved: false, available: await savedPasswordsAvailable() } satisfies RepeaterSavedPasswordResponse);
   });
 
   api.post('/api/repeater/:key/logout', async (c) => {

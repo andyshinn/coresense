@@ -12,6 +12,7 @@ const requestTelemetry = vi.fn();
 const repeaterOwner = vi.fn(async () => ({ ok: true, info: { firmwareVersion: 'FW', nodeName: 'n', ownerInfo: 'o' } }));
 vi.mock('../../src/renderer/lib/api', () => ({
   api: {
+    repeaterSavedPassword: vi.fn(async () => ({ saved: false, available: false })),
     repeaterSession: vi.fn(async () => ({ session: null })),
     listTelemetry: (...a: unknown[]) => listTelemetry(...(a as [])),
     requestTelemetry: (...a: unknown[]) => requestTelemetry(...a),

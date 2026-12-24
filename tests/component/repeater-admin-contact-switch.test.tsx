@@ -17,6 +17,7 @@ vi.mock('../../src/renderer/lib/notify', () => import('../support/notifyMock'));
 // so a stale render is unambiguous: "A-FW" must never appear while viewing B.
 vi.mock('../../src/renderer/lib/api', () => ({
   api: {
+    repeaterSavedPassword: vi.fn(async () => ({ saved: false, available: false })),
     repeaterSession: vi.fn(async () => ({ session: null })),
     repeaterOwner: vi.fn(async (_c: unknown, key: string) => ({
       ok: true,

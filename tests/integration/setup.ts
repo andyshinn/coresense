@@ -1,6 +1,7 @@
 import { afterEach, beforeEach } from 'vitest';
 import { resetRadioSettingsWatch } from '../../src/main/device/radioSettingsWatch';
 import { bus } from '../../src/main/events/bus';
+import { resetSavedPasswordsCache } from '../../src/main/repeater-admin/savedPasswords';
 import { setAppInfo } from '../../src/main/runtime/appInfo';
 import { setAppLifecycle } from '../../src/main/runtime/appLifecycle';
 import { setSecretStore } from '../../src/main/runtime/secretStore';
@@ -16,6 +17,7 @@ beforeEach(() => {
   setAppInfo({ isPackaged: false, appPath: process.cwd() });
   setAppLifecycle(spyLifecycle());
   setSecretStore(memorySecretStore());
+  resetSavedPasswordsCache();
 });
 
 afterEach(async () => {

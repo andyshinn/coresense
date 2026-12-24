@@ -30,6 +30,7 @@ import type {
   RepeaterNeighboursRequest,
   RepeaterNeighboursResponse,
   RepeaterOwnerResponse,
+  RepeaterSavedPasswordResponse,
   RepeaterSessionResponse,
   RepeaterTraceRequest,
   RepeaterTraceResponse,
@@ -248,8 +249,19 @@ export const api = {
   sendAdvert: (c: ApiClient, flood = true) => post<OkResponse>(c, '/api/transport/advert', { flood }),
   repeaterStatus: (c: ApiClient, key: string) => repeaterPost<OkResponse>(c, key, 'status'),
   repeaterSession: (c: ApiClient, key: string) => get<RepeaterSessionResponse>(c, apiPath`/api/repeater/${key}/session`),
-  repeaterLogin: (c: ApiClient, key: string, password: string) =>
-    repeaterPost<RepeaterLoginResponse>(c, key, 'login', { password }),
+  /** `password: null` logs in with the password saved in main; `remember`
+   *  saves a typed one. */
+  repeaterLogin: (c: ApiClient, key: string, password: string | null, opts: { remember?: boolean } = {}) =>
+    repeaterPost<RepeaterLoginResponse>(
+      c,
+      key,
+      'login',
+      password === null ? { useSaved: true } : { password, ...(opts.remember ? { remember: true } : {}) },
+    ),
+  repeaterSavedPassword: (c: ApiClient, key: string) =>
+    get<RepeaterSavedPasswordResponse>(c, apiPath`/api/repeater/${key}/saved-password`),
+  forgetRepeaterPassword: (c: ApiClient, key: string) =>
+    del<RepeaterSavedPasswordResponse>(c, apiPath`/api/repeater/${key}/saved-password`),
   setContactPath: (c: ApiClient, key: string, body: ContactPathRequest) =>
     put<OkResponse>(c, apiPath`/api/contacts/${key}/path`, body),
   resetContactPath: (c: ApiClient, key: string) => del<OkResponse>(c, apiPath`/api/contacts/${key}/path`),

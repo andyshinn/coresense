@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 // LoginTab imports notify + api at module scope; stub both so mounting is inert.
 vi.mock('../../src/renderer/lib/notify', () => import('../support/notifyMock'));
 vi.mock('../../src/renderer/lib/api', () => ({
-  api: { repeaterLogin: vi.fn() },
+  api: { repeaterLogin: vi.fn(), repeaterSavedPassword: vi.fn(async () => ({ saved: false, available: false })) },
 }));
 
 import { LoginTab } from '../../src/renderer/panels/repeater-admin/LoginTab';
