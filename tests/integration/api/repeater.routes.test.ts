@@ -5,6 +5,8 @@ import { type AdminSessionState, adminSessions } from '../../../src/main/bridge/
 import { emit } from '../../../src/main/events/bus';
 import { protocolSession } from '../../../src/main/protocol';
 import type { SessionAdapter } from '../../../src/main/protocol/sessionAdapter';
+import { getSavedPassword, savePassword } from '../../../src/main/repeater-admin/savedPasswords';
+import { setSecretStore } from '../../../src/main/runtime/secretStore';
 import { stateHolder } from '../../../src/main/state/holder';
 import { meshLockHolder, resetMeshLock, tryAcquireMeshLock } from '../../../src/main/telemetry/meshLock';
 import {
@@ -21,6 +23,7 @@ import type {
   RepeaterLoginResponse,
   RepeaterNeighboursResponse,
   RepeaterOwnerResponse,
+  RepeaterSavedPasswordResponse,
   RepeaterSessionResponse,
 } from '../../../src/shared/api/contract';
 import type { Contact } from '../../../src/shared/types';
@@ -125,6 +128,109 @@ describe('POST /api/repeater/:key/login', () => {
     expect(res.status).toBe(503);
     expect((await res.json()) as ApiErrorBody).toEqual({ error: 'login timed out' });
     expect(adminSessions.getSession(KEY)).toBeNull();
+  });
+});
+
+describe('saved repeater password', () => {
+  const savedOverHttp = async () =>
+    (await (await testRoutes().request(`${BASE}/saved-password`)).json()) as RepeaterSavedPasswordResponse;
+
+  it('remember saves the typed password on submit and reports it', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+
+    const res = await post(`${BASE}/login`, json('POST', { password: 'hunter2', remember: true }));
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as RepeaterLoginResponse).passwordSaved).toBe(true);
+    expect(await getSavedPassword(KEY)).toBe('hunter2');
+    expect(await savedOverHttp()).toEqual({ saved: true, available: true });
+  });
+
+  it('keeps the remembered password when the login itself fails', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockRejectedValue(new Error('login timed out'));
+
+    const res = await post(`${BASE}/login`, json('POST', { password: 'typo', remember: true }));
+
+    expect(res.status).toBe(503);
+    expect(await getSavedPassword(KEY)).toBe('typo');
+  });
+
+  it('does not save without remember, nor a blank password', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+
+    const plain = await post(`${BASE}/login`, json('POST', { password: 'hunter2' }));
+    expect(((await plain.json()) as RepeaterLoginResponse).passwordSaved).toBeUndefined();
+    await post(`${BASE}/login`, json('POST', { password: '', remember: true }));
+
+    expect(await savedOverHttp()).toEqual({ saved: false, available: true });
+  });
+
+  it('useSaved logs in with the saved password', async () => {
+    await savePassword(KEY, 'hunter2');
+    const lib = realAdapter();
+    const login = vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+
+    const res = await post(`${BASE}/login`, json('POST', { useSaved: true }));
+
+    expect(res.status).toBe(200);
+    expect(login).toHaveBeenCalledWith(KEY, 'hunter2');
+  });
+
+  it('useSaved without a saved password answers 404 and sends nothing', async () => {
+    const lib = realAdapter();
+    const login = vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+
+    const res = await post(`${BASE}/login`, json('POST', { useSaved: true }));
+
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as ApiErrorBody).code).toBe('no_saved_password');
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it('still logs in, reporting passwordSaved: false, when OS encryption is unavailable', async () => {
+    setSecretStore({
+      available: async () => false,
+      encryptString: async () => {
+        throw new Error('unreachable');
+      },
+      decryptString: async () => {
+        throw new Error('unreachable');
+      },
+    });
+    const lib = realAdapter();
+    const login = vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+
+    const res = await post(`${BASE}/login`, json('POST', { password: 'hunter2', remember: true }));
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as RepeaterLoginResponse).passwordSaved).toBe(false);
+    expect(login).toHaveBeenCalledWith(KEY, 'hunter2');
+    expect(await savedOverHttp()).toEqual({ saved: false, available: false });
+  });
+
+  it('DELETE forgets it', async () => {
+    await savePassword(KEY, 'hunter2');
+
+    const res = await testRoutes().request(`${BASE}/saved-password`, { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()) as RepeaterSavedPasswordResponse).toEqual({ saved: false, available: true });
+    expect(await getSavedPassword(KEY)).toBeNull();
+  });
+
+  it('never returns the plaintext', async () => {
+    const lib = realAdapter();
+    vi.spyOn(lib, 'repeaterLogin').mockResolvedValue(LOGIN);
+    const bodies = [
+      await (await post(`${BASE}/login`, json('POST', { password: 'hunter2', remember: true }))).text(),
+      await (await post(`${BASE}/login`, json('POST', { useSaved: true }))).text(),
+      await (await testRoutes().request(`${BASE}/saved-password`)).text(),
+      await (await testRoutes().request(`${BASE}/session`)).text(),
+    ];
+    for (const b of bodies) expect(b).not.toContain('hunter2');
   });
 });
 

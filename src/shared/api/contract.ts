@@ -26,6 +26,7 @@ import type {
   newMacroBodySchema,
   radioPatchBodySchema,
   radioSettingsBodySchema,
+  repeaterLoginBodySchema,
   repeaterNeighboursBodySchema,
   repeaterTraceBodySchema,
 } from './schemas';
@@ -89,7 +90,9 @@ export type ApiErrorCode =
   | 'not_subscribable'
   /** A login was answered by the node's telemetry push or subscription reply
    *  instead of its login reply (409); log in again. */
-  | 'telemetry_push_as_login';
+  | 'telemetry_push_as_login'
+  /** A login asked for the saved password of a node that has none (404). */
+  | 'no_saved_password';
 
 export interface ApiErrorBody {
   error: string;
@@ -208,12 +211,27 @@ export interface RepeaterSessionResponse {
   session: RepeaterAdminSession | null;
 }
 
+/** POST /api/repeater/:key/login. `remember` saves a non-blank `password`
+ *  (OS-encrypted, in main) before the login goes out; `useSaved` logs in with
+ *  the password saved earlier. */
+export type RepeaterLoginBody = z.infer<typeof repeaterLoginBodySchema>;
+
 export interface RepeaterLoginResponse extends OkResponse {
   session: RepeaterAdminSession | null;
   login: RepeaterLoginResult & {
     mode: 'local' | 'remote';
     effective: 'direct' | 'flood' | 'path';
   };
+  /** Set only when the body asked to `remember`: whether the save worked. */
+  passwordSaved?: boolean;
+}
+
+/** GET / DELETE /api/repeater/:key/saved-password. Never carries the password. */
+export interface RepeaterSavedPasswordResponse {
+  /** A password is saved for this node. */
+  saved: boolean;
+  /** OS encryption is available, so "Remember" can work. */
+  available: boolean;
 }
 
 export interface RepeaterAclResponse extends OkResponse {

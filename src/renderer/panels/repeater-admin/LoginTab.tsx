@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { RepeaterSavedPasswordResponse } from '../../../shared/api/contract';
 import { formatHops } from '../../../shared/contacts/discovered';
 import { adminNodeKind, BLANK_LOGIN, describeAccess } from '../../../shared/repeater-admin/access';
 import type { Contact, RepeaterAdminSession } from '../../../shared/types';
@@ -41,11 +42,41 @@ function deriveLoginLabel(contact: Contact, blank: boolean): string {
 export function LoginTab({ contact, session, onSession }: Props) {
   const client = useApiClient();
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
+  // Whether main holds a saved password for this node (never the password
+  // itself) and whether OS encryption is there to save one. Null until known.
+  const [saved, setSaved] = useState<RepeaterSavedPasswordResponse | null>(null);
+  const locked = saved?.saved === true;
   // A telemetry request holds the radio; a login now would kill its reply.
   const radioBusy = useRadioBusy();
+
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    api.repeaterSavedPassword(client, contact.key).then(
+      (res) => live && setSaved(res),
+      () => live && setSaved(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, contact.key]);
+
   const [login, busy] = useBusyAction(async () => {
     if (!client || radioBusy) return;
-    const result = await api.repeaterLogin(client, contact.key, password);
+    const saving = !locked && remember && password.length > 0;
+    let result: Awaited<ReturnType<typeof api.repeaterLogin>>;
+    try {
+      result = await api.repeaterLogin(client, contact.key, locked ? null : password, { remember: saving });
+    } finally {
+      // The password is saved on submit, even when the login itself fails.
+      if (saving) {
+        setPassword('');
+        setRemember(false);
+        void api.repeaterSavedPassword(client, contact.key).then(setSaved, () => {});
+      }
+    }
+    if (result.passwordSaved === false) notify.error('Could not save the password: OS encryption is unavailable');
     onSession(result.session);
     const via =
       result.login.effective === 'direct'
@@ -57,6 +88,11 @@ export function LoginTab({ contact, session, onSession }: Props) {
     notify.success(`Logged in as ${ACL_ROLE_LABEL[role]} · ${via}`);
     setPassword('');
   }, 'Login');
+
+  const [forget, forgetting] = useBusyAction(async () => {
+    if (!client) return;
+    setSaved(await api.forgetRepeaterPassword(client, contact.key));
+  }, 'Forget password');
 
   const kind = adminNodeKind(contact.kind);
   const access = session && kind ? describeAccess(kind, session.role) : [];
@@ -122,11 +158,39 @@ export function LoginTab({ contact, session, onSession }: Props) {
 
         <input
           type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={BLANK_LOGIN[adminNodeKind(contact.kind) ?? 'repeater'].placeholder}
-          className="rounded border border-cs-border bg-cs-bg-2 px-2 py-1 font-mono text-[12px] text-cs-text"
+          aria-label="Password"
+          value={locked ? '' : password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (!e.target.value) setRemember(false);
+          }}
+          disabled={locked}
+          placeholder={locked ? 'Password saved' : BLANK_LOGIN[adminNodeKind(contact.kind) ?? 'repeater'].placeholder}
+          className="rounded border border-cs-border bg-cs-bg-2 px-2 py-1 font-mono text-[12px] text-cs-text disabled:cursor-not-allowed disabled:opacity-60"
         />
+
+        {locked ? (
+          <button
+            type="button"
+            onClick={() => void forget()}
+            disabled={!client || forgetting || busy}
+            className="self-start text-[11px] text-cs-text-muted underline hover:text-cs-text disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Forget saved password
+          </button>
+        ) : (
+          saved?.available && (
+            <label className="flex items-center gap-1.5 self-start text-[11px] text-cs-text-muted">
+              <input
+                type="checkbox"
+                checked={remember}
+                disabled={password.length === 0}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              Remember password
+            </label>
+          )
+        )}
 
         <button
           type="submit"
@@ -134,7 +198,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
           title={radioBusy ? RADIO_BUSY_HINT : undefined}
           className="self-start rounded border border-cs-border bg-cs-accent-soft/30 px-3 py-1 text-[12px] text-cs-text transition-colors hover:bg-cs-accent-soft/50 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {busy ? 'Logging in…' : deriveLoginLabel(contact, password.length === 0)}
+          {busy ? 'Logging in…' : deriveLoginLabel(contact, !locked && password.length === 0)}
         </button>
       </form>
 

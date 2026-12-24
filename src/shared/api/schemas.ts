@@ -414,8 +414,12 @@ export const telemetrySubscriptionBodySchema = exactly<TelemetrySubscriptionBody
   }),
 );
 
-/** POST /api/repeater/:key/login. */
-export const repeaterLoginBodySchema = z.object({ password: z.string() });
+/** POST /api/repeater/:key/login. `remember` saves a non-blank `password`;
+ *  `useSaved` logs in with the password saved earlier. */
+export const repeaterLoginBodySchema = z.union([
+  z.object({ password: z.string(), remember: z.boolean().optional() }),
+  z.object({ useSaved: z.literal(true) }),
+]);
 
 /** POST /api/repeater/:key/neighbours. Every field is optional. */
 export const repeaterNeighboursBodySchema = z.object({

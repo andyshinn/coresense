@@ -11,6 +11,7 @@ vi.mock('../../src/renderer/lib/notify', () => import('../support/notifyMock'));
 let sessionRole: RepeaterAclRole | null = null;
 vi.mock('../../src/renderer/lib/api', () => ({
   api: {
+    repeaterSavedPassword: vi.fn(async () => ({ saved: false, available: false })),
     repeaterSession: vi.fn(async (_c: unknown, key: string) => ({
       session: sessionRole
         ? {
