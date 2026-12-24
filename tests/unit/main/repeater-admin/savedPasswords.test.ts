@@ -8,6 +8,7 @@ import {
   getSavedPassword,
   hasSavedPassword,
   resetSavedPasswordsCache,
+  savedPasswordsAvailable,
   savePassword,
 } from '../../../../src/main/repeater-admin/savedPasswords';
 import { type SecretStore, setSecretStore } from '../../../../src/main/runtime/secretStore';
@@ -52,7 +53,8 @@ describe('saved repeater passwords', () => {
     await savePassword(A, 'hunter2');
     await savePassword(B, 'p|w:"x"');
     expect(blob()).toBe(`v1|${JSON.stringify({ [A]: 'hunter2', [B]: 'p|w:"x"' })}`);
-    expect(statSync(join(dir, BLOB)).mode & 0o777).toBe(0o600);
+    // Windows synthesizes mode bits, so only POSIX can check 0600.
+    if (process.platform !== 'win32') expect(statSync(join(dir, BLOB)).mode & 0o777).toBe(0o600);
 
     restart();
     expect(await hasSavedPassword(A)).toBe(true);
@@ -122,6 +124,47 @@ describe('saved repeater passwords', () => {
     expect(await getSavedPassword(A)).toBe('a');
     await forgetPassword(B); // queues behind the rewrite
     expect(blob()).toBe(`v2|${JSON.stringify({ [A]: 'a' })}`);
+  });
+
+  it('a slow cold read cannot restore a password forgotten meanwhile', async () => {
+    setSecretStore(taggedStore('v1'));
+    await savePassword(A, 'a');
+    await savePassword(B, 'b');
+    restart();
+    const base = taggedStore('v1');
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let calls = 0;
+    setSecretStore({
+      ...base,
+      decryptString: async (b) => {
+        calls += 1;
+        if (calls === 1) await firstHeld;
+        return base.decryptString(b);
+      },
+    });
+    const slowRead = getSavedPassword(A);
+    const forget = forgetPassword(A);
+    releaseFirst();
+    expect(await slowRead).toBe('a');
+    await forget;
+    expect(await getSavedPassword(A)).toBeNull();
+    expect(await getSavedPassword(B)).toBe('b');
+    expect(calls).toBe(1); // one shared decrypt, not two racing ones
+  });
+
+  it('reports unavailable when the guarded encrypt refuses (the Linux hardcoded-key fallback)', async () => {
+    setSecretStore({
+      ...taggedStore('v10'),
+      encryptString: async () => {
+        throw new Error('OS encryption (libsecret/kwallet) is not available');
+      },
+    });
+    expect(await savedPasswordsAvailable()).toBe(false);
+    setSecretStore(taggedStore('v11'));
+    expect(await savedPasswordsAvailable()).toBe(true); // a failure isn't memoized
   });
 
   it('serializes concurrent saves so none is lost', async () => {
