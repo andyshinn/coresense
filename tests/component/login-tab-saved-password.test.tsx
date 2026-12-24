@@ -105,6 +105,31 @@ describe('LoginTab — saved password', () => {
     await waitFor(() => expect(field().disabled).toBe(true));
   });
 
+  it('holds the Login button until the saved-password lookup answers', async () => {
+    let answer!: (v: { saved: boolean; available: boolean }) => void;
+    repeaterSavedPassword.mockReturnValue(
+      new Promise((r) => {
+        answer = r;
+      }),
+    );
+    render();
+    const button = screen.getByRole('button', { name: /Log In/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(repeaterLogin).not.toHaveBeenCalled();
+    answer({ saved: true, available: true });
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it('a failed lookup still allows a typed login, without Remember', async () => {
+    repeaterSavedPassword.mockRejectedValue(new Error('offline'));
+    render();
+    const button = screen.getByRole('button', { name: /Log In/ }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(screen.queryByText('Remember password')).toBeNull();
+    expect(field().disabled).toBe(false);
+  });
+
   it('hides Remember when OS encryption is unavailable', async () => {
     repeaterSavedPassword.mockResolvedValue({ saved: false, available: false });
     render();

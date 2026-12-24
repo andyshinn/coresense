@@ -39,13 +39,17 @@ function deriveLoginLabel(contact: Contact, blank: boolean): string {
   return `${blank ? BLANK_LOGIN[kind].button : 'Log In'} · ${deriveReach(contact)}`;
 }
 
+const LOOKUP_FAILED: RepeaterSavedPasswordResponse = { saved: false, available: false };
+
 export function LoginTab({ contact, session, onSession }: Props) {
   const client = useApiClient();
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   // Whether main holds a saved password for this node (never the password
-  // itself) and whether OS encryption is there to save one. Null until known.
+  // itself) and whether OS encryption is there to save one. Null until known;
+  // a failed lookup reads as "nothing saved, can't save".
   const [saved, setSaved] = useState<RepeaterSavedPasswordResponse | null>(null);
+  const lookupPending = saved === null;
   const locked = saved?.saved === true;
   // A telemetry request holds the radio; a login now would kill its reply.
   const radioBusy = useRadioBusy();
@@ -55,7 +59,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
     let live = true;
     api.repeaterSavedPassword(client, contact.key).then(
       (res) => live && setSaved(res),
-      () => live && setSaved(null),
+      () => live && setSaved(LOOKUP_FAILED),
     );
     return () => {
       live = false;
@@ -63,7 +67,9 @@ export function LoginTab({ contact, session, onSession }: Props) {
   }, [client, contact.key]);
 
   const [login, busy] = useBusyAction(async () => {
-    if (!client || radioBusy) return;
+    // Until the lookup answers we can't tell a saved-password login from a
+    // blank (guest / saved-ACL) one.
+    if (!client || radioBusy || lookupPending) return;
     const saving = !locked && remember && password.length > 0;
     let result: Awaited<ReturnType<typeof api.repeaterLogin>>;
     try {
@@ -194,7 +200,7 @@ export function LoginTab({ contact, session, onSession }: Props) {
 
         <button
           type="submit"
-          disabled={!client || busy || radioBusy}
+          disabled={!client || busy || radioBusy || lookupPending}
           title={radioBusy ? RADIO_BUSY_HINT : undefined}
           className="self-start rounded border border-cs-border bg-cs-accent-soft/30 px-3 py-1 text-[12px] text-cs-text transition-colors hover:bg-cs-accent-soft/50 disabled:cursor-not-allowed disabled:opacity-50"
         >

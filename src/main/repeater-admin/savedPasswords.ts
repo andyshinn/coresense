@@ -24,6 +24,11 @@ type Passwords = Map<string, string>;
 /** The decrypted blob, loaded on first use. Null until loaded, and after a
  *  read that couldn't decrypt (so a later read retries). */
 let cache: Passwords | null = null;
+/** The one in-flight cold load. Every caller shares it, so a slow decrypt can't
+ *  finish after a save/forget and put a stale map back in `cache`. */
+let loading: Promise<Passwords> | null = null;
+/** The encryption probe, memoized once it succeeds; see savedPasswordsAvailable. */
+let availability: Promise<boolean> | null = null;
 
 // Serializes every blob mutation (save, forget, key-rotation rewrite) so they
 // can't interleave across awaits or share the .tmp file mid-write.
@@ -47,15 +52,37 @@ function parse(json: string): Passwords {
   return map;
 }
 
-/** Whether OS encryption is available, i.e. whether "Remember" can work. */
+/** Whether a save can work. `available()` alone isn't enough: on Linux the
+ *  async API reports true while using its hardcoded-key fallback, which the
+ *  production seam refuses at encrypt time. So probe a real encrypt once. */
 export function savedPasswordsAvailable(): Promise<boolean> {
-  return secretStore().available();
+  availability ??= (async () => {
+    if (!(await secretStore().available())) return false;
+    await secretStore().encryptString('probe');
+    return true;
+  })().catch((err) => {
+    log.info(`saved passwords unavailable: ${errorMessage(err)}`);
+    return false;
+  });
+  const result = availability;
+  // Only a success is remembered, so a keyring unlocked later is picked up.
+  void result.then((ok) => {
+    if (!ok && availability === result) availability = null;
+  });
+  return result;
 }
 
 /** Throws when the blob exists but can't be read, so callers that write never
  *  replace passwords they couldn't see. */
-async function load(): Promise<Passwords> {
-  if (cache) return cache;
+function load(): Promise<Passwords> {
+  if (cache) return Promise.resolve(cache);
+  loading ??= loadFromDisk().finally(() => {
+    loading = null;
+  });
+  return loading;
+}
+
+async function loadFromDisk(): Promise<Passwords> {
   const path = blobPath();
   if (!existsSync(path)) {
     cache = new Map();
@@ -139,4 +166,6 @@ async function writeBlob(map: Passwords): Promise<void> {
 /** Tests: drop the in-memory copy (each test gets a fresh userData dir). */
 export function resetSavedPasswordsCache(): void {
   cache = null;
+  loading = null;
+  availability = null;
 }

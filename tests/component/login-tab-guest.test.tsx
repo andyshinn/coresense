@@ -41,15 +41,18 @@ const floodRepeater: Contact = {
 afterEach(() => repeaterLogin.mockClear());
 
 describe('LoginTab — guest (empty-password) login', () => {
-  it('leaves the login button enabled with a blank password', () => {
+  it('leaves the login button enabled with a blank password', async () => {
     renderWithClient(<LoginTab contact={floodRepeater} session={null} onSession={() => {}} />);
     const button = screen.getByRole('button', { name: /Log In/i }) as HTMLButtonElement;
-    expect(button.disabled).toBe(false);
+    // Enabled once the saved-password lookup has answered.
+    await waitFor(() => expect(button.disabled).toBe(false));
   });
 
   it('submits an empty password as a guest login', async () => {
     renderWithClient(<LoginTab contact={floodRepeater} session={null} onSession={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: /Log In/i }));
+    const button = screen.getByRole('button', { name: /Log In/i }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
     await waitFor(() => expect(repeaterLogin).toHaveBeenCalledTimes(1));
     expect(repeaterLogin).toHaveBeenCalledWith(client, floodRepeater.key, '', { remember: false });
   });
